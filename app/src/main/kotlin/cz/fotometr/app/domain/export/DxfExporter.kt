@@ -19,12 +19,11 @@ import kotlin.math.hypot
 import kotlin.math.sin
 
 enum class DxfUnit(
-    val labelCs: String,
     val scaleFromMm: Double,
     val insUnitsCode: Int
 ) {
-    MILLIMETERS("Milimetry (mm)", 1.0, 4),
-    METERS("Metry (m)", 0.001, 6)
+    MILLIMETERS(1.0, 4),
+    METERS(0.001, 6)
 }
 
 /**
@@ -53,7 +52,8 @@ object DxfExporter {
 
     fun export(
         apartment: Apartment,
-        unit: DxfUnit = DxfUnit.MILLIMETERS
+        unit: DxfUnit = DxfUnit.MILLIMETERS,
+        labels: DxfLabels = DxfLabels.Default
     ): String {
         val w = DxfWriter(unit)
 
@@ -74,7 +74,7 @@ object DxfExporter {
         // ENTITIES
         w.sectionStart("ENTITIES")
         for (room in apartment.rooms) {
-            emitRoom(w, room, unit)
+            emitRoom(w, room, unit, labels)
         }
         w.sectionEnd()
 
@@ -82,7 +82,7 @@ object DxfExporter {
         return w.toString()
     }
 
-    private fun emitRoom(w: DxfWriter, room: Room, unit: DxfUnit) {
+    private fun emitRoom(w: DxfWriter, room: Room, unit: DxfUnit, labels: DxfLabels) {
         if (room.vertices.size < 3) return
 
         val worldVerts = room.vertices.map { toWorld(it, room) }
@@ -194,7 +194,7 @@ object DxfExporter {
         val lineSpacingMm = 210.0
 
         val areaText = "${formatCzech(areaM2, 2)} m²"
-        val heightText = "v = ${formatCzech(room.ceilingHeightMm / 1000.0, 2)} m"
+        val heightText = "${labels.ceilingHeightSymbol} = ${formatCzech(room.ceilingHeightMm / 1000.0, 2)} m"
 
         w.centeredText(
             layer = LAYER_TEXT,

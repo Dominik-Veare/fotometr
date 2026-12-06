@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -31,7 +29,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import cz.fotometr.app.R
 import cz.fotometr.app.domain.geometry.RoomGeometry
 import cz.fotometr.app.domain.model.Apartment
 import cz.fotometr.app.domain.model.DoorSwing
@@ -40,6 +40,7 @@ import cz.fotometr.app.domain.model.Point2D
 import cz.fotometr.app.domain.model.Room
 import cz.fotometr.app.domain.model.WallElement
 import cz.fotometr.app.domain.model.WallElementType
+import cz.fotometr.app.ui.icons.FotometrIcons
 import cz.fotometr.app.ui.theme.CanvasBackdropColors
 import cz.fotometr.app.ui.theme.CanvasBackdropTheme
 import kotlin.math.PI
@@ -149,6 +150,7 @@ private fun Interactive3DSceneViewer(
     modifier: Modifier = Modifier
 ) {
     val faces = scene.faces
+    val scratch = remember(scene) { SceneScratch(scene) }
     var yawDeg by remember { mutableFloatStateOf(38f) }
     var pitchDeg by remember { mutableFloatStateOf(32f) }
     var zoom by remember { mutableFloatStateOf(1f) }
@@ -201,83 +203,128 @@ private fun Interactive3DSceneViewer(
             val focal = min(size.width, size.height) * 0.92
             val cx = size.width / 2f
             val cy = size.height / 2f
+            val mcx = modelCenter.x
+            val mcy = modelCenter.y
+            val mcz = modelCenter.z
 
-            fun toCamera(v: Vec3): Vec3 {
-                val dx = v.x - modelCenter.x
-                val dy = v.y - modelCenter.y
-                val dz = v.z - modelCenter.z
-                val x1 = dx * cosY - dz * sinY
-                val z1 = dx * sinY + dz * cosY
-                val y2 = dy * cosP - z1 * sinP
-                val z2 = dy * sinP + z1 * cosP
-                return Vec3(x1, y2, z2)
-            }
-
-            fun project(camPt: Vec3): Offset? {
-                val depth = camDist - camPt.z
-                if (depth <= 100.0) return null
-                val scale = focal / depth
-                return Offset(
-                    x = cx + (camPt.x * scale).toFloat(),
-                    y = cy - (camPt.y * scale).toFloat()
-                )
-            }
-
-            // Sort by layer first (0 ground -> 1 floors -> 2 walls & elements), then back-to-front by camera Z
-            val projectedFaces = faces.mapNotNull { face ->
-                val camPts = face.points.map { toCamera(it) }
-                val avgZ = camPts.sumOf { it.z } / camPts.size + face.depthBias
-                val screenPts = camPts.mapNotNull { project(it) }
-                if (screenPts.size != face.points.size) return@mapNotNull null
+            // Camera-space + projected points go into buffers remembered per scene (no per-frame lists).
+            val world = scratch.world
+            val cam = scratch.cam
+            val screen = scratch.screen
+            val starts = scratch.faceStart
+            var visibleCount = 0
+            for (f in 0 until scratch.faceCount) {
+                val start = starts[f]
+                val count = starts[f + 1] - start
+                if (count == 0) continue
+                var sumZ = 0.0
+                var allProjected = true
+                for (p in start until start + count) {
+                    val wi = p * 3
+                    val dx = world[wi] - mcx
+                    val dy = world[wi + 1] - mcy
+                    val dz = world[wi + 2] - mcz
+                    val x1 = dx * cosY - dz * sinY
+                    val z1 = dx * sinY + dz * cosY
+                    val y2 = dy * cosP - z1 * sinP
+                    val z2 = dy * sinP + z1 * cosP
+                    cam[wi] = x1
+                    cam[wi + 1] = y2
+                    cam[wi + 2] = z2
+                    sumZ += z2
+                    val depth = camDist - z2
+                    if (depth <= 100.0) {
+                        allProjected = false
+                    } else {
+                        val scale = focal / depth
+                        screen[p * 2] = cx + (x1 * scale).toFloat()
+                        screen[p * 2 + 1] = cy - (y2 * scale).toFloat()
+                    }
+                }
+                if (!allProjected) continue
+                scratch.depth[f] = sumZ / count + scratch.depthBias[f]
 
                 var shade = 1.0f
                 // Keep Layer 3 monolithic wall tops completely uniform in shade so all corners & T-junctions fuse seamlessly!
-                if (face.layer == 2 && camPts.size >= 3) {
-                    val u = Vec3(camPts[1].x - camPts[0].x, camPts[1].y - camPts[0].y, camPts[1].z - camPts[0].z)
-                    val w = Vec3(camPts[2].x - camPts[0].x, camPts[2].y - camPts[0].y, camPts[2].z - camPts[0].z)
-                    val nx = u.y * w.z - u.z * w.y
-                    val ny = u.z * w.x - u.x * w.z
-                    val nz = u.x * w.y - u.y * w.x
+                if (scratch.layer[f] == 2 && count >= 3) {
+                    val c0 = start * 3
+                    val ux = cam[c0 + 3] - cam[c0]
+                    val uy = cam[c0 + 4] - cam[c0 + 1]
+                    val uz = cam[c0 + 5] - cam[c0 + 2]
+                    val wx = cam[c0 + 6] - cam[c0]
+                    val wy = cam[c0 + 7] - cam[c0 + 1]
+                    val wz = cam[c0 + 8] - cam[c0 + 2]
+                    val nx = uy * wz - uz * wy
+                    val ny = uz * wx - ux * wz
+                    val nz = ux * wy - uy * wx
                     val nLen = sqrt(nx * nx + ny * ny + nz * nz)
                     if (nLen > 1e-6) {
                         val ndotl = ((nx / nLen) * 0.25 + (ny / nLen) * 0.65 + (nz / nLen) * 0.7).coerceIn(-1.0, 1.0)
                         shade = (0.80 + 0.20 * abs(ndotl)).toFloat()
                     }
                 }
-                Triple(face, avgZ, Pair(screenPts, shade))
-            }.sortedWith(compareBy<Triple<Face3D, Double, Pair<List<Offset>, Float>>> { it.first.layer }.thenBy { it.second })
+                scratch.shade[f] = shade
+                scratch.order[visibleCount++] = f
+            }
 
-            projectedFaces.forEach { (face, _, pair) ->
-                val (pts, shade) = pair
-                val path = Path().apply {
-                    moveTo(pts[0].x, pts[0].y)
-                    for (i in 1 until pts.size) lineTo(pts[i].x, pts[i].y)
-                    close()
+            // Sort by layer first (0 ground -> 1 floors -> 2 walls & elements), then back-to-front by camera Z
+            val sorted = scratch.sortVisible(visibleCount)
+            val path = scratch.path
+            for (n in 0 until visibleCount) {
+                val f = sorted[n]
+                val face = faces[f]
+                val start = starts[f]
+                val end = starts[f + 1]
+                path.rewind()
+                path.moveTo(screen[start * 2], screen[start * 2 + 1])
+                for (p in start + 1 until end) path.lineTo(screen[p * 2], screen[p * 2 + 1])
+                path.close()
+                val shade = scratch.shade[f]
+                val shadedFill = if (shade == 1.0f) {
+                    face.fillColor
+                } else {
+                    Color(
+                        red = (face.fillColor.red * shade).coerceIn(0f, 1f),
+                        green = (face.fillColor.green * shade).coerceIn(0f, 1f),
+                        blue = (face.fillColor.blue * shade).coerceIn(0f, 1f),
+                        alpha = face.fillColor.alpha
+                    )
                 }
-                val shadedFill = Color(
-                    red = (face.fillColor.red * shade).coerceIn(0f, 1f),
-                    green = (face.fillColor.green * shade).coerceIn(0f, 1f),
-                    blue = (face.fillColor.blue * shade).coerceIn(0f, 1f),
-                    alpha = face.fillColor.alpha
-                )
                 drawPath(path, color = shadedFill)
-                if (face.strokeWidth > 0f) {
-                    drawPath(path, color = face.strokeColor, style = Stroke(width = face.strokeWidth))
+                val stroke = scratch.strokes[f]
+                if (stroke != null) {
+                    drawPath(path, color = face.strokeColor, style = stroke)
                 }
             }
 
             // Draw crisp clean top perimeter edge lines ONLY (never diagonal corner miter lines!)
-            scene.topEdges.forEach { edge ->
-                val sA = project(toCamera(edge.a))
-                val sB = project(toCamera(edge.b))
-                if (sA != null && sB != null) {
-                    drawLine(
-                        color = edge.color,
-                        start = sA,
-                        end = sB,
-                        strokeWidth = edge.strokeWidth
-                    )
-                }
+            val edges = scene.topEdges
+            val edgeWorld = scratch.edgeWorld
+            for (e in edges.indices) {
+                val ei = e * 6
+                val adx = edgeWorld[ei] - mcx
+                val ady = edgeWorld[ei + 1] - mcy
+                val adz = edgeWorld[ei + 2] - mcz
+                val ax1 = adx * cosY - adz * sinY
+                val az1 = adx * sinY + adz * cosY
+                val aDepth = camDist - (ady * sinP + az1 * cosP)
+                if (aDepth <= 100.0) continue
+                val bdx = edgeWorld[ei + 3] - mcx
+                val bdy = edgeWorld[ei + 4] - mcy
+                val bdz = edgeWorld[ei + 5] - mcz
+                val bx1 = bdx * cosY - bdz * sinY
+                val bz1 = bdx * sinY + bdz * cosY
+                val bDepth = camDist - (bdy * sinP + bz1 * cosP)
+                if (bDepth <= 100.0) continue
+                val aScale = focal / aDepth
+                val bScale = focal / bDepth
+                val edge = edges[e]
+                drawLine(
+                    color = edge.color,
+                    start = Offset(cx + (ax1 * aScale).toFloat(), cy - ((ady * cosP - az1 * sinP) * aScale).toFloat()),
+                    end = Offset(cx + (bx1 * bScale).toFloat(), cy - ((bdy * cosP - bz1 * sinP) * bScale).toFloat()),
+                    strokeWidth = edge.strokeWidth
+                )
             }
         }
 
@@ -293,9 +340,9 @@ private fun Interactive3DSceneViewer(
                 .padding(12.dp)
                 .height(48.dp)
         ) {
-            Icon(Icons.Default.CenterFocusStrong, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(FotometrIcons.FocusCenter, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Reset 3D")
+            Text(stringResource(R.string.preview3d_reset))
         }
 
         // Bottom hint pill
@@ -308,11 +355,105 @@ private fun Interactive3DSceneViewer(
         ) {
             Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
                 Text(
-                    text = "3D náhled • Táhni pro otáčení • 2 prsty pro přiblížení",
+                    text = stringResource(R.string.preview3d_hint),
                     style = MaterialTheme.typography.bodySmall
                 )
             }
         }
+    }
+}
+
+/**
+ * Per-scene buffers for [Interactive3DSceneViewer]: the scene's points flattened into arrays plus
+ * the scratch space one frame needs, so orbiting / zooming allocates nothing per face.
+ */
+private class SceneScratch(scene: Scene3D) {
+    val faceCount: Int = scene.faces.size
+    /** Index of each face's first point; `faceStart[faceCount]` is the total point count. */
+    val faceStart = IntArray(faceCount + 1)
+    val layer = IntArray(faceCount)
+    val depthBias = DoubleArray(faceCount)
+    /** One shared [Stroke] per distinct outline width; `null` for faces without an outline. */
+    val strokes = arrayOfNulls<Stroke>(faceCount)
+    val world: DoubleArray
+    val cam: DoubleArray
+    val screen: FloatArray
+    val depth = DoubleArray(faceCount)
+    val shade = FloatArray(faceCount)
+    val order = IntArray(faceCount)
+    private val orderTmp = IntArray(faceCount)
+    val path = Path()
+    val edgeWorld = DoubleArray(scene.topEdges.size * 6)
+
+    init {
+        var total = 0
+        val strokeByWidth = HashMap<Float, Stroke>()
+        scene.faces.forEachIndexed { f, face ->
+            faceStart[f] = total
+            total += face.points.size
+            layer[f] = face.layer
+            depthBias[f] = face.depthBias
+            if (face.strokeWidth > 0f) {
+                strokes[f] = strokeByWidth.getOrPut(face.strokeWidth) { Stroke(width = face.strokeWidth) }
+            }
+        }
+        faceStart[faceCount] = total
+        world = DoubleArray(total * 3)
+        cam = DoubleArray(total * 3)
+        screen = FloatArray(total * 2)
+        var p = 0
+        for (face in scene.faces) {
+            for (v in face.points) {
+                world[p * 3] = v.x
+                world[p * 3 + 1] = v.y
+                world[p * 3 + 2] = v.z
+                p++
+            }
+        }
+        scene.topEdges.forEachIndexed { e, edge ->
+            edgeWorld[e * 6] = edge.a.x
+            edgeWorld[e * 6 + 1] = edge.a.y
+            edgeWorld[e * 6 + 2] = edge.a.z
+            edgeWorld[e * 6 + 3] = edge.b.x
+            edgeWorld[e * 6 + 4] = edge.b.y
+            edgeWorld[e * 6 + 5] = edge.b.z
+        }
+    }
+
+    private fun compareFaces(a: Int, b: Int): Int {
+        val byLayer = layer[a].compareTo(layer[b])
+        return if (byLayer != 0) byLayer else depth[a].compareTo(depth[b])
+    }
+
+    /**
+     * Stable merge sort of the first [n] entries of [order] by (layer, depth): the same order a
+     * stable `sortedWith(compareBy { layer }.thenBy { depth })` gives. Returns the sorted array.
+     */
+    fun sortVisible(n: Int): IntArray {
+        var src = order
+        var dst = orderTmp
+        var width = 1
+        while (width < n) {
+            var lo = 0
+            while (lo < n) {
+                val mid = min(lo + width, n)
+                val hi = min(lo + 2 * width, n)
+                var i = lo
+                var j = mid
+                var k = lo
+                while (i < mid && j < hi) {
+                    if (compareFaces(src[j], src[i]) < 0) dst[k++] = src[j++] else dst[k++] = src[i++]
+                }
+                while (i < mid) dst[k++] = src[i++]
+                while (j < hi) dst[k++] = src[j++]
+                lo += 2 * width
+            }
+            val swap = src
+            src = dst
+            dst = swap
+            width *= 2
+        }
+        return src
     }
 }
 
@@ -638,18 +779,26 @@ private fun buildRoomScene3D(
         // Always draw clean inner room top edge
         topEdges.add(EdgeLine3D(Vec3(a.xMm, ceilH, a.yMm), Vec3(b.xMm, ceilH, b.yMm), Color(0xFF334155), 1.8f))
         // Draw outer top edge ONLY along sub-segments outside any neighboring room's outer footprint (handles unequal-width steps!)
+        // Visibility is still tested per 1/12 of the wall, but each run of consecutive visible
+        // sub-segments becomes ONE edge (same picture, far fewer lines to project and draw).
         val steps = 12
-        for (k in 0 until steps) {
-            val t0 = k.toDouble() / steps
-            val t1 = (k + 1).toDouble() / steps
-            val tm = (t0 + t1) * 0.5
-            val midAlong = tm * wallLen
-            val midPt = Point2D(aOut.xMm + (bOut.xMm - aOut.xMm) * tm, aOut.yMm + (bOut.yMm - aOut.yMm) * tm)
-            val insideNeighbor = isOuterCovered(midAlong, midAlong) || otherRoomOuterPolys.any { poly -> pointInsidePoly2D(midPt, poly) }
-            if (!insideNeighbor) {
+        var runStart = -1
+        for (k in 0..steps) {
+            val visible = k < steps && run {
+                val tm = (k.toDouble() / steps + (k + 1).toDouble() / steps) * 0.5
+                val midAlong = tm * wallLen
+                val midPt = Point2D(aOut.xMm + (bOut.xMm - aOut.xMm) * tm, aOut.yMm + (bOut.yMm - aOut.yMm) * tm)
+                !(isOuterCovered(midAlong, midAlong) || otherRoomOuterPolys.any { poly -> pointInsidePoly2D(midPt, poly) })
+            }
+            if (visible) {
+                if (runStart < 0) runStart = k
+            } else if (runStart >= 0) {
+                val t0 = runStart.toDouble() / steps
+                val t1 = k.toDouble() / steps
                 val p0 = Point2D(aOut.xMm + (bOut.xMm - aOut.xMm) * t0, aOut.yMm + (bOut.yMm - aOut.yMm) * t0)
                 val p1 = Point2D(aOut.xMm + (bOut.xMm - aOut.xMm) * t1, aOut.yMm + (bOut.yMm - aOut.yMm) * t1)
                 topEdges.add(EdgeLine3D(Vec3(p0.xMm, ceilH, p0.yMm), Vec3(p1.xMm, ceilH, p1.yMm), Color(0xFF1E293B), 2.0f))
+                runStart = -1
             }
         }
 

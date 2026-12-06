@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Room editor: top bar -->
+    <string name="room_subtitle">%1$s • Ceiling %2$s</string>
+    <string name="room_undo_cd">Undo</string>
+    <string name="room_delete_cd">Delete room</string>
+
+    <!-- Room editor: bottom bar -->
+    <string name="room_action_ceiling">Ceiling</string>
+    <string name="room_action_pillar">Pillar</string>
+
+    <!-- Room editor: canvas controls -->
+    <string name="room_change_backdrop_cd">Change backdrop (%1$s)</string>
+    <string name="room_snap_on">Snap 90°: ON</string>
+    <string name="room_snap_off">Snap 90°: OFF</string>
+    <string name="room_reset_view">Reset</string>
+    <string name="room_diagonals">Diagonals</string>
+    <string name="room_diagonals_square">Diagonals match – the room is square</string>
+    <string name="room_diagonals_equal">Diagonals are equal</string>
+    <string name="room_diagonals_differ">Diagonals differ by %1$s – the room is not square, re-measure it</string>
+    <string name="room_hint">Tap a dimension (length) • A wall (elements) • Drag corners</string>
+
+    <!-- Corner dialog -->
+    <string name="room_corner_title">Corner #%1$d</string>
+    <string name="room_corner_message">Drag the corner on the canvas with your finger, or delete it.</string>
+    <string name="room_corner_delete">Delete corner</string>
+
+    <!-- Delete room dialog -->
+    <string name="room_delete_title">Delete room?</string>
+    <string name="room_delete_message">Really delete the room “%1$s”?</string>
+
+    <!-- Wall length -->
+    <string name="room_wall_length_impossible">This length can\'t be set – the room\'s walls would cross. Adjust the neighbouring walls first.</string>
+    <string name="room_wall_length_title">Wall #%1$d length</string>
+    <string name="room_length_label">Length (%1$s)</string>
+    <string name="room_length_range">Enter a length from %1$s to %2$s.</string>
+    <string name="room_length_ortho_hint">In a right-angled room the opposite wall adjusts automatically.</string>
+
+    <!-- Wall sheet -->
+    <string name="room_wall_title">Wall #%1$d (%2$s)</string>
+    <string name="room_apply">Apply</string>
+    <string name="room_wall_thickness_mm">Wall thickness (mm)</string>
+    <string name="room_thickness_partition">Partition 150</string>
+    <string name="room_thickness_bearing">Bearing 400</string>
+    <string name="room_split_wall">Split wall (add corner in the middle)</string>
+    <string name="room_wall_elements_title">Elements on wall (%1$d)</string>
+    <string name="room_add_element">Add element</string>
+    <string name="room_element_summary">Width %1$s × Height %2$s • From corner %3$s</string>
+    <string name="room_element_summary_sill">%1$s • Sill %2$s</string>
+
+    <!-- Add wall element form -->
+    <string name="room_door_width_cm">Door width (cm)</string>
+    <string name="room_door_height_cm">Door height (cm)</string>
+    <string name="room_door_height_197">197 (older)</string>
+    <string name="room_door_height_210">210 (newer)</string>
+    <string name="room_custom">Custom</string>
+    <string name="room_element_name_label">Element name (e.g. Fuse box)</string>
+    <string name="room_wall_point_mm">Point on wall (mm)</string>
+    <string name="room_from_corner_mm">From corner (mm)</string>
+    <string name="room_width_mm">Width (mm)</string>
+    <string name="room_height_mm">Height (mm)</string>
+    <string name="room_from_floor_mm">Above floor (mm)</string>
+    <string name="room_depth_mm">Depth (mm)</string>
+    <string name="room_diameter_mm">Diameter (mm)</string>
+    <string name="room_wall_point_status">Point on wall: %1$d mm from start (wall %2$d mm)</string>
+    <string name="room_position_status">"Position on wall: left %1$d mm  •  right %2$d mm"</string>
+    <string name="room_door_opening">Door opening</string>
+    <string name="room_door_inward">Inward</string>
+    <string name="room_door_outward">Outward</string>
+    <string name="room_door_sliding">Sliding</string>
+    <string name="room_hinges_side">Hinges (side)</string>
+    <string name="room_hinges_left">Hinges left</string>
+    <string name="room_hinges_right">Hinges right</string>
+    <string name="room_element_overlap">Another element is already here – move the point aside.</string>
+    <string name="room_place_left">← Left of point</string>
+    <string name="room_place_right">Right of point →</string>
+    <string name="room_add_to_wall">Add to wall</string>
+
+    <!-- Ceiling sheet -->
+    <string name="room_ceiling_title">Ceiling height</string>
+    <string name="room_ceiling_exact_mm">Exact height (mm)</string>
+    <string name="room_ceiling_save">Save ceiling height</string>
+
+    <!-- Pillar sheet -->
+    <string name="room_pillar_add_title">Add pillar / free-standing element</string>
+    <string name="room_pillar_edit_title">Edit pillar</string>
+    <string name="room_pillar_name">Name</string>
+    <string name="room_rotation">Rotation: %1$d°</string>
+    <string name="room_pillar_add">Add pillar</string>
+    <string name="room_save_changes">Save changes</string>
+    <string name="room_pillar_delete">Delete pillar</string>
+
+    <!-- Notes and photo sheet -->
+    <string name="notes_title">Notes &amp; photo</string>
+    <string name="notes_cd_filled">Notes &amp; photo (filled in)</string>
+    <string name="notes_note_label">Room note</string>
+    <string name="notes_photo_title">Room photo</string>
+    <string name="notes_photo_loading">Loading photo…</string>
+    <string name="notes_photo_load_failed">Couldn\'t load the photo.</string>
+    <string name="notes_camera_failed">Couldn\'t open the camera. You can pick a photo from the gallery.</string>
+    <string name="notes_camera_denied">Can\'t take photos without camera permission. You can pick a photo from the gallery.</string>
+    <string name="notes_replace">Replace</string>
+    <string name="notes_remove">Remove</string>
+    <string name="notes_take_photo">Camera</string>
+    <string name="notes_pick_gallery">From gallery</string>
+    <string name="notes_saving_photo">Saving photo…</string>
+</resources>

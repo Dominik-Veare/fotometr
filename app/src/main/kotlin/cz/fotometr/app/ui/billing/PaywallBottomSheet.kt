@@ -12,12 +12,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.PrivacyTip
-import androidx.compose.material.icons.filled.Restore
-import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -32,11 +26,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cz.fotometr.app.BuildConfig
+import cz.fotometr.app.R
 import cz.fotometr.app.data.billing.BillingUiState
 import cz.fotometr.app.domain.billing.FreeTierPolicy
+import cz.fotometr.app.ui.icons.FotometrIcons
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -47,27 +44,27 @@ fun PaywallBottomSheet(
     onRestoreClick: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val headline = when (trigger) {
+    val headline = stringResource(when (trigger) {
         FreeTierPolicy.PaywallTrigger.APARTMENT_LIMIT ->
-            "Odemkni neomezeně bytů"
+            R.string.paywall_headline_apartments
         FreeTierPolicy.PaywallTrigger.ROOM_LIMIT ->
-            "Odemkni neomezeně místností"
+            R.string.paywall_headline_rooms
         FreeTierPolicy.PaywallTrigger.EXPORT_LIMIT ->
-            "Odemkni neomezený export"
+            R.string.paywall_headline_export
         FreeTierPolicy.PaywallTrigger.MANUAL_UPGRADE ->
-            "Fotometr – Plná verze natrvalo"
-    }
+            R.string.paywall_headline_manual
+    })
 
-    val subtitle = when (trigger) {
+    val subtitle = stringResource(when (trigger) {
         FreeTierPolicy.PaywallTrigger.APARTMENT_LIMIT ->
-            "V bezplatné verzi můžeš mít 1 byt (až 3 místnosti) a 1 export. Pro další byty a projekty si aplikaci odemkni jednou provždy."
+            R.string.paywall_subtitle_apartments
         FreeTierPolicy.PaywallTrigger.ROOM_LIMIT ->
-            "Bezplatná verze zahrnuje až 3 místnosti. Pro změření celého bytu si odemkni plnou verzi jednorázovou platbou."
+            R.string.paywall_subtitle_rooms
         FreeTierPolicy.PaywallTrigger.EXPORT_LIMIT ->
-            "Svůj 1 bezplatný export už máš za sebou. Odemkni si neomezený export do PDF i DXF natrvalo."
+            R.string.paywall_subtitle_export
         FreeTierPolicy.PaywallTrigger.MANUAL_UPGRADE ->
-            "Jedna malá jednorázová platba – žádné měsíční předplatné, žádná registrace ani reklamy."
-    }
+            R.string.paywall_subtitle_manual
+    })
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -80,7 +77,7 @@ fun PaywallBottomSheet(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    imageVector = Icons.Default.LockOpen,
+                    imageVector = FotometrIcons.LockOpen,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(28.dp)
@@ -108,10 +105,10 @@ fun PaywallBottomSheet(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    BenefitRow("Neomezený počet bytů a místností")
-                    BenefitRow("Neomezený export výkresů do PDF a DXF")
-                    BenefitRow("Jednorázová platba natrvalo – žádné předplatné")
-                    BenefitRow("100% offline, bez účtu a bez reklam")
+                    BenefitRow(stringResource(R.string.paywall_benefit_unlimited_rooms))
+                    BenefitRow(stringResource(R.string.paywall_benefit_unlimited_export))
+                    BenefitRow(stringResource(R.string.paywall_benefit_one_time))
+                    BenefitRow(stringResource(R.string.paywall_benefit_offline))
                 }
             }
 
@@ -131,9 +128,9 @@ fun PaywallBottomSheet(
             }
 
             val ctaText = if (billingState.formattedPrice != null) {
-                "Odemknout natrvalo • ${billingState.formattedPrice}"
+                stringResource(R.string.paywall_unlock_forever_price, billingState.formattedPrice)
             } else {
-                "Odemknout natrvalo"
+                stringResource(R.string.paywall_unlock_forever)
             }
 
             Button(
@@ -150,7 +147,7 @@ fun PaywallBottomSheet(
                         color = MaterialTheme.colorScheme.onPrimary
                     )
                     Spacer(Modifier.width(10.dp))
-                    Text("Otevírám Google Play…")
+                    Text(stringResource(R.string.paywall_opening_play))
                 } else {
                     Text(
                         text = ctaText,
@@ -167,9 +164,9 @@ fun PaywallBottomSheet(
                     .fillMaxWidth()
                     .height(48.dp)
             ) {
-                Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(FotometrIcons.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Obnovit dřívější nákup")
+                Text(stringResource(R.string.paywall_restore_purchase))
             }
 
             TextButton(
@@ -178,7 +175,7 @@ fun PaywallBottomSheet(
                     .fillMaxWidth()
                     .height(48.dp)
             ) {
-                Text("Zatím zůstat u bezplatné verze")
+                Text(stringResource(R.string.paywall_stay_free))
             }
         }
     }
@@ -188,7 +185,7 @@ fun PaywallBottomSheet(
 private fun BenefitRow(text: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(
-            imageVector = Icons.Default.CheckCircle,
+            imageVector = FotometrIcons.CheckCircle,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.primary,
             modifier = Modifier.size(20.dp)
@@ -236,7 +233,7 @@ fun AboutAndPrivacyBottomSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = if (billingState.isPro) Icons.Default.Verified else Icons.Default.LockOpen,
+                        imageVector = if (billingState.isPro) FotometrIcons.Verified else FotometrIcons.LockOpen,
                         contentDescription = null,
                         tint = if (billingState.isPro) {
                             MaterialTheme.colorScheme.primary
@@ -247,15 +244,21 @@ fun AboutAndPrivacyBottomSheet(
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (billingState.isPro) "Plná verze aktivní" else "Bezplatná verze",
+                            text = stringResource(
+                                if (billingState.isPro) {
+                                    R.string.paywall_about_pro_active
+                                } else {
+                                    R.string.paywall_about_free_version
+                                }
+                            ),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
                             text = if (billingState.isPro) {
-                                "Neomezený počet bytů, místností i exportů."
+                                stringResource(R.string.paywall_about_pro_summary)
                             } else {
-                                "1 byt (až 3 místnosti) a 1 export zdarma."
+                                stringResource(R.string.paywall_about_free_summary)
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -274,8 +277,12 @@ fun AboutAndPrivacyBottomSheet(
                         .fillMaxWidth()
                         .height(50.dp)
                 ) {
-                    val label = billingState.formattedPrice?.let { "Odemknout natrvalo • $it" }
-                        ?: "Odemknout natrvalo"
+                    val price = billingState.formattedPrice
+                    val label = if (price != null) {
+                        stringResource(R.string.paywall_unlock_forever_price, price)
+                    } else {
+                        stringResource(R.string.paywall_unlock_forever)
+                    }
                     Text(label)
                 }
             }
@@ -286,9 +293,9 @@ fun AboutAndPrivacyBottomSheet(
                     .fillMaxWidth()
                     .height(48.dp)
             ) {
-                Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(FotometrIcons.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Obnovit nákup z Google Play")
+                Text(stringResource(R.string.paywall_about_restore_from_play))
             }
 
             billingState.statusMessage?.let { msg ->
@@ -303,21 +310,21 @@ fun AboutAndPrivacyBottomSheet(
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    imageVector = Icons.Default.PrivacyTip,
+                    imageVector = FotometrIcons.Privacy,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "Soukromí a data",
+                    text = stringResource(R.string.paywall_about_privacy_title),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold
                 )
             }
 
             Text(
-                text = "Fotometr funguje 100% offline. Kamera slouží výhradně k lokálnímu měření přes ARCore a žádné snímky ani půdorysy se nikam neodesílají. Jednorázový nákup zpracovává přímo Google Play.",
+                text = stringResource(R.string.paywall_about_privacy_body),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -328,7 +335,7 @@ fun AboutAndPrivacyBottomSheet(
                     .fillMaxWidth()
                     .height(48.dp)
             ) {
-                Text("Otevřít Zásady ochrany soukromí")
+                Text(stringResource(R.string.paywall_about_open_privacy_policy))
             }
         }
     }

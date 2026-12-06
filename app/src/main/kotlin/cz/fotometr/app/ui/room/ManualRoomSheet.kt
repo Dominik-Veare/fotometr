@@ -1,5 +1,6 @@
 package cz.fotometr.app.ui.room
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -24,16 +25,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringArrayResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import cz.fotometr.app.R
 import cz.fotometr.app.domain.geometry.RoomGeometry
 import cz.fotometr.app.domain.model.Room
 import kotlin.math.max
 
-private enum class RoomTemplate(val labelCs: String) {
-    RECTANGLE("Obdélník"),
-    L_SHAPE("Tvar L"),
-    T_SHAPE("Tvar T")
+private enum class RoomTemplate(@StringRes val labelRes: Int) {
+    RECTANGLE(R.string.manual_template_rectangle),
+    L_SHAPE(R.string.manual_template_l),
+    T_SHAPE(R.string.manual_template_t)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -43,15 +47,17 @@ fun ManualRoomSheet(
     onDismiss: () -> Unit,
     onCreateRoom: (Room) -> Unit
 ) {
+    // Stored in the room: resolved in the user's language at creation time.
+    val defaultRoomName = stringResource(R.string.manual_default_room_name, defaultRoomNumber)
     var template by remember { mutableStateOf(RoomTemplate.RECTANGLE) }
-    var name by remember { mutableStateOf("Místnost $defaultRoomNumber") }
+    var name by remember { mutableStateOf(defaultRoomName) }
     var widthCm by remember { mutableStateOf("400") }
     var heightCm by remember { mutableStateOf("350") }
     var cutWidthCm by remember { mutableStateOf("180") }
     var cutHeightCm by remember { mutableStateOf("150") }
     var ceilingCm by remember { mutableStateOf("250") }
 
-    val quickNames = listOf("Obývák", "Ložnice", "Kuchyně", "Koupelna", "Chodba", "Pokoj")
+    val quickNames = stringArrayResource(R.array.manual_quick_names).toList()
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -62,12 +68,12 @@ fun ManualRoomSheet(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("Ruční vytvoření místnosti", style = MaterialTheme.typography.titleLarge)
+            Text(stringResource(R.string.manual_title), style = MaterialTheme.typography.titleLarge)
 
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = { Text("Název místnosti") },
+                label = { Text(stringResource(R.string.manual_room_name)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -86,7 +92,7 @@ fun ManualRoomSheet(
                 }
             }
 
-            Text("Šablona tvaru", style = MaterialTheme.typography.labelLarge)
+            Text(stringResource(R.string.manual_template_heading), style = MaterialTheme.typography.labelLarge)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -95,7 +101,7 @@ fun ManualRoomSheet(
                     FilterChip(
                         selected = template == t,
                         onClick = { template = t },
-                        label = { Text(t.labelCs) },
+                        label = { Text(stringResource(t.labelRes)) },
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
@@ -110,7 +116,7 @@ fun ManualRoomSheet(
                 OutlinedTextField(
                     value = widthCm,
                     onValueChange = { widthCm = it.filter(Char::isDigit) },
-                    label = { Text("Šířka (cm)") },
+                    label = { Text(stringResource(R.string.manual_width_cm)) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.weight(1f)
@@ -118,7 +124,7 @@ fun ManualRoomSheet(
                 OutlinedTextField(
                     value = heightCm,
                     onValueChange = { heightCm = it.filter(Char::isDigit) },
-                    label = { Text("Délka (cm)") },
+                    label = { Text(stringResource(R.string.manual_length_cm)) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.weight(1f)
@@ -134,7 +140,7 @@ fun ManualRoomSheet(
                         value = cutWidthCm,
                         onValueChange = { cutWidthCm = it.filter(Char::isDigit) },
                         label = {
-                            Text(if (template == RoomTemplate.L_SHAPE) "Výřez šířka (cm)" else "Křídlo šířka (cm)")
+                            Text(stringResource(if (template == RoomTemplate.L_SHAPE) R.string.manual_cut_width_cm else R.string.manual_wing_width_cm))
                         },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
@@ -144,7 +150,7 @@ fun ManualRoomSheet(
                         value = cutHeightCm,
                         onValueChange = { cutHeightCm = it.filter(Char::isDigit) },
                         label = {
-                            Text(if (template == RoomTemplate.L_SHAPE) "Výřez délka (cm)" else "Křídlo délka (cm)")
+                            Text(stringResource(if (template == RoomTemplate.L_SHAPE) R.string.manual_cut_length_cm else R.string.manual_wing_length_cm))
                         },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
@@ -156,7 +162,7 @@ fun ManualRoomSheet(
             OutlinedTextField(
                 value = ceilingCm,
                 onValueChange = { ceilingCm = it.filter(Char::isDigit) },
-                label = { Text("Výška stropu (cm)") },
+                label = { Text(stringResource(R.string.manual_ceiling_cm)) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
@@ -171,7 +177,7 @@ fun ManualRoomSheet(
                     val cWMm = ((cutWidthCm.toIntOrNull() ?: 150).coerceIn(30, max(30, (wMm / 10) - 30))) * 10
                     val cHMm = ((cutHeightCm.toIntOrNull() ?: 150).coerceIn(30, max(30, (hMm / 10) - 30))) * 10
                     val ceilMm = ((ceilingCm.toIntOrNull() ?: 250).coerceIn(150, 1000)) * 10
-                    val roomName = name.ifBlank { "Místnost $defaultRoomNumber" }
+                    val roomName = name.ifBlank { defaultRoomName }
                     val room = when (template) {
                         RoomTemplate.RECTANGLE -> RoomGeometry.createRectangleRoom(roomName, wMm, hMm, ceilMm)
                         RoomTemplate.L_SHAPE -> RoomGeometry.createLShapeRoom(roomName, wMm, hMm, cWMm, cHMm, ceilMm)
@@ -183,7 +189,7 @@ fun ManualRoomSheet(
                     .fillMaxWidth()
                     .height(52.dp)
             ) {
-                Text("Vytvořit a upravit v 2D")
+                Text(stringResource(R.string.manual_create))
             }
             Spacer(Modifier.height(8.dp))
         }

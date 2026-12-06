@@ -17,6 +17,13 @@
 -keepclasseswithmembers class cz.fotometr.app.domain.model.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+-keep,includedescriptorclasses class cz.fotometr.app.domain.backup.**$$serializer { *; }
+-keepclassmembers class cz.fotometr.app.domain.backup.** {
+    *** Companion;
+}
+-keepclasseswithmembers class cz.fotometr.app.domain.backup.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
 
 # Keep ARCore native callbacks & classes
 -keep class com.google.ar.core.** { *; }

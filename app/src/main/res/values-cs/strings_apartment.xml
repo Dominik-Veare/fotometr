@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Apartment editor -->
+    <plurals name="apartment_subtitle">
+        <item quantity="one">%1$d místn. • %2$s</item>
+        <item quantity="few">%1$d místn. • %2$s</item>
+        <item quantity="many">%1$d místn. • %2$s</item>
+        <item quantity="other">%1$d místn. • %2$s</item>
+    </plurals>
+    <string name="apartment_door_locked">Napojeno na dveře</string>
+    <string name="apartment_action_copy">Kopie</string>
+    <string name="apartment_action_ar">AR měření</string>
+    <string name="apartment_action_manual">Ručně 2D</string>
+    <string name="apartment_action_export">Export</string>
+    <string name="apartment_empty_title">Projekt zatím nemá žádné místnosti</string>
+    <string name="apartment_empty_hint">Použij „AR měření“ dole pro zaměření místnosti kamerou, nebo „Ručně 2D“ pro rychlé zadání ze šablony.</string>
+    <string name="apartment_cd_change_backdrop">Změnit pozadí (%1$s)</string>
+    <string name="apartment_cd_toggle_dimensions">Zobrazit/skrýt kóty</string>
+    <string name="apartment_cd_center">Vycentrovat</string>
+    <string name="apartment_cd_undo">Zpět – vrátit poslední změnu</string>
+    <string name="apartment_snap_overlap">Místnosti se nemohou překrývat</string>
+    <string name="apartment_snap_door_linked">Dveře napojeny • Společná zeď</string>
+    <string name="apartment_canvas_ceiling">v = %1$s</string>
+    <string name="apartment_shared_doors">Sdílené dveře</string>
+    <string name="apartment_summary">Souhrn</string>
+
+    <!-- Export -->
+    <string name="export_incomplete">Export se nepodařilo dokončit, zkus to prosím znovu.</string>
+    <string name="export_error_pdf">Chyba při exportu PDF: %1$s</string>
+    <string name="export_error_dxf">Chyba při exportu DXF: %1$s</string>
+    <string name="export_generating">Generuji výkres…</string>
+    <string name="export_no_viewer">V telefonu není aplikace, která tento soubor otevře.</string>
+    <string name="export_share_failed">Soubor se nepodařilo sdílet.</string>
+    <string name="export_title">Export půdorysu – %1$s</string>
+    <plurals name="export_free_remaining">
+        <item quantity="one">V bezplatné verzi máš k dispozici %1$d export zdarma (PDF nebo DXF).</item>
+        <item quantity="few">V bezplatné verzi máš k dispozici %1$d exporty zdarma (PDF nebo DXF).</item>
+        <item quantity="many">V bezplatné verzi máš k dispozici %1$d exportu zdarma (PDF nebo DXF).</item>
+        <item quantity="other">V bezplatné verzi máš k dispozici %1$d exportů zdarma (PDF nebo DXF).</item>
+    </plurals>
+    <string name="export_pdf_heading">PDF výkres (str. 1 celý byt + detail každé místnosti)</string>
+    <string name="export_scale_note">Pokud se půdorys v měřítku %1$s na papír nevejde, použije se nejbližší menší měřítko. Skutečné měřítko je vždy uvedeno v záhlaví výkresu.</string>
+    <string name="export_save_pdf">Uložit PDF výkres</string>
+    <string name="export_dxf_heading">DXF vektorový výkres (CAD)</string>
+    <string name="export_save_dxf">Uložit DXF výkres</string>
+    <string name="export_saved_title">Export uložen</string>
+    <string name="export_open">Otevřít</string>
+    <string name="export_share">Sdílet</string>
+
+    <!-- Shared doors sheet -->
+    <string name="doors_title">Párování sdílených dveří</string>
+    <string name="doors_hint">Vyber dvoje dveře ze dvou sousedních místností, aby se v PDF a DXF nepočítaly dvakrát.</string>
+    <string name="doors_item_title">%1$s – stěna #%2$d</string>
+    <string name="doors_width">Šířka %1$d mm</string>
+    <string name="doors_width_linked">Šířka %1$d mm • Spárováno</string>
+    <string name="doors_unlink">Zrušit</string>
+    <string name="doors_selected">Vybráno</string>
+    <string name="doors_select">Vybrat</string>
+    <string name="doors_pair">Spárovat</string>
+
+    <!-- Apartment summary sheet -->
+    <string name="summary_title">Souhrn – %1$s</string>
+    <string name="summary_floor_area">Podlahová plocha</string>
+    <string name="summary_perimeter">Obvod místností (lišty)</string>
+    <string name="summary_wall_area">Plocha stěn bez oken a dveří (malování)</string>
+    <string name="summary_room_count">Počet místností</string>
+    <string name="summary_rooms_heading">Místnosti</string>
+    <string name="summary_wall_area_note">Plocha stěn = obvod místnosti × výška stropu, bez plochy dveří a oken.</string>
+    <string name="summary_room_line">Obvod %1$s • Stěny %2$s • Výška %3$s</string>
+
+    <!-- Manual room sheet -->
+    <string name="manual_title">Ruční vytvoření místnosti</string>
+    <string name="manual_default_room_name">Místnost %1$d</string>
+    <string name="manual_room_name">Název místnosti</string>
+    <string-array name="manual_quick_names">
+        <item>Obývák</item>
+        <item>Ložnice</item>
+        <item>Kuchyně</item>
+        <item>Koupelna</item>
+        <item>Chodba</item>
+        <item>Pokoj</item>
+    </string-array>
+    <string name="manual_template_heading">Šablona tvaru</string>
+    <string name="manual_template_rectangle">Obdélník</string>
+    <string name="manual_template_l">Tvar L</string>
+    <string name="manual_template_t">Tvar T</string>
+    <string name="manual_width_cm">Šířka (cm)</string>
+    <string name="manual_length_cm">Délka (cm)</string>
+    <string name="manual_cut_width_cm">Výřez šířka (cm)</string>
+    <string name="manual_cut_length_cm">Výřez délka (cm)</string>
+    <string name="manual_wing_width_cm">Křídlo šířka (cm)</string>
+    <string name="manual_wing_length_cm">Křídlo délka (cm)</string>
+    <string name="manual_ceiling_cm">Výška stropu (cm)</string>
+    <string name="manual_create">Vytvořit a upravit v 2D</string>
+
+    <!-- 3D preview -->
+    <string name="preview3d_reset">Reset 3D</string>
+    <string name="preview3d_hint">3D náhled • Táhni pro otáčení • 2 prsty pro přiblížení</string>
+</resources>

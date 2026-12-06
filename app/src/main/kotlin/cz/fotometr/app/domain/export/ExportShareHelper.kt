@@ -3,8 +3,11 @@ package cz.fotometr.app.domain.export
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
+import cz.fotometr.app.R
+import cz.fotometr.app.data.photo.RoomPhotoStore
 import cz.fotometr.app.domain.model.Apartment
 import cz.fotometr.app.domain.model.DisplayUnit
+import cz.fotometr.app.ui.common.labelRes
 import java.io.File
 import java.io.IOException
 import java.text.Normalizer
@@ -17,15 +20,18 @@ object ExportShareHelper {
 
     private const val EXPORTS_DIR = "exports"
 
+    /** Room photos are decoded no larger than this for the PDF, which keeps the file small. */
+    private const val PDF_PHOTO_MAX_SIZE_PX = 1200
+
     fun writeDxfToUri(
         context: Context,
         uri: Uri,
         apartment: Apartment,
         unit: DxfUnit = DxfUnit.MILLIMETERS
     ) {
-        val dxfContent = DxfExporter.export(apartment, unit)
+        val dxfContent = DxfExporter.export(apartment, unit, dxfLabels(context))
         val out = context.contentResolver.openOutputStream(uri)
-            ?: throw IOException("Nepodařilo se otevřít cílový soubor pro zápis.")
+            ?: throw IOException(context.getString(R.string.dxfdoc_error_open_output))
         out.use { stream ->
             stream.write(dxfContent.toByteArray(Charsets.US_ASCII))
             stream.flush()
@@ -41,16 +47,19 @@ object ExportShareHelper {
         displayUnit: DisplayUnit = DisplayUnit.METERS
     ) {
         val tempFile = buildExportFile(context, apartment.name, "pdf")
+        val photoStore = RoomPhotoStore(context)
         try {
             PdfFloorPlanExporter.export(
                 apartment = apartment,
                 outputFile = tempFile,
                 paperSize = paperSize,
                 scaleOption = scaleOption,
-                displayUnit = displayUnit
+                displayUnit = displayUnit,
+                photoLoader = { fileName -> photoStore.load(fileName, PDF_PHOTO_MAX_SIZE_PX) },
+                labels = pdfLabels(context)
             )
             val out = context.contentResolver.openOutputStream(uri)
-                ?: throw IOException("Nepodařilo se otevřít cílový soubor pro zápis.")
+                ?: throw IOException(context.getString(R.string.pdfdoc_error_open_output))
             out.use { stream ->
                 tempFile.inputStream().use { input ->
                     input.copyTo(stream)
@@ -61,6 +70,61 @@ object ExportShareHelper {
             tempFile.delete()
         }
     }
+
+    /** PDF texts in the language of [context], resolved from string resources. */
+    fun pdfLabels(context: Context): PdfLabels {
+        val res = context.resources
+        return PdfLabels(
+            defaultTitle = context.getString(R.string.pdfdoc_default_title),
+            overviewSubtitle = context.getString(R.string.pdfdoc_overview_subtitle),
+            roomDetailSubtitle = context.getString(R.string.pdfdoc_room_detail_subtitle),
+            defaultApartmentName = context.getString(R.string.pdfdoc_default_apartment_name),
+            defaultRoomName = { number -> context.getString(R.string.pdfdoc_default_room_name, number) },
+            date = context.getString(R.string.pdfdoc_date),
+            scale = context.getString(R.string.pdfdoc_scale),
+            totalArea = context.getString(R.string.pdfdoc_total_area),
+            roomCount = context.getString(R.string.pdfdoc_room_count),
+            ceilingHeight = context.getString(R.string.pdfdoc_ceiling_height),
+            area = context.getString(R.string.pdfdoc_area),
+            perimeter = context.getString(R.string.pdfdoc_perimeter),
+            wallArea = context.getString(R.string.pdfdoc_wall_area),
+            noRooms = context.getString(R.string.pdfdoc_no_rooms),
+            ceilingHeightSymbol = context.getString(R.string.pdfdoc_ceiling_height_symbol),
+            wallPrefix = context.getString(R.string.pdfdoc_wall_prefix),
+            summaryTitle = context.getString(R.string.pdfdoc_summary_title),
+            columnRoom = context.getString(R.string.pdfdoc_column_room),
+            columnArea = context.getString(R.string.pdfdoc_column_area),
+            columnHeight = context.getString(R.string.pdfdoc_column_height),
+            columnPerimeter = context.getString(R.string.pdfdoc_column_perimeter),
+            moreRooms = { count -> res.getQuantityString(R.plurals.pdfdoc_more_rooms, count, count) },
+            totalFloorArea = context.getString(R.string.pdfdoc_total_floor_area),
+            totalPerimeter = context.getString(R.string.pdfdoc_total_perimeter),
+            totalWallArea = context.getString(R.string.pdfdoc_total_wall_area),
+            legendTitle = context.getString(R.string.pdfdoc_legend_title),
+            legendPillar = context.getString(R.string.default_pillar_label),
+            wallElementsTitle = context.getString(R.string.pdfdoc_wall_elements_title),
+            columnWall = context.getString(R.string.pdfdoc_column_wall),
+            columnElement = context.getString(R.string.pdfdoc_column_element),
+            columnSize = context.getString(R.string.pdfdoc_column_size),
+            columnOffset = context.getString(R.string.pdfdoc_column_offset),
+            columnSill = context.getString(R.string.pdfdoc_column_sill),
+            noWallElements = context.getString(R.string.pdfdoc_no_wall_elements),
+            moreElements = { count -> res.getQuantityString(R.plurals.pdfdoc_more_elements, count, count) },
+            pillarsTitle = context.getString(R.string.pdfdoc_pillars_title),
+            columnName = context.getString(R.string.pdfdoc_column_name),
+            columnShape = context.getString(R.string.pdfdoc_column_shape),
+            columnDimensions = context.getString(R.string.pdfdoc_column_dimensions),
+            morePillars = { count -> res.getQuantityString(R.plurals.pdfdoc_more_pillars, count, count) },
+            noteTitle = context.getString(R.string.pdfdoc_note_title),
+            elementTypeName = { type -> context.getString(type.labelRes()) },
+            pillarShapeName = { shape -> context.getString(shape.labelRes()) }
+        )
+    }
+
+    /** DXF texts in the language of [context]; the exporter transliterates them to ASCII. */
+    fun dxfLabels(context: Context): DxfLabels = DxfLabels(
+        ceilingHeightSymbol = context.getString(R.string.dxfdoc_ceiling_height_symbol)
+    )
 
     /**
      * Removes a document created by the system file picker when the export into it failed or was

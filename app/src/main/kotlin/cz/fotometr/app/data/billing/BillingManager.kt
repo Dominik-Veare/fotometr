@@ -16,6 +16,7 @@ import com.android.billingclient.api.PurchasesUpdatedListener
 import com.android.billingclient.api.QueryProductDetailsParams
 import com.android.billingclient.api.QueryPurchasesParams
 import cz.fotometr.app.BuildConfig
+import cz.fotometr.app.R
 import cz.fotometr.app.domain.billing.FreeTierPolicy
 import cz.fotometr.app.domain.billing.PurchaseSignatureVerifier
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -132,7 +133,7 @@ class BillingManager(
         clearStatusMessage()
         if (!billingClient.isReady) {
             _state.update {
-                it.copy(statusMessage = "Google Play není momentálně dostupný. Zkontroluj připojení a zkus to znovu.")
+                it.copy(statusMessage = appContext.getString(R.string.billing_play_unavailable))
             }
             startConnection()
             return
@@ -150,7 +151,7 @@ class BillingManager(
             if (billingResult.responseCode != BillingClient.BillingResponseCode.OK) {
                 if (userInitiated) {
                     _state.update {
-                        it.copy(statusMessage = "Nepodařilo se ověřit nákupy v Google Play.")
+                        it.copy(statusMessage = appContext.getString(R.string.billing_verify_purchases_failed))
                     }
                 }
                 return@queryPurchasesAsync
@@ -170,7 +171,7 @@ class BillingManager(
                         isPro = false,
                         isPurchaseInProgress = false,
                         statusMessage = if (userInitiated) {
-                            "Pro tento Google účet nebyl nalezen žádný dřívější nákup."
+                            appContext.getString(R.string.billing_no_previous_purchase)
                         } else {
                             it.statusMessage
                         }
@@ -184,7 +185,7 @@ class BillingManager(
         clearStatusMessage()
         if (!billingClient.isReady) {
             _state.update {
-                it.copy(statusMessage = "Google Play není připojen. Zkontroluj připojení k internetu a zkus to znovu.")
+                it.copy(statusMessage = appContext.getString(R.string.billing_play_not_connected))
             }
             startConnection()
             return
@@ -194,7 +195,7 @@ class BillingManager(
         if (details == null) {
             queryProductDetails()
             _state.update {
-                it.copy(statusMessage = "Načítám cenu z Google Play, zkus klepnout ještě jednou za okamžik.")
+                it.copy(statusMessage = appContext.getString(R.string.billing_loading_price))
             }
             return
         }
@@ -212,7 +213,7 @@ class BillingManager(
             _state.update {
                 it.copy(
                     isPurchaseInProgress = false,
-                    statusMessage = "Nepodařilo se otevřít platbu Google Play (${result.responseCode})."
+                    statusMessage = appContext.getString(R.string.billing_open_payment_failed, result.responseCode)
                 )
             }
         }
@@ -243,7 +244,7 @@ class BillingManager(
                 _state.update {
                     it.copy(
                         isPurchaseInProgress = false,
-                        statusMessage = "Platba nebyla dokončena (kód ${billingResult.responseCode})."
+                        statusMessage = appContext.getString(R.string.billing_payment_not_completed, billingResult.responseCode)
                     )
                 }
             }
@@ -268,7 +269,7 @@ class BillingManager(
                         it.copy(
                             isPro = false,
                             isPurchaseInProgress = false,
-                            statusMessage = "Nepodařilo se ověřit podpis nákupu z Google Play."
+                            statusMessage = appContext.getString(R.string.billing_signature_failed)
                         )
                     }
                     return
@@ -279,7 +280,7 @@ class BillingManager(
                     it.copy(
                         isPro = true,
                         isPurchaseInProgress = false,
-                        statusMessage = if (userInitiated) "Plná verze Fotometru je odemčená natrvalo!" else null
+                        statusMessage = if (userInitiated) appContext.getString(R.string.billing_unlocked_forever) else null
                     )
                 }
 
@@ -295,7 +296,7 @@ class BillingManager(
                 _state.update {
                     it.copy(
                         isPurchaseInProgress = false,
-                        statusMessage = "Platba čeká na dokončení v Google Play. Jakmile proběhne, plná verze se automaticky odemkne."
+                        statusMessage = appContext.getString(R.string.billing_payment_pending)
                     )
                 }
             }

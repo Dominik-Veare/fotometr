@@ -5,10 +5,10 @@ import androidx.compose.ui.graphics.Color
 /**
  * 1-tap visual backdrop theme for 2D and 3D room/project canvases.
  */
-enum class CanvasBackdropTheme(val labelCs: String) {
-    ARCHITECT("Výkres"),
-    GARDEN("Tráva & obloha"),
-    BLUEPRINT("Modrák");
+enum class CanvasBackdropTheme {
+    ARCHITECT,
+    GARDEN,
+    BLUEPRINT;
 
     fun next(): CanvasBackdropTheme = entries[(ordinal + 1) % entries.size]
 }

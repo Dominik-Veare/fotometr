@@ -39,6 +39,27 @@ object FreeTierPolicy {
         return AccessDecision.RequiresPro(PaywallTrigger.ROOM_LIMIT)
     }
 
+    /**
+     * Restoring a backup must not be a way around the free limits: the result has to fit
+     * into what a free user could have created by hand.
+     */
+    fun canImportBackup(
+        isPro: Boolean,
+        currentApartmentCount: Int,
+        currentRoomCount: Int,
+        importedApartmentCount: Int,
+        importedRoomCount: Int
+    ): AccessDecision {
+        if (isPro) return AccessDecision.Allowed
+        if (currentApartmentCount + importedApartmentCount > MAX_FREE_APARTMENTS) {
+            return AccessDecision.RequiresPro(PaywallTrigger.APARTMENT_LIMIT)
+        }
+        if (currentRoomCount + importedRoomCount > MAX_FREE_ROOMS_TOTAL) {
+            return AccessDecision.RequiresPro(PaywallTrigger.ROOM_LIMIT)
+        }
+        return AccessDecision.Allowed
+    }
+
     fun canExport(isPro: Boolean, completedFreeExports: Int): AccessDecision {
         if (isPro || completedFreeExports < MAX_FREE_EXPORTS) {
             return AccessDecision.Allowed

@@ -201,6 +201,34 @@ class DxfExporterTest {
         )
     }
 
+    @Test
+    fun `room label uses the English height symbol by default`() {
+        val dxf = DxfExporter.export(Apartment(id = "a", name = "Flat", rooms = listOf(rectRoom())), DxfUnit.MILLIMETERS)
+        assertTrue("Expected English ceiling height label", dxf.contains("1\nh = 2,65 m\n"))
+        assertFalse("Czech height symbol must not be hard-coded", dxf.contains("1\nv = 2,65 m\n"))
+    }
+
+    @Test
+    fun `Czech labels with diacritics are transliterated and keep the file pure ASCII`() {
+        val labels = DxfLabels(ceilingHeightSymbol = "Výška stropu – světlá (měřeno) ²")
+        val room = rectRoom(name = "Dětský pokoj")
+        val apartment = Apartment(id = "apt-cz", name = "Žluťoučký byt", rooms = listOf(room))
+
+        for (unit in DxfUnit.values()) {
+            val dxf = DxfExporter.export(apartment, unit, labels)
+            assertTrue(
+                "Expected transliterated label in DXF ($unit)",
+                dxf.contains("1\nVyska stropu - svetla (mereno) 2 = 2,65 m\n")
+            )
+            assertTrue("Expected transliterated room name ($unit)", dxf.contains("1\nDetsky pokoj\n"))
+            assertTrue(
+                "All characters in AC1009 DXF must be 7-bit ASCII ($unit)",
+                dxf.all { it.code in 0x0A..0x7E }
+            )
+            assertEquals(dxf, String(dxf.toByteArray(Charsets.US_ASCII), Charsets.US_ASCII))
+        }
+    }
+
     private fun wallLine(x1: Int, y1: Int, x2: Int, y2: Int) =
         "0\nLINE\n8\nWALLS\n10\n$x1\n20\n$y1\n30\n0\n11\n$x2\n21\n$y2\n31\n0\n"
 

@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="action_cancel">Zrušit</string>
+    <string name="action_save">Uložit</string>
+    <string name="action_delete">Smazat</string>
+    <string name="action_ok">OK</string>
+    <string name="action_back">Zpět</string>
+    <string name="action_close">Zavřít</string>
+    <string name="action_done">Hotovo</string>
+    <string name="action_confirm">Potvrdit</string>
+    <string name="action_edit">Upravit</string>
+    <string name="action_add">Přidat</string>
+    <string name="action_undo">Zpět</string>
+    <string name="action_rename">Přejmenovat</string>
+    <string name="action_continue">Pokračovat</string>
+    <string name="action_skip">Přeskočit</string>
+    <string name="action_retry">Zkusit znovu</string>
+
+    <string name="unit_meters">Metry (m)</string>
+    <string name="unit_centimeters">Centimetry (cm)</string>
+    <string name="unit_millimeters">Milimetry (mm)</string>
+
+    <string name="element_door">Dveře</string>
+    <string name="element_window">Okno</string>
+    <string name="element_radiator">Radiátor</string>
+    <string name="element_niche">Výklenek</string>
+    <string name="element_custom">Jiný prvek</string>
+
+    <string name="door_swing_inward_left">Dovnitř vlevo</string>
+    <string name="door_swing_inward_right">Dovnitř vpravo</string>
+    <string name="door_swing_outward_left">Ven vlevo</string>
+    <string name="door_swing_outward_right">Ven vpravo</string>
+    <string name="door_swing_sliding">Posuvné</string>
+
+    <string name="pillar_rectangular">Obdélníkový</string>
+    <string name="pillar_circular">Kruhový</string>
+
+    <string name="paper_a4_landscape">A4 na šířku</string>
+    <string name="paper_a4_portrait">A4 na výšku</string>
+    <string name="paper_a3_landscape">A3 na šířku</string>
+    <string name="pdf_scale_auto">Automaticky</string>
+
+    <string name="backdrop_architect">Výkres</string>
+    <string name="backdrop_garden">Tráva &amp; obloha</string>
+    <string name="backdrop_blueprint">Modrák</string>
+
+    <string name="default_project_name">Nový projekt</string>
+    <string name="default_pillar_label">Sloup</string>
+</resources>

@@ -5,6 +5,7 @@ import cz.fotometr.app.domain.model.DisplayUnit
 import cz.fotometr.app.domain.model.PillarShape
 import cz.fotometr.app.domain.model.Point2D
 import cz.fotometr.app.domain.model.Room
+import cz.fotometr.app.domain.model.WallElement
 import cz.fotometr.app.domain.model.WallElementType
 import java.util.Locale
 import kotlin.math.PI
@@ -30,6 +31,16 @@ data class BoundingBox(
     val centerX: Double get() = (minX + maxX) / 2.0
     val centerY: Double get() = (minY + maxY) / 2.0
 }
+
+data class ApartmentSummary(
+    val roomCount: Int,
+    /** Net floor area of all rooms, m2. */
+    val floorAreaSqM: Double,
+    /** Sum of all room perimeters (skirting-board length), mm. */
+    val perimeterMm: Double,
+    /** Paintable wall area of all rooms without doors and windows, m2. */
+    val wallAreaSqM: Double
+)
 
 data class DoorSnapMatch(
     val movingElementId: String,
@@ -117,6 +128,92 @@ object RoomGeometry {
         }
         return max(0.0, baseArea + nichesArea - pillarsArea)
     }
+
+    /**
+     * Paintable wall area of [room] in m2: perimeter x ceiling height minus doors and windows
+     * (clipped to the ceiling height).
+     */
+    fun wallAreaSqM(room: Room): Double {
+        if (room.vertices.size < 3) return 0.0
+        val gross = perimeterMm(room) * room.ceilingHeightMm
+        val openings = room.wallElements
+            .filter { it.type == WallElementType.DOOR || it.type == WallElementType.WINDOW }
+            .sumOf { elem ->
+                val top = min(elem.elevationMm + elem.heightMm, room.ceilingHeightMm)
+                val visibleHeight = max(0, top - max(0, elem.elevationMm))
+                elem.widthMm.toDouble() * visibleHeight
+            }
+        return max(0.0, gross - openings) / 1_000_000.0
+    }
+
+    /** Totals over all rooms of [apartment]. */
+    fun apartmentSummary(apartment: Apartment): ApartmentSummary = ApartmentSummary(
+        roomCount = apartment.rooms.size,
+        floorAreaSqM = apartment.rooms.sumOf { netFloorAreaSqM(it) },
+        perimeterMm = apartment.rooms.sumOf { perimeterMm(it) },
+        wallAreaSqM = apartment.rooms.sumOf { wallAreaSqM(it) }
+    )
+
+    /**
+     * Lengths of the two diagonals of a four-cornered room (corner 0-2 and corner 1-3), or
+     * `null` for any other shape. Equal diagonals + equal opposite walls = a true rectangle.
+     */
+    fun diagonalsMm(room: Room): Pair<Double, Double>? {
+        if (room.vertices.size != 4) return null
+        return distanceMm(room.vertices[0], room.vertices[2]) to distanceMm(room.vertices[1], room.vertices[3])
+    }
+
+    /**
+     * Scales the floor plan of [room] by [factor] (walls, wall elements along the walls, pillars).
+     * Heights are left alone. Used to correct an AR scan against one tape-measured wall.
+     */
+    fun scaleRoom(room: Room, factor: Double): Room {
+        if (factor <= 0.0 || abs(factor - 1.0) < 1e-9) return room
+        val scaled = room.copy(
+            vertices = room.vertices.map { Point2D(it.xMm * factor, it.yMm * factor) },
+            wallElements = room.wallElements.map { elem ->
+                elem.copy(
+                    offsetFromStartMm = (elem.offsetFromStartMm * factor).roundToInt(),
+                    widthMm = max(1, (elem.widthMm * factor).roundToInt())
+                )
+            },
+            interiorElements = room.interiorElements.map { elem ->
+                elem.copy(center = Point2D(elem.center.xMm * factor, elem.center.yMm * factor))
+            }
+        )
+        return fitWallElementsToWalls(scaled)
+    }
+
+    /**
+     * Corrects an AR-scanned room so that wall [wallIndex] is exactly [measuredLengthMm] long,
+     * scaling the whole plan by the same ratio. Returns `null` when the correction is implausible
+     * (more than +-[MAX_CALIBRATION_DEVIATION], i.e. the wrong wall or a typo).
+     */
+    fun calibrateRoomToWall(room: Room, wallIndex: Int, measuredLengthMm: Double): Room? {
+        if (room.vertices.size < 3 || wallIndex !in room.vertices.indices) return null
+        val current = wallLengthMm(room, wallIndex)
+        if (current < 1.0 || measuredLengthMm < 1.0) return null
+        val factor = measuredLengthMm / current
+        if (abs(factor - 1.0) > MAX_CALIBRATION_DEVIATION) return null
+        return scaleRoom(room, factor)
+    }
+
+    /** Largest accepted AR correction: 15 %. */
+    const val MAX_CALIBRATION_DEVIATION = 0.15
+
+    /**
+     * Independent copy of [room]: new ids for the room and all its elements, shared-door links
+     * and the photo dropped (they belong to the original).
+     */
+    fun duplicateRoom(room: Room, newName: String): Room = room.copy(
+        id = java.util.UUID.randomUUID().toString(),
+        name = newName,
+        wallElements = room.wallElements.map {
+            it.copy(id = java.util.UUID.randomUUID().toString(), linkedElementId = null)
+        },
+        interiorElements = room.interiorElements.map { it.copy(id = java.util.UUID.randomUUID().toString()) },
+        photoFileName = null
+    )
 
     /**
      * In screen/plan coordinates (+X right, +Y down), a positive shoelace sum corresponds
@@ -265,38 +362,128 @@ object RoomGeometry {
         val ux = (end.xMm - start.xMm) / currentLen
         val uy = (end.yMm - start.yMm) / currentLen
         val delta = newLengthMm - currentLen
-        val shiftX = ux * delta
-        val shiftY = uy * delta
+        if (abs(delta) < EPS) return room
 
+        // Prefer moving the end of the wall. If that would flip or collapse the wall that has to
+        // absorb the change (e.g. lengthening an L-shape arm past its notch), move the start
+        // side instead. If neither gives a sound polygon, leave the room untouched.
+        val updatedVertices = sequenceOf(true, false)
+            .map { moveEnd -> propagateWallLengthChange(room.vertices, idx, ux * delta, uy * delta, moveEnd) }
+            .firstOrNull { candidate -> isShapePreservingEdit(room.vertices, candidate) }
+            ?: return room
+
+        return fitWallElementsToWalls(room.copy(vertices = updatedVertices))
+    }
+
+    /**
+     * Shifts one end of wall [idx] by `(shiftX, shiftY)` and carries the shift along the chain of
+     * walls perpendicular (±5°) to it, until a non-perpendicular wall absorbs the change.
+     * [moveEnd] = true moves the end vertex and walks forward; false moves the start vertex by the
+     * opposite shift and walks backward.
+     */
+    private fun propagateWallLengthChange(
+        vertices: List<Point2D>,
+        idx: Int,
+        shiftX: Double,
+        shiftY: Double,
+        moveEnd: Boolean
+    ): List<Point2D> {
+        val n = vertices.size
+        val nextIdx = (idx + 1) % n
+        val wallLen = distanceMm(vertices[idx], vertices[nextIdx])
+        val ux = (vertices[nextIdx].xMm - vertices[idx].xMm) / wallLen
+        val uy = (vertices[nextIdx].yMm - vertices[idx].yMm) / wallLen
         val orthoSinTol = sin(Math.toRadians(5.0))
-        val updatedVertices = room.vertices.toMutableList()
+        val sx = if (moveEnd) shiftX else -shiftX
+        val sy = if (moveEnd) shiftY else -shiftY
+        val step = if (moveEnd) 1 else n - 1
+        val stopAt = if (moveEnd) idx else nextIdx
 
-        // Always shift the end vertex of the edited wall.
-        updatedVertices[nextIdx] = Point2D(end.xMm + shiftX, end.yMm + shiftY)
-
-        // Check if the wall immediately following nextIdx is perpendicular to wallIndex.
-        // If so, propagate the shift along connected perpendicular edges until we reach an
-        // edge that is parallel (or non-perpendicular) to wallIndex, which absorbs the delta.
-        var cur = nextIdx
+        val updated = vertices.toMutableList()
+        var cur = if (moveEnd) nextIdx else idx
+        updated[cur] = Point2D(vertices[cur].xMm + sx, vertices[cur].yMm + sy)
         while (true) {
-            val following = (cur + 1) % n
-            if (following == idx) break
-            val pA = room.vertices[cur]
-            val pB = room.vertices[following]
+            val neighbour = (cur + step) % n
+            if (neighbour == stopAt) break
+            val pA = vertices[cur]
+            val pB = vertices[neighbour]
             val edgeLen = distanceMm(pA, pB)
             if (edgeLen < EPS) break
             val ex = (pB.xMm - pA.xMm) / edgeLen
             val ey = (pB.yMm - pA.yMm) / edgeLen
-            val dotWithWall = abs(ex * ux + ey * uy)
-            if (dotWithWall <= orthoSinTol) {
-                updatedVertices[following] = Point2D(pB.xMm + shiftX, pB.yMm + shiftY)
-                cur = following
-            } else {
-                break
+            if (abs(ex * ux + ey * uy) > orthoSinTol) break
+            updated[neighbour] = Point2D(pB.xMm + sx, pB.yMm + sy)
+            cur = neighbour
+        }
+        return updated
+    }
+
+    /**
+     * `true` if [after] is still the same shape as [before]: no wall collapsed or reversed
+     * direction, and the outline does not cross itself.
+     */
+    private fun isShapePreservingEdit(before: List<Point2D>, after: List<Point2D>): Boolean {
+        val n = before.size
+        if (after.size != n) return false
+        for (i in 0 until n) {
+            val oldDx = before[(i + 1) % n].xMm - before[i].xMm
+            val oldDy = before[(i + 1) % n].yMm - before[i].yMm
+            val newDx = after[(i + 1) % n].xMm - after[i].xMm
+            val newDy = after[(i + 1) % n].yMm - after[i].yMm
+            if (hypot(newDx, newDy) < 1.0) return false
+            if (hypot(oldDx, oldDy) >= EPS && oldDx * newDx + oldDy * newDy <= 0.0) return false
+        }
+        for (i in 0 until n) {
+            for (j in i + 2 until n) {
+                if (i == 0 && j == n - 1) continue // adjacent via the closing edge
+                if (segmentsProperlyIntersect(after[i], after[(i + 1) % n], after[j], after[(j + 1) % n])) {
+                    return false
+                }
             }
         }
+        return true
+    }
 
-        return fitWallElementsToWalls(room.copy(vertices = updatedVertices))
+    /**
+     * Extra points (in the same coordinate space as [verts]) covered by things drawn outside the
+     * room polygon: door swing arcs and wall niches. Add them to the polygon when computing how
+     * much space a drawing of the room needs, so these parts are not cropped.
+     */
+    fun elementExtentPoints(verts: List<Point2D>, room: Room): List<Point2D> {
+        val n = verts.size
+        if (n < 3) return emptyList()
+        val points = ArrayList<Point2D>()
+        for (elem in room.wallElements) {
+            if (elem.wallIndex !in 0 until n) continue
+            val a = verts[elem.wallIndex]
+            val b = verts[(elem.wallIndex + 1) % n]
+            val len = distanceMm(a, b)
+            if (len < 1.0) continue
+            val tx = (b.xMm - a.xMm) / len
+            val ty = (b.yMm - a.yMm) / len
+            val out = outwardNormal(verts, elem.wallIndex)
+            val start = elem.offsetFromStartMm.toDouble().coerceIn(0.0, len)
+            val end = (start + elem.widthMm).coerceIn(start, len)
+            val width = end - start
+
+            val (nx, ny, reach) = when (elem.type) {
+                WallElementType.DOOR -> {
+                    if (elem.doorSwing == cz.fotometr.app.domain.model.DoorSwing.SLIDING) continue
+                    val inward = elem.doorSwing == cz.fotometr.app.domain.model.DoorSwing.INWARD_LEFT ||
+                        elem.doorSwing == cz.fotometr.app.domain.model.DoorSwing.INWARD_RIGHT
+                    val sign = if (inward) -1.0 else 1.0
+                    // Outward doors hinge on the outer wall face, so add the wall thickness.
+                    val reach = width + if (inward) 0.0 else room.thicknessForWall(elem.wallIndex).toDouble()
+                    Triple(out.xMm * sign, out.yMm * sign, reach)
+                }
+                WallElementType.NICHE ->
+                    Triple(out.xMm, out.yMm, (if (elem.depthMm > 0) elem.depthMm else 150).toDouble())
+                else -> continue
+            }
+            points.add(Point2D(a.xMm + tx * start + nx * reach, a.yMm + ty * start + ny * reach))
+            points.add(Point2D(a.xMm + tx * end + nx * reach, a.yMm + ty * end + ny * reach))
+        }
+        return points
     }
 
     /**
@@ -363,6 +550,77 @@ object RoomGeometry {
         // Preserve the original list order.
         val result = room.wallElements.mapNotNull { fitted[it.id] }
         return if (result == room.wallElements) room else room.copy(wallElements = result)
+    }
+
+    /**
+     * `true` if the two doors sit opposite each other across one partition wall, i.e. they can be
+     * the same physical door: walls back-to-back (within 5 degrees), a wall-thickness gap between
+     * them (+-250 mm) and door centres no more than 300 mm apart along the wall.
+     */
+    fun areDoorsFacing(roomA: Room, doorA: WallElement, roomB: Room, doorB: WallElement): Boolean {
+        val vertsA = roomWorldVertices(roomA)
+        val vertsB = roomWorldVertices(roomB)
+        if (vertsA.size < 3 || vertsB.size < 3) return false
+        if (doorA.wallIndex !in vertsA.indices || doorB.wallIndex !in vertsB.indices) return false
+
+        fun centre(verts: List<Point2D>, door: WallElement): Point2D? {
+            val a = verts[door.wallIndex]
+            val b = verts[(door.wallIndex + 1) % verts.size]
+            val len = distanceMm(a, b)
+            if (len < EPS) return null
+            val along = door.offsetFromStartMm + door.widthMm / 2.0
+            return Point2D(a.xMm + (b.xMm - a.xMm) / len * along, a.yMm + (b.yMm - a.yMm) / len * along)
+        }
+        val centreA = centre(vertsA, doorA) ?: return false
+        val centreB = centre(vertsB, doorB) ?: return false
+        val normalA = outwardNormal(vertsA, doorA.wallIndex)
+        val normalB = outwardNormal(vertsB, doorB.wallIndex)
+        if (normalA.xMm * normalB.xMm + normalA.yMm * normalB.yMm > -cos(Math.toRadians(5.0))) return false
+
+        val dx = centreB.xMm - centreA.xMm
+        val dy = centreB.yMm - centreA.yMm
+        val gap = dx * normalA.xMm + dy * normalA.yMm
+        val sideways = abs(dx * -normalA.yMm + dy * normalA.xMm)
+        val wallThickness = max(
+            roomA.thicknessForWall(doorA.wallIndex),
+            roomB.thicknessForWall(doorB.wallIndex)
+        ).toDouble()
+        return abs(gap - wallThickness) <= 250.0 && sideways <= 300.0
+    }
+
+    /**
+     * Unlinks shared doors that no longer face each other (a room was dragged away, rotated, or
+     * the door was moved along its wall). A stale link would make every drawing skip one of the
+     * two doors, so that room would appear to have no door at all.
+     * Returns the same instance when nothing needs fixing.
+     */
+    fun clearSeparatedDoorLinks(apartment: Apartment): Apartment {
+        val owners = HashMap<String, Pair<Room, WallElement>>()
+        for (room in apartment.rooms) for (elem in room.wallElements) owners[elem.id] = room to elem
+
+        val stale = HashSet<String>()
+        for ((room, elem) in owners.values) {
+            val partner = elem.linkedElementId?.let { owners[it] } ?: continue
+            if (!areDoorsFacing(room, elem, partner.first, partner.second)) {
+                stale.add(elem.id)
+                stale.add(partner.second.id)
+            }
+        }
+        if (stale.isEmpty()) return apartment
+
+        return apartment.copy(
+            rooms = apartment.rooms.map { room ->
+                if (room.wallElements.none { it.id in stale }) {
+                    room
+                } else {
+                    room.copy(
+                        wallElements = room.wallElements.map { elem ->
+                            if (elem.id in stale) elem.copy(linkedElementId = null) else elem
+                        }
+                    )
+                }
+            }
+        )
     }
 
     /**
@@ -595,6 +853,8 @@ object RoomGeometry {
         if (movingVerts.size < 2 || otherRooms.isEmpty()) {
             return SnapResult(movingRoom.offsetXMm, movingRoom.offsetYMm, snapped = false)
         }
+        // The other rooms do not move during a snap: transform each of them once, not per wall.
+        val otherVertsByRoom = otherRooms.map { roomWorldVertices(it) }
 
         // Priority 1: Door-to-door magnetic snap with rigid angle alignment (±25°)
         // Never bends any wall — rigidly rotates the moving room so the two door walls become 100% parallel.
@@ -621,8 +881,8 @@ object RoomGeometry {
                 val ang1Deg = Math.toDegrees(atan2(n1Raw.yMm, n1Raw.xMm))
                 val thick1 = movingRoom.thicknessForWall(i)
 
-                for (other in otherRooms) {
-                    val otherVerts = roomWorldVertices(other)
+                for ((otherIdx, other) in otherRooms.withIndex()) {
+                    val otherVerts = otherVertsByRoom[otherIdx]
                     if (otherVerts.size < 2) continue
                     val otherDoors = other.wallElements.filter {
                         it.type == WallElementType.DOOR && it.wallIndex in otherVerts.indices
@@ -655,14 +915,25 @@ object RoomGeometry {
                         val t1x = (a2.xMm - a1.xMm) / len1
                         val t1y = (a2.yMm - a1.yMm) / len1
                         val mCenterDist = mDoor.offsetFromStartMm + mDoor.widthMm / 2.0
-                        val mCenter = Point2D(a1.xMm + t1x * mCenterDist, a1.yMm + t1y * mCenterDist)
+                        val mCenterRot = Point2D(a1.xMm + t1x * mCenterDist, a1.yMm + t1y * mCenterDist)
+
+                        // Rotate about the moving door itself, not about the room's local origin:
+                        // otherwise a door on a far wall swings metres away before the tolerance
+                        // check and two visually touching doors fail to snap.
+                        val rawLen = distanceMm(a1Raw, a2Raw)
+                        val mCenter = Point2D(
+                            a1Raw.xMm + (a2Raw.xMm - a1Raw.xMm) / rawLen * mCenterDist,
+                            a1Raw.yMm + (a2Raw.yMm - a1Raw.yMm) / rawLen * mCenterDist
+                        )
+                        val pivotX = mCenter.xMm - mCenterRot.xMm
+                        val pivotY = mCenter.yMm - mCenterRot.yMm
 
                         val t2x = (b2.xMm - b1.xMm) / len2
                         val t2y = (b2.yMm - b1.yMm) / len2
                         val oCenterDist = oDoor.offsetFromStartMm + oDoor.widthMm / 2.0
                         val oCenter = Point2D(b1.xMm + t2x * oCenterDist, b1.yMm + t2y * oCenterDist)
 
-                        val currentGap = (b1.xMm - a1.xMm) * n1.xMm + (b1.yMm - a1.yMm) * n1.yMm
+                        val currentGap = (b1.xMm - mCenter.xMm) * n1.xMm + (b1.yMm - mCenter.yMm) * n1.yMm
                         val targetGap = max(thick1, other.thicknessForWall(j)).toDouble()
                         val gapDelta = currentGap - targetGap
                         val tanDelta = (oCenter.xMm - mCenter.xMm) * t1x + (oCenter.yMm - mCenter.yMm) * t1y
@@ -671,8 +942,8 @@ object RoomGeometry {
                             val score = hypot(gapDelta, tanDelta) + abs(rotDelta) * 2.0
                             if (score < bestDoorScore) {
                                 bestDoorScore = score
-                                bestDoorShiftX = n1.xMm * gapDelta + t1x * tanDelta
-                                bestDoorShiftY = n1.yMm * gapDelta + t1y * tanDelta
+                                bestDoorShiftX = pivotX + n1.xMm * gapDelta + t1x * tanDelta
+                                bestDoorShiftY = pivotY + n1.yMm * gapDelta + t1y * tanDelta
                                 bestDoorRotDeg = candidateRotDeg
                                 bestDoorMatch = DoorSnapMatch(
                                     movingElementId = mDoor.id,
@@ -718,8 +989,8 @@ object RoomGeometry {
             val aMin = min(projA1, projA2)
             val aMax = max(projA1, projA2)
 
-            for (other in otherRooms) {
-                val otherVerts = roomWorldVertices(other)
+            for ((otherIdx, other) in otherRooms.withIndex()) {
+                val otherVerts = otherVertsByRoom[otherIdx]
                 if (otherVerts.size < 2) continue
                 for (j in otherVerts.indices) {
                     val b1 = otherVerts[j]
@@ -913,29 +1184,35 @@ object RoomGeometry {
         var snappedAxisY = false
         val guides = mutableListOf<Pair<Point2D, Point2D>>()
 
-        // 1. Axis / right-angle alignment to adjacent vertices
+        // 1. Axis / right-angle alignment to adjacent vertices.
+        // Remember WHICH neighbour each axis snapped to: the wall towards that neighbour is the
+        // one that became axis-aligned, so it is the wall whose length we can match below.
+        var xAnchor: Point2D? = null
+        var yAnchor: Point2D? = null
         val dxPrev = abs(x - prev.xMm)
         val dxNext = abs(x - next.xMm)
         if (dxPrev <= axisSnapThresholdMm && dxPrev <= dxNext) {
-            x = prev.xMm
-            snappedAxisX = true
-            guides.add(prev to Point2D(x, y))
+            xAnchor = prev
         } else if (dxNext <= axisSnapThresholdMm) {
-            x = next.xMm
+            xAnchor = next
+        }
+        xAnchor?.let { anchor ->
+            x = anchor.xMm
             snappedAxisX = true
-            guides.add(next to Point2D(x, y))
+            guides.add(anchor to Point2D(x, y))
         }
 
         val dyPrev = abs(y - prev.yMm)
         val dyNext = abs(y - next.yMm)
         if (dyPrev <= axisSnapThresholdMm && dyPrev <= dyNext) {
-            y = prev.yMm
-            snappedAxisY = true
-            guides.add(prev to Point2D(x, y))
+            yAnchor = prev
         } else if (dyNext <= axisSnapThresholdMm) {
-            y = next.yMm
+            yAnchor = next
+        }
+        yAnchor?.let { anchor ->
+            y = anchor.yMm
             snappedAxisY = true
-            guides.add(next to Point2D(x, y))
+            guides.add(anchor to Point2D(x, y))
         }
 
         // 2. Equal-length snap against non-adjacent walls (e.g. opposite wall)
@@ -949,24 +1226,27 @@ object RoomGeometry {
 
         var matchedLen: Double? = null
         if (otherWallLengths.isNotEmpty()) {
-            // If aligned vertically with prev (x == prev.x), try matching prev->dragged length
-            if (snappedAxisX && !snappedAxisY) {
-                val curLen = abs(y - prev.yMm)
+            val xAnchorPt = xAnchor
+            val yAnchorPt = yAnchor
+            if (xAnchorPt != null && yAnchorPt == null) {
+                // Wall anchor->dragged is vertical: its length is the Y distance to that anchor
+                val curLen = abs(y - xAnchorPt.yMm)
                 val target = otherWallLengths.minByOrNull { abs(it - curLen) }
                 if (target != null && abs(target - curLen) <= lengthSnapThresholdMm) {
-                    val sign = if (y >= prev.yMm) 1.0 else -1.0
-                    y = prev.yMm + sign * target
+                    val sign = if (y >= xAnchorPt.yMm) 1.0 else -1.0
+                    y = xAnchorPt.yMm + sign * target
                     matchedLen = target
                 }
-            } else if (snappedAxisY && !snappedAxisX) {
-                val curLen = abs(x - prev.xMm)
+            } else if (yAnchorPt != null && xAnchorPt == null) {
+                // Wall anchor->dragged is horizontal: its length is the X distance to that anchor
+                val curLen = abs(x - yAnchorPt.xMm)
                 val target = otherWallLengths.minByOrNull { abs(it - curLen) }
                 if (target != null && abs(target - curLen) <= lengthSnapThresholdMm) {
-                    val sign = if (x >= prev.xMm) 1.0 else -1.0
-                    x = prev.xMm + sign * target
+                    val sign = if (x >= yAnchorPt.xMm) 1.0 else -1.0
+                    x = yAnchorPt.xMm + sign * target
                     matchedLen = target
                 }
-            } else if (!snappedAxisX && !snappedAxisY) {
+            } else if (xAnchorPt == null && yAnchorPt == null) {
                 // Free-drag radial equal-length snap along prev->raw direction
                 val curLen = hypot(x - prev.xMm, y - prev.yMm)
                 val target = otherWallLengths.minByOrNull { abs(it - curLen) }

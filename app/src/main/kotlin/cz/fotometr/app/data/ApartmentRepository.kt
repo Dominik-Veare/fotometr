@@ -40,6 +40,49 @@ class ApartmentRepository(
             }
     )
 
+    // ---- Write queue: latest state wins ---------------------------------------------------
+    // Dragging a room produces an update per pointer event. Writing each one would queue
+    // hundreds of full-apartment JSON writes; instead only the newest state per apartment is
+    // kept and a single drain job writes it. Nothing is delayed: the first write starts at once.
+    private val pendingLock = Any()
+    private val pendingWrites = LinkedHashMap<String, Apartment?>() // null = delete
+    private var drainRunning = false
+
+    private fun persist(apartment: Apartment) = enqueueWrite(apartment.id, apartment)
+
+    private fun persistDelete(apartmentId: String) = enqueueWrite(apartmentId, null)
+
+    private fun enqueueWrite(apartmentId: String, apartment: Apartment?) {
+        synchronized(pendingLock) {
+            pendingWrites[apartmentId] = apartment
+            if (drainRunning) return
+            drainRunning = true
+        }
+        ioScope.launch { drainWrites() }
+    }
+
+    private fun drainWrites() {
+        while (true) {
+            val (id, apartment) = synchronized(pendingLock) {
+                val iterator = pendingWrites.entries.iterator()
+                if (!iterator.hasNext()) {
+                    drainRunning = false
+                    return
+                }
+                val entry = iterator.next()
+                iterator.remove()
+                entry.key to entry.value
+            }
+            try {
+                if (apartment == null) database.deleteApartment(id) else database.upsertApartment(apartment)
+            } catch (e: Exception) {
+                // Keep draining: one failed write must not block every later save.
+                Log.e(TAG, "Database write failed", e)
+                _storageErrorCount.update { it + 1 }
+            }
+        }
+    }
+
     private val _isLoaded = MutableStateFlow(false)
     val isLoaded: StateFlow<Boolean> = _isLoaded.asStateFlow()
 
@@ -74,7 +117,7 @@ class ApartmentRepository(
                         database.upsertApartment(seeded)
                         _apartments.value = listOf(seeded)
                     } else if (_apartments.value.isEmpty()) {
-                        _apartments.value = loaded.apartments
+                        _apartments.value = loaded.apartments.map(RoomGeometry::clearSeparatedDoorLinks)
                     }
                 }
             } finally {
@@ -100,13 +143,13 @@ class ApartmentRepository(
     fun createApartment(name: String): Apartment {
         val now = System.currentTimeMillis()
         val apartment = Apartment(
-            name = name.trim().ifEmpty { "Nový projekt" },
+            name = name.trim().ifEmpty { "Project" },
             rooms = emptyList(),
             createdAtEpochMs = now,
             updatedAtEpochMs = now
         )
         _apartments.value = listOf(apartment) + _apartments.value
-        ioScope.launch { database.upsertApartment(apartment) }
+        persist(apartment)
         return apartment
     }
 
@@ -118,7 +161,7 @@ class ApartmentRepository(
     fun createTestProject(): Apartment {
         val testProject = buildTestProject()
         _apartments.value = listOf(testProject) + _apartments.value
-        ioScope.launch { database.upsertApartment(testProject) }
+        persist(testProject)
         return testProject
     }
 
@@ -215,6 +258,93 @@ class ApartmentRepository(
         )
     }
 
+    // ---- Undo for the apartment canvas (in memory only) ----------------------------------
+
+    private val undoStacks = HashMap<String, ArrayDeque<Apartment>>()
+    private val _undoDepth = MutableStateFlow<Map<String, Int>>(emptyMap())
+    /** Number of steps that [undo] can take back, per apartment id. */
+    val undoDepth: StateFlow<Map<String, Int>> = _undoDepth.asStateFlow()
+    private var lastTransformRoomId: String? = null
+    private var lastTransformAtMs = 0L
+
+    private fun publishUndoDepth() {
+        _undoDepth.value = undoStacks.mapValues { it.value.size }.filterValues { it > 0 }
+    }
+
+    private fun pushUndo(apartmentId: String) {
+        val current = _apartments.value.firstOrNull { it.id == apartmentId } ?: return
+        val stack = undoStacks.getOrPut(apartmentId) { ArrayDeque() }
+        if (stack.lastOrNull() == current) return
+        stack.addLast(current)
+        while (stack.size > MAX_UNDO_STEPS) stack.removeFirst()
+        publishUndoDepth()
+    }
+
+    private fun clearUndo(apartmentId: String) {
+        if (undoStacks.remove(apartmentId) != null) publishUndoDepth()
+        lastTransformRoomId = null
+    }
+
+    /** Takes back the last move / rotation / delete / duplicate / door link in the apartment. */
+    @Synchronized
+    fun undo(apartmentId: String): Boolean {
+        val stack = undoStacks[apartmentId] ?: return false
+        val snapshot = stack.removeLastOrNull() ?: return false
+        publishUndoDepth()
+        lastTransformRoomId = null
+        val restored = snapshot.copy(updatedAtEpochMs = System.currentTimeMillis())
+        _apartments.value = _apartments.value
+            .map { if (it.id == apartmentId) restored else it }
+            .sortedByDescending { it.updatedAtEpochMs }
+        persist(restored)
+        return true
+    }
+
+    /** Adds an independent copy of the room next to the apartment and returns it. */
+    @Synchronized
+    fun duplicateRoom(apartmentId: String, roomId: String, copyName: String): Room? {
+        val apt = _apartments.value.firstOrNull { it.id == apartmentId } ?: return null
+        val source = apt.rooms.firstOrNull { it.id == roomId } ?: return null
+        val box = RoomGeometry.apartmentBoundingBox(apt)
+        val ownBox = RoomGeometry.boundingBox(RoomGeometry.roomWorldVertices(source))
+        val copy = RoomGeometry.duplicateRoom(source, copyName).copy(
+            offsetXMm = source.offsetXMm + (box.maxX - ownBox.minX) + Room.DEFAULT_WALL_THICKNESS_MM * 2,
+            offsetYMm = source.offsetYMm
+        )
+        pushUndo(apartmentId)
+        updateApartment(apartmentId) { current ->
+            current.copy(rooms = current.rooms + copy, updatedAtEpochMs = System.currentTimeMillis())
+        }
+        return copy
+    }
+
+    /**
+     * Adds apartments from a backup file. An apartment whose id already exists here is added as
+     * a separate copy (never overwrites current work), unless it is identical. Returns how many
+     * apartments were added.
+     */
+    @Synchronized
+    fun importApartments(imported: List<Apartment>, copySuffix: String): Int {
+        val existing = _apartments.value
+        val toAdd = ArrayList<Apartment>()
+        for (apartment in imported) {
+            val clash = existing.firstOrNull { it.id == apartment.id }
+            val cleaned = RoomGeometry.clearSeparatedDoorLinks(RoomGeometry.clearDanglingDoorLinks(apartment))
+            when {
+                clash == null -> toAdd.add(cleaned)
+                clash.copy(updatedAtEpochMs = 0, createdAtEpochMs = 0) ==
+                    cleaned.copy(updatedAtEpochMs = 0, createdAtEpochMs = 0) -> Unit
+                else -> toAdd.add(
+                    cleaned.copy(id = java.util.UUID.randomUUID().toString(), name = cleaned.name + copySuffix)
+                )
+            }
+        }
+        if (toAdd.isEmpty()) return 0
+        _apartments.value = (toAdd + existing).sortedByDescending { it.updatedAtEpochMs }
+        toAdd.forEach { persist(it) }
+        return toAdd.size
+    }
+
     @Synchronized
     fun renameApartment(apartmentId: String, newName: String) {
         val trimmed = newName.trim()
@@ -226,14 +356,18 @@ class ApartmentRepository(
 
     @Synchronized
     fun deleteApartment(apartmentId: String) {
+        clearUndo(apartmentId)
         _apartments.value = _apartments.value.filterNot { it.id == apartmentId }
-        ioScope.launch { database.deleteApartment(apartmentId) }
+        persistDelete(apartmentId)
     }
 
     @Synchronized
     fun upsertRoom(apartmentId: String, rawRoom: Room) {
         // Last line of defence for every caller (editor, AR scan, manual templates).
         val room = RoomGeometry.fitWallElementsToWalls(rawRoom)
+        // Room edits have their own undo in the room editor; an older apartment snapshot would
+        // silently throw them away, so the apartment undo history starts afresh.
+        clearUndo(apartmentId)
         updateApartment(apartmentId) { apt ->
             val exists = apt.rooms.any { it.id == room.id }
             val updatedRooms = if (exists) {
@@ -247,6 +381,8 @@ class ApartmentRepository(
 
     @Synchronized
     fun deleteRoom(apartmentId: String, roomId: String) {
+        pushUndo(apartmentId)
+        lastTransformRoomId = null
         updateApartment(apartmentId) { apt ->
             val removedElemIds = apt.rooms
                 .firstOrNull { it.id == roomId }
@@ -284,6 +420,13 @@ class ApartmentRepository(
         offsetYMm: Double,
         rotationDeg: Double
     ) {
+        // One drag sends an update per frame: only the first one of a gesture is an undo step.
+        val now = System.currentTimeMillis()
+        if (lastTransformRoomId != roomId || now - lastTransformAtMs > UNDO_GESTURE_GAP_MS) {
+            pushUndo(apartmentId)
+        }
+        lastTransformRoomId = roomId
+        lastTransformAtMs = now
         updateApartment(apartmentId) { apt ->
             val updatedRooms = apt.rooms.map { room ->
                 if (room.id == roomId) {
@@ -307,8 +450,18 @@ class ApartmentRepository(
         elemAId: String,
         roomBId: String,
         elemBId: String
-    ) {
-        if (roomAId == roomBId && elemAId == elemBId) return
+    ): Boolean {
+        if (roomAId == roomBId) return false
+        // Only doors that really meet across one wall can be one shared door; otherwise the
+        // plan would hide a door that is somewhere else entirely.
+        val apt = _apartments.value.firstOrNull { it.id == apartmentId } ?: return false
+        val roomA = apt.rooms.firstOrNull { it.id == roomAId } ?: return false
+        val roomB = apt.rooms.firstOrNull { it.id == roomBId } ?: return false
+        val doorA = roomA.wallElements.firstOrNull { it.id == elemAId } ?: return false
+        val doorB = roomB.wallElements.firstOrNull { it.id == elemBId } ?: return false
+        if (!RoomGeometry.areDoorsFacing(roomA, doorA, roomB, doorB)) return false
+        // Linking right after a drag belongs to that drag's undo step.
+        if (System.currentTimeMillis() - lastTransformAtMs > UNDO_GESTURE_GAP_MS) pushUndo(apartmentId)
         updateApartment(apartmentId) { apt ->
             val updatedRooms = apt.rooms.map { room ->
                 val updatedElements = room.wallElements.map { elem ->
@@ -326,10 +479,12 @@ class ApartmentRepository(
             }
             apt.copy(rooms = updatedRooms, updatedAtEpochMs = System.currentTimeMillis())
         }
+        return true
     }
 
     @Synchronized
     fun unlinkSharedDoor(apartmentId: String, roomId: String, elemId: String) {
+        pushUndo(apartmentId)
         updateApartment(apartmentId) { apt ->
             val partnerId = apt.rooms
                 .firstOrNull { it.id == roomId }
@@ -364,16 +519,21 @@ class ApartmentRepository(
     private fun updateApartment(apartmentId: String, transform: (Apartment) -> Apartment) {
         val currentList = _apartments.value
         val current = currentList.firstOrNull { it.id == apartmentId } ?: return
-        // Deleting or dropping a linked door must not leave its partner pointing at nothing.
-        val updated = RoomGeometry.clearDanglingDoorLinks(transform(current))
+        // Deleting or dropping a linked door must not leave its partner pointing at nothing, and
+        // moving a room or a door away must not leave two doors "shared" that no longer meet.
+        val updated = RoomGeometry.clearSeparatedDoorLinks(
+            RoomGeometry.clearDanglingDoorLinks(transform(current))
+        )
         _apartments.value = currentList
             .map { if (it.id == apartmentId) updated else it }
             .sortedByDescending { it.updatedAtEpochMs }
-        ioScope.launch { database.upsertApartment(updated) }
+        persist(updated)
     }
 
     companion object {
         private const val TAG = "ApartmentRepository"
+        private const val MAX_UNDO_STEPS = 30
+        private const val UNDO_GESTURE_GAP_MS = 600L
 
         @Volatile
         private var instance: ApartmentRepository? = null

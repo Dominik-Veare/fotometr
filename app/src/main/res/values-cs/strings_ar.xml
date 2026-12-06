@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- AR scanner: steps -->
+    <string name="ar_step_pill">Krok %1$d/4 • %2$s</string>
+    <string name="ar_step_floor_corners">Rohy podlahy</string>
+    <string name="ar_step_ceiling_height">Výška stropu</string>
+    <string name="ar_step_openings">Okna, dveře a prvky</string>
+    <string name="ar_save_room">Uložit místnost</string>
+
+    <!-- AR scanner: camera permission and availability -->
+    <string name="ar_permission_denied_title">Přístup ke kameře byl zamítnut</string>
+    <string name="ar_permission_required_title">Vyžadován přístup ke kameře</string>
+    <string name="ar_permission_message">Pro AR měření místnosti potřebuje Fotometr přístup ke kameře. Můžete oprávnění povolit, nebo přejít na ruční 2D zadání.</string>
+    <string name="ar_unavailable_title">AR měření není dostupné</string>
+    <string name="ar_unavailable_not_supported">Toto zařízení nepodporuje Google ARCore. Místnost můžete snadno zadat v ručním 2D editoru.</string>
+    <string name="ar_unavailable_no_activity">Nepodařilo se spustit AR kameru. Použijte prosím ruční 2D zadání.</string>
+    <string name="ar_unavailable_install_declined">Instalace Služeb Google Play pro AR byla zrušena. Můžete pokračovat v ručním 2D zadání.</string>
+    <string name="ar_unavailable_not_installed">Služby Google Play pro AR nejsou nainstalovány.</string>
+    <string name="ar_unavailable_apk_too_old">Je vyžadována novější verze Služeb Google Play pro AR.</string>
+    <string name="ar_unavailable_sdk_too_old">Aplikace vyžaduje aktualizaci pro podporu ARCore na tomto zařízení.</string>
+    <string name="ar_unavailable_not_compatible">Toto zařízení není kompatibilní s ARCore. Použijte ruční 2D zadání.</string>
+    <string name="ar_unavailable_start_failed">AR kameru se nepodařilo spustit (%1$s).</string>
+    <string name="ar_unknown_error">neznámá chyba</string>
+    <string name="ar_initializing">Inicializuji AR kameru…</string>
+    <string name="ar_fallback_header">AR skener místnosti</string>
+    <string name="ar_allow_camera">Povolit kameru</string>
+    <string name="ar_switch_to_manual">Přejít na ruční 2D zadání</string>
+    <string name="ar_manual_entry">Ruční 2D zadání</string>
+
+    <!-- AR scanner: exit dialog and camera busy overlay -->
+    <string name="ar_exit_title">Ukončit měření?</string>
+    <string name="ar_exit_message">Rozpracované měření místnosti se neuloží a zaměřené rohy se ztratí.</string>
+    <string name="ar_exit_confirm">Ukončit</string>
+    <string name="ar_exit_dismiss">Pokračovat v měření</string>
+    <string name="ar_camera_busy_title">Kameru právě používá jiná aplikace</string>
+    <string name="ar_camera_busy_message">Zavři ji a zkus to znovu. Zaměřené rohy zůstávají uložené.</string>
+
+    <!-- AR scanner: instruction pills -->
+    <string name="ar_instr_floor_find">Naměřte nejprve na volnou podlahu a pomalu pohybujte telefonem</string>
+    <string name="ar_instr_floor_first_corner">Srovnejte svislou linku s 1. rohem a klepněte na Přidat roh</string>
+    <string name="ar_instr_floor_next_corner">Namiřte na další roh (přidáno: %1$d)</string>
+    <string name="ar_instr_floor_add_or_close">Přidejte další roh nebo klepněte na Uzavřít (%1$d)</string>
+    <string name="ar_instr_ceiling">Namiřte na horní hranu stěny u stropu a klepněte na spoušť, nebo vyberte výšku níže</string>
+    <string name="ar_instr_door_preset">Namiřte na okraj dveří na stěně a klepněte ← Doleva nebo Doprava → (%1$d×%2$d cm)</string>
+    <string name="ar_instr_element_start">Namiřte na začátek prvku (%1$s) přímo na stěně</string>
+    <string name="ar_instr_element_end">Přejeďte po stěně na konec prvku a klepněte na spoušť</string>
+
+    <!-- AR scanner: live measurement pills -->
+    <string name="ar_measure_searching">Hledám povrch – pomalu pohybujte telefonem</string>
+    <string name="ar_measure_aim_floor">Namiřte na podlahu</string>
+    <string name="ar_measure_wall">Stěna: %1$s</string>
+    <string name="ar_measure_floor_found">Podlaha zaměřena</string>
+    <string name="ar_measure_height">Výška: %1$s</string>
+    <string name="ar_measure_aim_wall">Namiřte na stěnu</string>
+    <string name="ar_measure_width">Šířka: %1$s</string>
+    <string name="ar_measure_from_corner">Od rohu: %1$s</string>
+    <string name="ar_measure_elements">Prvky: %1$d</string>
+
+    <!-- AR scanner: tracking warnings -->
+    <string name="ar_tracking_low_light">Málo světla – rozsviť nebo odhrň závěsy</string>
+    <string name="ar_tracking_low_light_torch">Málo světla – rozsviť baterku tlačítkem vpravo dole</string>
+    <string name="ar_torch_turn_on">Zapnout baterku</string>
+    <string name="ar_torch_turn_off">Vypnout baterku</string>
+    <string name="ar_torch_failed">Baterku se nepodařilo přepnout</string>
+    <string name="ar_tracking_excessive_motion">Moc rychlý pohyb – hýbej telefonem pomaleji</string>
+    <string name="ar_tracking_few_features">Jednolitá plocha – namiř na podlahu se vzorem, nábytek nebo roh</string>
+    <string name="ar_tracking_camera_unavailable">Kamera není dostupná – zavři ostatní aplikace s kamerou</string>
+    <string name="ar_tracking_bad_state">AR se zaseklo – vrať se a spusť měření znovu</string>
+    <string name="ar_tracking_searching">Hledám podlahu – pomalu pohybuj telefonem ze strany na stranu</string>
+
+    <!-- AR scanner: opening feedback -->
+    <string name="ar_feedback_tracking_lost">AR teď nesleduje prostor – bod nepřidán</string>
+    <string name="ar_feedback_overlap">Na tomto místě už je jiný prvek</string>
+    <string name="ar_feedback_door_added">Dveře %1$d×%2$d cm přidáno</string>
+    <string name="ar_feedback_start_cancelled">Začátek zrušen</string>
+    <string name="ar_feedback_last_removed">Poslední prvek odebrán</string>
+    <string name="ar_feedback_start_on_wall">Začátek na stěně #%1$d</string>
+    <string name="ar_feedback_too_narrow">Příliš úzký prvek (&lt; 15 cm), zkuste znovu</string>
+    <string name="ar_feedback_element_added">%1$s přidáno (%2$s)</string>
+
+    <!-- AR scanner: bottom controls -->
+    <string name="ar_right_angles_on">Pravé úhly 90°: ZAP</string>
+    <string name="ar_right_angles_off">Pravé úhly 90°: VYP</string>
+    <string name="ar_undo">Zpět</string>
+    <string name="ar_add_corner">Přidat roh</string>
+    <string name="ar_close_room">Uzavřít (%1$d)</string>
+    <string name="ar_height_manual_value">Ručně (%1$s)</string>
+    <string name="ar_height_enter_manually">Zadat ručně</string>
+    <string name="ar_measure_ceiling">Změřit strop</string>
+    <string name="ar_door_width_custom">Vlastní</string>
+    <string name="ar_door_height_chip">v:%1$d</string>
+    <string name="ar_door_place_left">← Doleva (%1$d cm)</string>
+    <string name="ar_door_place_right">Doprava (%1$d cm) →</string>
+    <string name="ar_element_first_point">1. bod prvku</string>
+    <string name="ar_element_second_point">2. bod prvku</string>
+    <string name="ar_element_start">Začátek</string>
+    <string name="ar_element_end">Konec</string>
+    <string name="ar_finish">Dokončit</string>
+
+    <!-- AR scanner: save room card -->
+    <string name="ar_default_room_name">Místnost 1</string>
+    <string name="ar_room_name_label">Název místnosti</string>
+    <string name="ar_room_living">Obývák</string>
+    <string name="ar_room_bedroom">Ložnice</string>
+    <string name="ar_room_kitchen">Kuchyně</string>
+    <string name="ar_room_bathroom">Koupelna</string>
+    <string name="ar_room_hallway">Chodba</string>
+    <string name="ar_orthogonalize_title">Narovnat úhly na 90°</string>
+    <string name="ar_orthogonalize_hint">Automaticky srovná stěny v toleranci ±5°</string>
+    <string name="ar_metric_walls">Stěny</string>
+    <string name="ar_metric_area">Plocha</string>
+    <string name="ar_metric_ceiling">Strop</string>
+    <string name="ar_metric_elements">Prvky</string>
+    <string name="ar_accuracy_note">Poznámka: AR měření mívá odchylku ±1–3 cm. Pro přesné kótování doporučujeme délky stěn přeměřit metrem či digitálním laserem a jedním klepnutím je v 2D editoru upravit.</string>
+
+    <!-- AR scanner: manual ceiling height dialog -->
+    <string name="ar_height_dialog_title">Výška stropu (%1$s)</string>
+    <string name="ar_height_field_label">Výška v %1$s</string>
+    <string name="ar_height_range_hint">Zadejte hodnotu v rozmezí 1,00 m až 10,00 m.</string>
+    <string name="ar_apply">Použít</string>
+
+    <!-- AR scanner: accuracy check dialog -->
+    <string name="ar_accuracy_title">Kontrola přesnosti</string>
+    <string name="ar_accuracy_intro">AR měří jen přibližně, s odchylkou několika centimetrů. Změř jednu stěnu metrem nebo laserem a celá místnost se podle ní zpřesní.</string>
+    <string name="ar_accuracy_wall_by_ar">Stěna %1$d: %2$s podle AR</string>
+    <string name="ar_accuracy_wall_hint">Nejdelší stěna, mezi rohem %1$d a %2$d (v pořadí, v jakém jsi rohy zaměřil).</string>
+    <string name="ar_accuracy_real_length">Skutečná délka (%1$s)</string>
+    <string name="ar_accuracy_enter_length">Zadej délku stěny v %1$s.</string>
+    <string name="ar_accuracy_deviation_error" formatted="false">To se od AR liší o víc než 15 %. Zkontroluj, že měříš správnou stěnu.</string>
+    <string name="ar_accuracy_correct">Opravit podle metru</string>
+</resources>

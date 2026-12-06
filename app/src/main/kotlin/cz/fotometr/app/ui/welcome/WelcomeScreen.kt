@@ -1,6 +1,7 @@
 package cz.fotometr.app.ui.welcome
 
 import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -29,8 +30,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -38,7 +37,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,52 +58,70 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cz.fotometr.app.R
+import cz.fotometr.app.ui.icons.FotometrIcons
+import cz.fotometr.app.ui.common.rememberReduceMotion
+import cz.fotometr.app.ui.common.staggeredEnter
 import kotlin.math.roundToInt
 
 private sealed interface WelcomeCardType {
-    val badge: String
+    @get:StringRes
+    val badgeRes: Int
 
-    data class PhotoCard(@param:DrawableRes val imageRes: Int, override val badge: String) : WelcomeCardType
+    data class PhotoCard(
+        @param:DrawableRes val imageRes: Int,
+        @param:StringRes override val badgeRes: Int
+    ) : WelcomeCardType
     data object Mini2DRoomCard : WelcomeCardType {
-        override val badge = "2D Editor"
+        override val badgeRes = R.string.welcome_badge_2d_editor
     }
     data object MiniPdfExportCard : WelcomeCardType {
-        override val badge = "PDF & DXF"
+        override val badgeRes = R.string.welcome_badge_pdf_dxf
     }
     data object MiniApartmentCard : WelcomeCardType {
-        override val badge = "Celý byt"
+        override val badgeRes = R.string.welcome_badge_whole_flat
     }
 }
 
 private val DeepNavy = Color(0xFF071422)
 private val EmeraldAccent = Color(0xFF00E5B0)
 
+/** The 5 marquee strips (varied phase orders); built once, never per frame or recomposition. */
+private val marqueeStrips: List<List<WelcomeCardType>> = run {
+    val arReal = WelcomeCardType.PhotoCard(R.drawable.welcome_card_ar_real, R.string.welcome_badge_ar_corners)
+    val arClean = WelcomeCardType.PhotoCard(R.drawable.welcome_card_ar, R.string.welcome_badge_ar_measuring)
+    val plan2d = WelcomeCardType.PhotoCard(R.drawable.welcome_card_2d, R.string.welcome_badge_floor_plan)
+    val model3d = WelcomeCardType.PhotoCard(R.drawable.welcome_card_3d, R.string.welcome_badge_3d_model)
+    val miniRoom = WelcomeCardType.Mini2DRoomCard
+    val miniApt = WelcomeCardType.MiniApartmentCard
+    val miniPdf = WelcomeCardType.MiniPdfExportCard
+    listOf(
+        listOf(arReal, miniRoom, model3d, plan2d, miniPdf, arClean),
+        listOf(plan2d, arClean, miniApt, arReal, model3d, miniRoom),
+        listOf(model3d, miniPdf, arReal, plan2d, miniRoom, miniApt),
+        listOf(miniRoom, arClean, model3d, miniPdf, arReal, plan2d),
+        listOf(miniApt, model3d, arReal, miniRoom, arClean, miniPdf)
+    )
+}
+
 @Composable
 fun WelcomeScreen(
     onStart: () -> Unit
 ) {
-    val arReal = WelcomeCardType.PhotoCard(R.drawable.welcome_card_ar_real, "AR Rohy")
-    val arClean = WelcomeCardType.PhotoCard(R.drawable.welcome_card_ar, "AR Měření")
-    val plan2d = WelcomeCardType.PhotoCard(R.drawable.welcome_card_2d, "Půdorys")
-    val model3d = WelcomeCardType.PhotoCard(R.drawable.welcome_card_3d, "3D Model")
-    val miniRoom = WelcomeCardType.Mini2DRoomCard
-    val miniApt = WelcomeCardType.MiniApartmentCard
-    val miniPdf = WelcomeCardType.MiniPdfExportCard
+    // One-off staggered entrance of the hero content; saved so rotation does not replay it.
+    val reduceMotion = rememberReduceMotion()
+    var heroEntered by rememberSaveable { mutableStateOf(reduceMotion) }
+    LaunchedEffect(Unit) { heroEntered = true }
 
-    // 5 dense strips with varied phase orders
-    val strip1 = listOf(arReal, miniRoom, model3d, plan2d, miniPdf, arClean)
-    val strip2 = listOf(plan2d, arClean, miniApt, arReal, model3d, miniRoom)
-    val strip3 = listOf(model3d, miniPdf, arReal, plan2d, miniRoom, miniApt)
-    val strip4 = listOf(miniRoom, arClean, model3d, miniPdf, arReal, plan2d)
-    val strip5 = listOf(miniApt, model3d, arReal, miniRoom, arClean, miniPdf)
-
+    // Kept as State objects (no `by`): the animated values are read only in the marquee rows'
+    // layout phase, so a new animation frame never recomposes this screen or the cards.
     val infiniteTransition = rememberInfiniteTransition(label = "welcome_marquee")
-    val fastProgress by infiniteTransition.animateFloat(
+    val fastProgress = infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -107,7 +130,7 @@ fun WelcomeScreen(
         ),
         label = "marquee_fast"
     )
-    val slowProgress by infiniteTransition.animateFloat(
+    val slowProgress = infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -135,11 +158,15 @@ fun WelcomeScreen(
                 },
             verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)
         ) {
-            DiagonalMarqueeRow(items = strip1, progress = fastProgress, reverse = false)
-            DiagonalMarqueeRow(items = strip2, progress = slowProgress, reverse = true)
-            DiagonalMarqueeRow(items = strip3, progress = fastProgress, reverse = false)
-            DiagonalMarqueeRow(items = strip4, progress = slowProgress, reverse = true)
-            DiagonalMarqueeRow(items = strip5, progress = fastProgress, reverse = false)
+            marqueeStrips.forEachIndexed { index, strip ->
+                // Even strips run fast to the left, odd strips slow to the right.
+                val reverse = index % 2 == 1
+                DiagonalMarqueeRow(
+                    items = strip,
+                    progress = if (reverse) slowProgress else fastProgress,
+                    reverse = reverse
+                )
+            }
         }
 
         // Smooth top & bottom atmospheric vignette so foreground branding & CTA pop
@@ -192,9 +219,10 @@ fun WelcomeScreen(
         ) {
             Image(
                 painter = painterResource(id = R.drawable.ic_fotometr_icon),
-                contentDescription = "Ikona Fotometr",
+                contentDescription = stringResource(R.string.welcome_icon_description),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
+                    .staggeredEnter(heroEntered, index = 0)
                     .size(68.dp)
                     .clip(RoundedCornerShape(18.dp))
                     .border(
@@ -204,7 +232,10 @@ fun WelcomeScreen(
                     )
             )
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                modifier = Modifier.staggeredEnter(heroEntered, index = 1),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Text(
                     text = "Fotometr",
                     color = Color.White,
@@ -213,7 +244,7 @@ fun WelcomeScreen(
                     letterSpacing = (-0.5).sp
                 )
                 Text(
-                    text = "Zaměř místnosti kamerou, poskládej celý byt ve 2D i 3D a vyexportuj přesné podklady do PDF a DXF.",
+                    text = stringResource(R.string.welcome_tagline),
                     color = Color(0xFFCBD5E1),
                     style = MaterialTheme.typography.bodyLarge,
                     lineHeight = 22.sp
@@ -230,27 +261,29 @@ fun WelcomeScreen(
                     contentColor = Color(0xFF04221B)
                 ),
                 modifier = Modifier
+                    .staggeredEnter(heroEntered, index = 2)
                     .fillMaxWidth()
                     .height(58.dp)
             ) {
                 Text(
-                    text = "Začít",
+                    text = stringResource(R.string.welcome_start),
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Spacer(Modifier.width(8.dp))
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                    imageVector = FotometrIcons.Forward,
                     contentDescription = null,
                     modifier = Modifier.size(22.dp)
                 )
             }
 
             Text(
-                text = "Upozornění: AR měření přes kameru je orientační (±1–3 cm). Pro přesný stavební výkres doporučujeme rozměry ověřit metrem nebo digitálním laserovým metrem.",
+                text = stringResource(R.string.welcome_disclaimer),
                 color = Color(0xFF94A3B8),
                 fontSize = 11.sp,
-                lineHeight = 15.sp
+                lineHeight = 15.sp,
+                modifier = Modifier.staggeredEnter(heroEntered, index = 3)
             )
         }
     }
@@ -259,7 +292,7 @@ fun WelcomeScreen(
 @Composable
 private fun DiagonalMarqueeRow(
     items: List<WelcomeCardType>,
-    progress: Float,
+    progress: State<Float>,
     reverse: Boolean
 ) {
     val cardWidthDp = 98.dp
@@ -268,20 +301,23 @@ private fun DiagonalMarqueeRow(
     val density = LocalDensity.current
 
     val cycleWidthPx = with(density) { ((cardWidthDp + spacingDp) * items.size).toPx() }
-    // Seamless infinite loop offset: moves by exactly 1 full cycle width per period
-    val offsetPx = if (reverse) {
-        -cycleWidthPx + (cycleWidthPx * progress)
-    } else {
-        -(cycleWidthPx * progress)
-    }
 
     // 3 full cycles = 18 cards in an unbounded horizontal strip so edges never empty or jump
-    val repeated = items + items + items
+    val repeated = remember(items) { items + items + items }
 
     Row(
         modifier = Modifier
             .wrapContentWidth(unbounded = true, align = Alignment.Start)
-            .offset { IntOffset(offsetPx.roundToInt(), 0) },
+            .offset {
+                // Seamless infinite loop offset: moves by exactly 1 full cycle width per period.
+                // `progress` is read here (placement), not in composition.
+                val offsetPx = if (reverse) {
+                    -cycleWidthPx + (cycleWidthPx * progress.value)
+                } else {
+                    -(cycleWidthPx * progress.value)
+                }
+                IntOffset(offsetPx.roundToInt(), 0)
+            },
         horizontalArrangement = Arrangement.spacedBy(spacingDp)
     ) {
         repeated.forEach { card ->
@@ -300,7 +336,7 @@ private fun DiagonalMarqueeRow(
                     is WelcomeCardType.PhotoCard -> {
                         Image(
                             painter = painterResource(id = card.imageRes),
-                            contentDescription = card.badge,
+                            contentDescription = stringResource(card.badgeRes),
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -318,7 +354,7 @@ private fun DiagonalMarqueeRow(
                         .padding(6.dp)
                 ) {
                     Text(
-                        text = card.badge,
+                        text = stringResource(card.badgeRes),
                         color = Color.White,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,

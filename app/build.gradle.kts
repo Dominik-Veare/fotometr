@@ -76,6 +76,17 @@ android {
     shaders = false
   }
 
+  // Only ship the languages the app is translated into (libraries bring dozens more).
+  androidResources {
+    localeFilters += listOf("en", "cs")
+  }
+
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+    }
+  }
+
   packaging {
     resources {
       excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -105,7 +116,6 @@ dependencies {
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.compose.material3)
-  implementation(libs.androidx.compose.material.icons.extended)
   // ARCore, Play Billing & Serialization
   implementation(libs.arcore)
   implementation(libs.billing.ktx)
@@ -119,6 +129,8 @@ dependencies {
   // Local tests: jUnit, coroutines, Android runner
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
+  // Runs android.graphics / PdfDocument on the JVM so the PDF export can be unit-tested
+  testImplementation(libs.robolectric)
 
   // Instrumented tests: jUnit rules and runners
   androidTestImplementation(libs.androidx.test.core)
