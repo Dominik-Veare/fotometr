@@ -136,6 +136,39 @@ class FotometrDatabase(context: Context) :
         )
     }
 
+    @Synchronized
+    fun getFreeExportsUsed(): Int {
+        readableDatabase.query(
+            TABLE_PREFS,
+            arrayOf(COL_VALUE),
+            "$COL_KEY = ?",
+            arrayOf(PREF_FREE_EXPORTS_USED),
+            null,
+            null,
+            null
+        ).use { cursor ->
+            if (cursor.moveToFirst()) {
+                return cursor.getString(cursor.getColumnIndexOrThrow(COL_VALUE)).toIntOrNull()?.coerceAtLeast(0) ?: 0
+            }
+        }
+        return 0
+    }
+
+    @Synchronized
+    fun setFreeExportsUsed(count: Int) {
+        val safeCount = count.coerceAtLeast(0)
+        val values = ContentValues().apply {
+            put(COL_KEY, PREF_FREE_EXPORTS_USED)
+            put(COL_VALUE, safeCount.toString())
+        }
+        writableDatabase.insertWithOnConflict(
+            TABLE_PREFS,
+            null,
+            values,
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+    }
+
     companion object {
         private const val DB_NAME = "fotometr.db"
         private const val DB_VERSION = 1
@@ -149,5 +182,6 @@ class FotometrDatabase(context: Context) :
         private const val COL_KEY = "key"
         private const val COL_VALUE = "value"
         private const val PREF_DISPLAY_UNIT = "display_unit"
+        private const val PREF_FREE_EXPORTS_USED = "free_exports_used"
     }
 }

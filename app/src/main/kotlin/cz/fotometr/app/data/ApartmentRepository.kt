@@ -2,19 +2,29 @@ package cz.fotometr.app.data
 
 import android.content.Context
 import cz.fotometr.app.data.local.FotometrDatabase
+import cz.fotometr.app.domain.geometry.RoomGeometry
 import cz.fotometr.app.domain.model.Apartment
 import cz.fotometr.app.domain.model.DisplayUnit
+import cz.fotometr.app.domain.model.DoorSwing
 import cz.fotometr.app.domain.model.Room
+import cz.fotometr.app.domain.model.WallElement
+import cz.fotometr.app.domain.model.WallElementType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 class ApartmentRepository(
-    private val database: FotometrDatabase
+    internal val database: FotometrDatabase
 ) {
 
     private val _apartments = MutableStateFlow(database.getAllApartments())
     val apartments: StateFlow<List<Apartment>> = _apartments.asStateFlow()
+
+    init {
+        if (_apartments.value.isEmpty()) {
+            createTestProject()
+        }
+    }
 
     private val _displayUnit = MutableStateFlow(database.getDisplayUnit())
     val displayUnit: StateFlow<DisplayUnit> = _displayUnit.asStateFlow()
@@ -26,7 +36,7 @@ class ApartmentRepository(
     fun createApartment(name: String): Apartment {
         val now = System.currentTimeMillis()
         val apartment = Apartment(
-            name = name.trim().ifEmpty { "Nový byt" },
+            name = name.trim().ifEmpty { "Nový projekt" },
             rooms = emptyList(),
             createdAtEpochMs = now,
             updatedAtEpochMs = now
@@ -34,6 +44,107 @@ class ApartmentRepository(
         database.upsertApartment(apartment)
         refreshApartments()
         return apartment
+    }
+
+    /**
+     * Creates a ready-to-test project with 3 unconnected rooms (Obývák, Chodba, Ložnice)
+     * equipped with doors and windows so the user can test door-to-door snapping immediately.
+     */
+    @Synchronized
+    fun createTestProject(): Apartment {
+        val now = System.currentTimeMillis()
+
+        val livingRoom = RoomGeometry.createRectangleRoom("Obývák", widthMm = 4500, heightMm = 3800, ceilingHeightMm = 2500)
+            .copy(
+                offsetXMm = 0.0,
+                offsetYMm = 0.0,
+                wallElements = listOf(
+                    // Top wall window
+                    WallElement(
+                        wallIndex = 0,
+                        type = WallElementType.WINDOW,
+                        offsetFromStartMm = 1550,
+                        widthMm = 1400,
+                        heightMm = 1400,
+                        elevationMm = 900
+                    ),
+                    // Right wall door (to connect to Chodba)
+                    WallElement(
+                        wallIndex = 1,
+                        type = WallElementType.DOOR,
+                        offsetFromStartMm = 1500,
+                        widthMm = 800,
+                        heightMm = 1970,
+                        elevationMm = 0,
+                        doorSwing = DoorSwing.INWARD_LEFT
+                    )
+                )
+            )
+
+        val hallway = RoomGeometry.createRectangleRoom("Chodba", widthMm = 2200, heightMm = 3800, ceilingHeightMm = 2500)
+            .copy(
+                offsetXMm = 5400.0,
+                offsetYMm = 450.0,
+                wallElements = listOf(
+                    // Left wall door (to connect to Obývák)
+                    WallElement(
+                        wallIndex = 3,
+                        type = WallElementType.DOOR,
+                        offsetFromStartMm = 1500,
+                        widthMm = 800,
+                        heightMm = 1970,
+                        elevationMm = 0,
+                        doorSwing = DoorSwing.OUTWARD_RIGHT
+                    ),
+                    // Right wall door (to connect to Ložnice)
+                    WallElement(
+                        wallIndex = 1,
+                        type = WallElementType.DOOR,
+                        offsetFromStartMm = 1500,
+                        widthMm = 800,
+                        heightMm = 1970,
+                        elevationMm = 0,
+                        doorSwing = DoorSwing.INWARD_RIGHT
+                    )
+                )
+            )
+
+        val bedroom = RoomGeometry.createRectangleRoom("Ložnice", widthMm = 3600, heightMm = 3400, ceilingHeightMm = 2500)
+            .copy(
+                offsetXMm = 8500.0,
+                offsetYMm = -300.0,
+                wallElements = listOf(
+                    // Top wall window
+                    WallElement(
+                        wallIndex = 0,
+                        type = WallElementType.WINDOW,
+                        offsetFromStartMm = 1200,
+                        widthMm = 1200,
+                        heightMm = 1400,
+                        elevationMm = 900
+                    ),
+                    // Left wall door (to connect to Chodba)
+                    WallElement(
+                        wallIndex = 3,
+                        type = WallElementType.DOOR,
+                        offsetFromStartMm = 1300,
+                        widthMm = 800,
+                        heightMm = 1970,
+                        elevationMm = 0,
+                        doorSwing = DoorSwing.INWARD_LEFT
+                    )
+                )
+            )
+
+        val testProject = Apartment(
+            name = "Zkušební projekt",
+            rooms = listOf(livingRoom, hallway, bedroom),
+            createdAtEpochMs = now,
+            updatedAtEpochMs = now
+        )
+        database.upsertApartment(testProject)
+        refreshApartments()
+        return testProject
     }
 
     @Synchronized

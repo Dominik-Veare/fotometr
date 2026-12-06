@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import cz.fotometr.app.domain.geometry.RoomGeometry
+import cz.fotometr.app.domain.model.Apartment
 import cz.fotometr.app.domain.model.DoorSwing
 import cz.fotometr.app.domain.model.PillarShape
 import cz.fotometr.app.domain.model.Point2D
@@ -54,6 +55,34 @@ private data class Face3D(
 )
 
 /**
+ * Interactive, read-only 3D architectural dollhouse preview of an entire [Apartment] / project
+ * (all rooms positioned and rotated in world space).
+ */
+@Composable
+fun Apartment3DPreview(
+    apartment: Apartment,
+    modifier: Modifier = Modifier
+) {
+    val faces = remember(apartment) { buildApartmentFaces3D(apartment) }
+    val modelBounds = remember(apartment) {
+        val box = RoomGeometry.apartmentBoundingBox(apartment)
+        val maxCeil = apartment.rooms.maxOfOrNull { it.ceilingHeightMm } ?: 2500
+        val center = Vec3(box.centerX, maxCeil * 0.45, box.centerY)
+        val radius = max(
+            1800.0,
+            sqrt(box.width * box.width + box.height * box.height + maxCeil.toDouble() * maxCeil) * 0.62
+        )
+        center to radius
+    }
+    Interactive3DFacesViewer(
+        faces = faces,
+        modelCenter = modelBounds.first,
+        modelRadius = modelBounds.second,
+        modifier = modifier
+    )
+}
+
+/**
  * Interactive, read-only 3D architectural dollhouse preview of a [Room].
  * Supports 1-finger 360° orbit + pitch tilt and 2-finger pinch-to-zoom.
  */
@@ -62,20 +91,34 @@ fun Room3DPreview(
     room: Room,
     modifier: Modifier = Modifier
 ) {
+    val faces = remember(room) { buildRoomFaces3D(room, useWorldTransform = false, drawnLinkedDoors = null) }
+    val modelBounds = remember(room.vertices, room.ceilingHeightMm) {
+        val box = RoomGeometry.boundingBox(room.vertices)
+        val center = Vec3(box.centerX, room.ceilingHeightMm * 0.45, box.centerY)
+        val radius = max(
+            1500.0,
+            sqrt(box.width * box.width + box.height * box.height + room.ceilingHeightMm.toDouble() * room.ceilingHeightMm) * 0.6
+        )
+        center to radius
+    }
+    Interactive3DFacesViewer(
+        faces = faces,
+        modelCenter = modelBounds.first,
+        modelRadius = modelBounds.second,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun Interactive3DFacesViewer(
+    faces: List<Face3D>,
+    modelCenter: Vec3,
+    modelRadius: Double,
+    modifier: Modifier = Modifier
+) {
     var yawDeg by remember { mutableFloatStateOf(38f) }
     var pitchDeg by remember { mutableFloatStateOf(32f) }
     var zoom by remember { mutableFloatStateOf(1f) }
-
-    val modelCenter = remember(room.vertices, room.ceilingHeightMm) {
-        val box = RoomGeometry.boundingBox(room.vertices)
-        Vec3(box.centerX, room.ceilingHeightMm * 0.45, box.centerY)
-    }
-    val modelRadius = remember(room.vertices, room.ceilingHeightMm) {
-        val box = RoomGeometry.boundingBox(room.vertices)
-        max(1500.0, sqrt(box.width * box.width + box.height * box.height + room.ceilingHeightMm.toDouble() * room.ceilingHeightMm) * 0.6)
-    }
-
-    val faces = remember(room) { buildRoomFaces3D(room) }
 
     Box(modifier = modifier.fillMaxSize()) {
         Canvas(
@@ -91,7 +134,7 @@ fun Room3DPreview(
                     }
                 }
         ) {
-            if (room.vertices.size < 3) return@Canvas
+            if (faces.isEmpty()) return@Canvas
 
             val yawRad = Math.toRadians(yawDeg.toDouble())
             val pitchRad = Math.toRadians(pitchDeg.toDouble())
@@ -207,8 +250,19 @@ fun Room3DPreview(
     }
 }
 
-private fun buildRoomFaces3D(room: Room): List<Face3D> {
-    val verts = room.vertices
+private fun buildApartmentFaces3D(apartment: Apartment): List<Face3D> {
+    val drawnLinkedDoors = mutableSetOf<String>()
+    return apartment.rooms.flatMap { room ->
+        buildRoomFaces3D(room, useWorldTransform = true, drawnLinkedDoors = drawnLinkedDoors)
+    }
+}
+
+private fun buildRoomFaces3D(
+    room: Room,
+    useWorldTransform: Boolean,
+    drawnLinkedDoors: MutableSet<String>?
+): List<Face3D> {
+    val verts = if (useWorldTransform) RoomGeometry.roomWorldVertices(room) else room.vertices
     val n = verts.size
     if (n < 3) return emptyList()
 
@@ -256,6 +310,10 @@ private fun buildRoomFaces3D(room: Room): List<Face3D> {
 
         // Generate simple 3D meshes for each element on this wall
         room.wallElements.filter { it.wallIndex == i }.forEach { elem ->
+            if (drawnLinkedDoors != null && elem.type == WallElementType.DOOR && elem.linkedElementId != null) {
+                val pairKey = listOf(elem.id, elem.linkedElementId).sorted().joinToString(":")
+                if (!drawnLinkedDoors.add(pairKey)) return@forEach
+            }
             val off0 = elem.offsetFromStartMm.toDouble().coerceIn(0.0, wallLen)
             val off1 = (elem.offsetFromStartMm + elem.widthMm).toDouble().coerceIn(off0, wallLen)
             val y0 = elem.elevationMm.toDouble().coerceIn(0.0, ceilH)
@@ -288,21 +346,26 @@ private fun buildRoomFaces3D(room: Room): List<Face3D> {
                             depthBias = 40.0
                         )
                     )
-                    // Slightly open 3D door leaf panel (35° open into room) unless sliding
+                    // Slightly open 3D door leaf panel (35° open) respecting left/right hinge
                     if (elem.doorSwing != DoorSwing.SLIDING) {
+                        val isRightHinge = elem.doorSwing == DoorSwing.INWARD_RIGHT || elem.doorSwing == DoorSwing.OUTWARD_RIGHT
                         val swingSign = if (elem.doorSwing == DoorSwing.INWARD_LEFT || elem.doorSwing == DoorSwing.INWARD_RIGHT) 1.0 else -1.0
+                        val hingeX = if (isRightHinge) p1x else p0x
+                        val hingeZ = if (isRightHinge) p1z else p0z
+                        val dirAlongX = if (isRightHinge) -ux else ux
+                        val dirAlongZ = if (isRightHinge) -uy else uy
                         val leafAngle = Math.toRadians(35.0)
-                        val leafDx = ux * cos(leafAngle) + inNormal.xMm * swingSign * sin(leafAngle)
-                        val leafDz = uy * cos(leafAngle) + inNormal.yMm * swingSign * sin(leafAngle)
-                        val lx = p0x + leafDx * elem.widthMm
-                        val lz = p0z + leafDz * elem.widthMm
+                        val leafDx = dirAlongX * cos(leafAngle) + inNormal.xMm * swingSign * sin(leafAngle)
+                        val leafDz = dirAlongZ * cos(leafAngle) + inNormal.yMm * swingSign * sin(leafAngle)
+                        val lx = hingeX + leafDx * elem.widthMm
+                        val lz = hingeZ + leafDz * elem.widthMm
                         faces.add(
                             Face3D(
                                 points = listOf(
-                                    Vec3(p0x + ix, y0, p0z + iz),
+                                    Vec3(hingeX + ix, y0, hingeZ + iz),
                                     Vec3(lx, y0, lz),
                                     Vec3(lx, y1, lz),
-                                    Vec3(p0x + ix, y1, p0z + iz)
+                                    Vec3(hingeX + ix, y1, hingeZ + iz)
                                 ),
                                 fillColor = Color(0xFFD97706),
                                 strokeColor = Color(0xFF78350F),
@@ -377,13 +440,11 @@ private fun buildRoomFaces3D(room: Room): List<Face3D> {
 
     // 3. Freestanding floor-to-ceiling pillars
     room.interiorElements.forEach { pillar ->
-        val cx = pillar.center.xMm
-        val cz = pillar.center.yMm
-        val footprint: List<Point2D> = if (pillar.shape == PillarShape.CIRCULAR) {
+        val localFootprint: List<Point2D> = if (pillar.shape == PillarShape.CIRCULAR) {
             val r = pillar.widthMm / 2.0
             (0 until 10).map { k ->
                 val ang = 2.0 * PI * k / 10.0
-                Point2D(cx + cos(ang) * r, cz + sin(ang) * r)
+                Point2D(pillar.center.xMm + cos(ang) * r, pillar.center.yMm + sin(ang) * r)
             }
         } else {
             val hw = pillar.widthMm / 2.0
@@ -398,10 +459,15 @@ private fun buildRoomFaces3D(room: Room): List<Face3D> {
                 Point2D(-hw, hd)
             ).map { lc ->
                 Point2D(
-                    cx + lc.xMm * cosA - lc.yMm * sinA,
-                    cz + lc.xMm * sinA + lc.yMm * cosA
+                    pillar.center.xMm + lc.xMm * cosA - lc.yMm * sinA,
+                    pillar.center.yMm + lc.xMm * sinA + lc.yMm * cosA
                 )
             }
+        }
+        val footprint = if (useWorldTransform) {
+            localFootprint.map { RoomGeometry.roomLocalToWorld(it, room) }
+        } else {
+            localFootprint
         }
         val m = footprint.size
         for (k in 0 until m) {

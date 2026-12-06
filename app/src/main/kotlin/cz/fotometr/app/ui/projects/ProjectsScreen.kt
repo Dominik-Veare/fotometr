@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -22,16 +23,21 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -58,11 +64,13 @@ fun ProjectsScreen(
     displayUnit: DisplayUnit,
     onSelectUnit: (DisplayUnit) -> Unit,
     onCreateApartment: (String) -> Unit,
+    onCreateTestProject: () -> Unit,
     onOpenApartment: (String) -> Unit,
     onRenameApartment: (String, String) -> Unit,
     onDeleteApartment: (String) -> Unit
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
     var renamingApartment by remember { mutableStateOf<Apartment?>(null) }
     var deletingApartment by remember { mutableStateOf<Apartment?>(null) }
 
@@ -80,6 +88,14 @@ fun ProjectsScreen(
                         Spacer(Modifier.width(10.dp))
                         Text("Fotometr", fontWeight = FontWeight.Bold)
                     }
+                },
+                actions = {
+                    IconButton(
+                        onClick = { showSettingsSheet = true },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(Icons.Default.Settings, contentDescription = "Nastavení")
+                    }
                 }
             )
         },
@@ -87,7 +103,7 @@ fun ProjectsScreen(
             ExtendedFloatingActionButton(
                 onClick = { showCreateDialog = true },
                 icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                text = { Text("Nový byt") },
+                text = { Text("Nový projekt") },
                 modifier = Modifier.height(56.dp)
             )
         }
@@ -97,29 +113,6 @@ fun ProjectsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Unit selector row — large 48dp touch-height chips
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Jednotky:",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                DisplayUnit.entries.forEach { unit ->
-                    FilterChip(
-                        selected = unit == displayUnit,
-                        onClick = { onSelectUnit(unit) },
-                        label = { Text(unit.suffix) },
-                        modifier = Modifier.height(48.dp)
-                    )
-                }
-            }
-
             if (apartments.isEmpty()) {
                 Box(
                     modifier = Modifier
@@ -138,11 +131,11 @@ fun ProjectsScreen(
                             tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
                         )
                         Text(
-                            text = "Zatím nemáš žádný byt",
+                            text = "Zatím nemáš žádný projekt",
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
-                            text = "Klepni na „Nový byt“ dole vpravo a zaměř první místnost pomocí AR kamery nebo ručně v 2D.",
+                            text = "Klepni na „Nový projekt“ dole vpravo a zaměř první místnost pomocí AR kamery nebo ručně v 2D.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -155,7 +148,7 @@ fun ProjectsScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(apartments, key = { it.id }) { apartment ->
-                        ApartmentCard(
+                        ProjectCard(
                             apartment = apartment,
                             onClick = { onOpenApartment(apartment.id) },
                             onRename = { renamingApartment = apartment },
@@ -167,10 +160,60 @@ fun ProjectsScreen(
         }
     }
 
+    if (showSettingsSheet) {
+        ModalBottomSheet(onDismissRequest = { showSettingsSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text("Nastavení", style = MaterialTheme.typography.titleLarge)
+
+                Text("Jednotky délek", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DisplayUnit.entries.forEach { unit ->
+                        FilterChip(
+                            selected = unit == displayUnit,
+                            onClick = { onSelectUnit(unit) },
+                            label = { Text(unit.labelCs) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        )
+                    }
+                }
+
+                HorizontalDivider()
+
+                Text("Testování a ukázka", style = MaterialTheme.typography.titleMedium)
+                FilledTonalButton(
+                    onClick = {
+                        showSettingsSheet = false
+                        onCreateTestProject()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                ) {
+                    Icon(Icons.Default.Science, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Přidat zkušební projekt (3 místnosti)")
+                }
+
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+    }
+
     if (showCreateDialog) {
-        ApartmentNameDialog(
-            title = "Nový byt / projekt",
-            initialName = "Byt ${apartments.size + 1}",
+        ProjectNameDialog(
+            title = "Nový projekt",
+            initialName = "Projekt ${apartments.size + 1}",
             confirmLabel = "Vytvořit",
             onDismiss = { showCreateDialog = false },
             onConfirm = { name ->
@@ -181,7 +224,7 @@ fun ProjectsScreen(
     }
 
     renamingApartment?.let { apt ->
-        ApartmentNameDialog(
+        ProjectNameDialog(
             title = "Přejmenovat projekt",
             initialName = apt.name,
             confirmLabel = "Uložit",
@@ -218,7 +261,7 @@ fun ProjectsScreen(
 }
 
 @Composable
-private fun ApartmentCard(
+private fun ProjectCard(
     apartment: Apartment,
     onClick: () -> Unit,
     onRename: () -> Unit,
@@ -282,7 +325,7 @@ private fun ApartmentCard(
 }
 
 @Composable
-private fun ApartmentNameDialog(
+private fun ProjectNameDialog(
     title: String,
     initialName: String,
     confirmLabel: String,
@@ -297,7 +340,7 @@ private fun ApartmentNameDialog(
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = { Text("Název bytu") },
+                label = { Text("Název projektu") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )

@@ -59,6 +59,27 @@ object RoomGeometry {
     fun distanceMm(a: Point2D, b: Point2D): Double =
         hypot(b.xMm - a.xMm, b.yMm - a.yMm)
 
+    /**
+     * Returns `true` if a candidate element `[offsetMm, offsetMm + widthMm]` on [wallIndex]
+     * overlaps any existing element on the same wall (excluding [excludeElementId] if provided).
+     */
+    fun hasWallElementOverlap(
+        elements: List<cz.fotometr.app.domain.model.WallElement>,
+        wallIndex: Int,
+        offsetMm: Int,
+        widthMm: Int,
+        excludeElementId: String? = null
+    ): Boolean {
+        val startA = offsetMm
+        val endA = offsetMm + widthMm
+        return elements.any { other ->
+            if (other.wallIndex != wallIndex || other.id == excludeElementId) return@any false
+            val startB = other.offsetFromStartMm
+            val endB = other.offsetFromStartMm + other.widthMm
+            startA < endB && endA > startB
+        }
+    }
+
     fun wallLengthMm(room: Room, wallIndex: Int): Double {
         val n = room.vertices.size
         if (n < 2) return 0.0

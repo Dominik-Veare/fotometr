@@ -1,8 +1,34 @@
+import java.util.Properties
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.compose.compiler)
   alias(libs.plugins.kotlin.serialization)
 }
+
+val localProps = Properties().apply {
+  val file = rootProject.file("local.properties")
+  if (file.exists()) {
+    file.inputStream().use { load(it) }
+  }
+}
+
+fun secretProp(key: String, envKey: String = key): String =
+  (localProps.getProperty(key) ?: System.getenv(envKey) ?: "").trim()
+
+val playBillingPublicKey = secretProp("PLAY_BILLING_PUBLIC_KEY", "FOTOMETR_PLAY_BILLING_PUBLIC_KEY")
+val privacyPolicyUrl = secretProp("PRIVACY_POLICY_URL", "FOTOMETR_PRIVACY_POLICY_URL")
+  .ifBlank { "https://dominik-veare.github.io/fotometr/privacy-policy.html" }
+
+val keystorePath = secretProp("FOTOMETR_KEYSTORE_FILE")
+val keystorePassword = secretProp("FOTOMETR_KEYSTORE_PASSWORD")
+val keystoreAlias = secretProp("FOTOMETR_KEY_ALIAS")
+val keystoreKeyPassword = secretProp("FOTOMETR_KEY_PASSWORD")
+val hasReleaseSigning = keystorePath.isNotBlank() &&
+  keystorePassword.isNotBlank() &&
+  keystoreAlias.isNotBlank() &&
+  keystoreKeyPassword.isNotBlank() &&
+  file(keystorePath).exists()
 
 android {
   namespace = "cz.fotometr.app"
@@ -10,15 +36,33 @@ android {
   defaultConfig {
     applicationId = "cz.fotometr.app"
     minSdk = 26
-    targetSdk = 35
+    targetSdk = 36
     versionCode = 1
-    versionName = "1.0"
+    versionName = "1.0.0"
+
+    buildConfigField("String", "PLAY_BILLING_PUBLIC_KEY", "\"${playBillingPublicKey.replace("\"", "\\\"")}\"")
+    buildConfigField("String", "PRIVACY_POLICY_URL", "\"${privacyPolicyUrl.replace("\"", "\\\"")}\"")
+  }
+
+  signingConfigs {
+    if (hasReleaseSigning) {
+      create("release") {
+        storeFile = file(keystorePath)
+        storePassword = keystorePassword
+        keyAlias = keystoreAlias
+        keyPassword = keystoreKeyPassword
+      }
+    }
   }
 
   buildTypes {
     release {
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      if (hasReleaseSigning) {
+        signingConfig = signingConfigs.getByName("release")
+      }
     }
   }
   compileOptions {
@@ -28,7 +72,7 @@ android {
   buildFeatures {
     compose = true
     aidl = false
-    buildConfig = false
+    buildConfig = true
     shaders = false
   }
 
@@ -62,8 +106,9 @@ dependencies {
   implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.material.icons.extended)
-  // ARCore & Serialization
+  // ARCore, Play Billing & Serialization
   implementation(libs.arcore)
+  implementation(libs.billing.ktx)
   implementation(libs.kotlinx.serialization.json)
   // Tooling
   debugImplementation(libs.androidx.compose.ui.tooling)

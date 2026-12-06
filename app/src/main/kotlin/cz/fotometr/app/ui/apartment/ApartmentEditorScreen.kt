@@ -92,6 +92,13 @@ import kotlin.math.min
 fun ApartmentEditorScreen(
     apartment: Apartment,
     displayUnit: DisplayUnit,
+    isPro: Boolean,
+    freeExportsRemaining: Int,
+    canAddRoom: () -> Boolean,
+    onRequireRoomUpgrade: () -> Unit,
+    canExport: () -> Boolean,
+    onRequireExportUpgrade: () -> Unit,
+    onExportCompleted: () -> Unit,
     onAddManualRoom: (Room) -> Unit,
     onStartArMeasure: () -> Unit,
     onOpenRoomEditor: (String) -> Unit,
@@ -246,7 +253,13 @@ fun ApartmentEditorScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
-                            onClick = onStartArMeasure,
+                            onClick = {
+                                if (canAddRoom()) {
+                                    onStartArMeasure()
+                                } else {
+                                    onRequireRoomUpgrade()
+                                }
+                            },
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                             modifier = Modifier
                                 .weight(1.2f)
@@ -259,7 +272,13 @@ fun ApartmentEditorScreen(
                             }
                         }
                         FilledTonalButton(
-                            onClick = { showManualSheet = true },
+                            onClick = {
+                                if (canAddRoom()) {
+                                    showManualSheet = true
+                                } else {
+                                    onRequireRoomUpgrade()
+                                }
+                            },
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                             modifier = Modifier
                                 .weight(1f)
@@ -272,7 +291,13 @@ fun ApartmentEditorScreen(
                             }
                         }
                         FilledTonalButton(
-                            onClick = { showExportSheet = true },
+                            onClick = {
+                                if (canExport()) {
+                                    showExportSheet = true
+                                } else {
+                                    onRequireExportUpgrade()
+                                }
+                            },
                             enabled = apartment.rooms.isNotEmpty(),
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                             modifier = Modifier
@@ -738,19 +763,31 @@ fun ApartmentEditorScreen(
         ExportBottomSheet(
             apartment = apartment,
             displayUnit = displayUnit,
+            isPro = isPro,
+            freeExportsRemaining = freeExportsRemaining,
             onDismiss = { showExportSheet = false },
             onExportPdf = { paperSize, scaleOption ->
                 showExportSheet = false
+                if (!canExport()) {
+                    onRequireExportUpgrade()
+                    return@ExportBottomSheet
+                }
                 try {
                     ExportShareHelper.exportAndSharePdf(context, apartment, paperSize, scaleOption, displayUnit)
+                    onExportCompleted()
                 } catch (e: Exception) {
                     Toast.makeText(context, "Chyba při exportu PDF: ${e.message}", Toast.LENGTH_LONG).show()
                 }
             },
             onExportDxf = { dxfUnit ->
                 showExportSheet = false
+                if (!canExport()) {
+                    onRequireExportUpgrade()
+                    return@ExportBottomSheet
+                }
                 try {
                     ExportShareHelper.exportAndShareDxf(context, apartment, dxfUnit)
+                    onExportCompleted()
                 } catch (e: Exception) {
                     Toast.makeText(context, "Chyba při exportu DXF: ${e.message}", Toast.LENGTH_LONG).show()
                 }
@@ -773,6 +810,8 @@ fun ApartmentEditorScreen(
 private fun ExportBottomSheet(
     apartment: Apartment,
     displayUnit: DisplayUnit,
+    isPro: Boolean,
+    freeExportsRemaining: Int,
     onDismiss: () -> Unit,
     onExportPdf: (PdfPaperSize, PdfScaleOption) -> Unit,
     onExportDxf: (DxfUnit) -> Unit
@@ -791,6 +830,21 @@ private fun ExportBottomSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text("Export půdorysu – ${apartment.name}", style = MaterialTheme.typography.titleLarge)
+
+            if (!isPro && freeExportsRemaining > 0) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "V bezplatné verzi máš k dispozici $freeExportsRemaining export zdarma (PDF nebo DXF).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
 
             Text("PDF výkres (str. 1 celý byt + detail každé místnosti)", style = MaterialTheme.typography.titleMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
