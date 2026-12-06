@@ -13,12 +13,14 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -37,6 +39,9 @@ object Motion {
 
     /** Screen transitions and list placement. */
     const val DURATION_MEDIUM_MS = 280
+
+    /** Spatial zoom between the apartment overview and a specific room. */
+    const val DURATION_ZOOM_MS = 320
 
     /** Outgoing part of a shared-axis / fade-through transition. */
     const val DURATION_EXIT_MS = 90
@@ -90,6 +95,60 @@ object Motion {
         )
         val enter = fadeIn(enterSpec) + scaleIn(enterSpec, initialScale = 0.96f)
         val exit = fadeOut(tween(DURATION_EXIT_MS, easing = EmphasizedAccelerate))
+        return ContentTransform(enter, exit, sizeTransform = null)
+    }
+
+    /**
+     * Spatial zoom from the apartment floor plan into a specific room: the apartment zooms in
+     * around [pivot] (the room's normalized position on screen) while the room editor emerges
+     * from that same point.
+     */
+    fun zoomIntoRoom(pivot: TransformOrigin): ContentTransform {
+        val enterScale = tween<Float>(DURATION_ZOOM_MS, easing = Emphasized)
+        val enterFade = tween<Float>(
+            durationMillis = DURATION_ZOOM_MS - DURATION_EXIT_MS,
+            delayMillis = DURATION_EXIT_MS / 2,
+            easing = EmphasizedDecelerate
+        )
+        val exitScale = tween<Float>(DURATION_ZOOM_MS, easing = Emphasized)
+        val exitFade = tween<Float>(DURATION_MEDIUM_MS / 2, easing = EmphasizedAccelerate)
+        return ContentTransform(
+            targetContentEnter = scaleIn(enterScale, initialScale = 0.72f, transformOrigin = pivot) + fadeIn(enterFade),
+            initialContentExit = scaleOut(exitScale, targetScale = 1.65f, transformOrigin = pivot) + fadeOut(exitFade),
+            targetContentZIndex = 1f,
+            sizeTransform = null
+        )
+    }
+
+    /**
+     * Spatial zoom back out from a room into the apartment overview: the room shrinks back into
+     * [pivot] while the apartment zooms out to its full view.
+     */
+    fun zoomOutFromRoom(pivot: TransformOrigin): ContentTransform {
+        val enterScale = tween<Float>(DURATION_ZOOM_MS, easing = Emphasized)
+        val enterFade = tween<Float>(
+            durationMillis = DURATION_ZOOM_MS - DURATION_EXIT_MS,
+            delayMillis = DURATION_EXIT_MS / 2,
+            easing = EmphasizedDecelerate
+        )
+        val exitScale = tween<Float>(DURATION_ZOOM_MS, easing = Emphasized)
+        val exitFade = tween<Float>(DURATION_MEDIUM_MS / 2, easing = EmphasizedAccelerate)
+        return ContentTransform(
+            targetContentEnter = scaleIn(enterScale, initialScale = 1.45f, transformOrigin = pivot) + fadeIn(enterFade),
+            initialContentExit = scaleOut(exitScale, targetScale = 0.72f, transformOrigin = pivot) + fadeOut(exitFade),
+            targetContentZIndex = 0f,
+            sizeTransform = null
+        )
+    }
+
+    /** Smooth 2D <-> 3D canvas mode transition inside an apartment or room screen. */
+    fun viewModeSwitch(to3D: Boolean, reduceMotion: Boolean): ContentTransform {
+        if (reduceMotion) return none()
+        val duration = 240
+        val enter = fadeIn(tween(duration, easing = EmphasizedDecelerate)) +
+            scaleIn(tween(duration, easing = Emphasized), initialScale = if (to3D) 0.93f else 1.05f)
+        val exit = fadeOut(tween(DURATION_SHORT_MS, easing = EmphasizedAccelerate)) +
+            scaleOut(tween(duration, easing = Emphasized), targetScale = if (to3D) 1.05f else 0.94f)
         return ContentTransform(enter, exit, sizeTransform = null)
     }
 

@@ -13,7 +13,14 @@ import androidx.annotation.StringRes
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -701,7 +708,15 @@ private fun ArScannerActiveContent(
 
                     ArScannerStep.SAVE_ROOM -> ""
                 }
-                DarkPillBadge(text = instructionText)
+                val showFloorSweep = currentStep == ArScannerStep.FLOOR_CORNERS && !hasValidHit && !cameraUnavailable
+                DarkPillBadge(
+                    text = instructionText,
+                    leadingContent = if (showFloorSweep) {
+                        { ArFloorSweepIndicator() }
+                    } else {
+                        null
+                    }
+                )
 
                 // Why ARCore cannot track right now (not shown over the "camera busy" overlay).
                 val trackingWarning = trackingFailure?.takeIf { !cameraUnavailable }
@@ -2040,7 +2055,8 @@ private fun DarkPillBadge(
     text: String,
     modifier: Modifier = Modifier,
     accentDotColor: Color? = null,
-    bold: Boolean = false
+    bold: Boolean = false,
+    leadingContent: (@Composable () -> Unit)? = null
 ) {
     Surface(
         modifier = modifier,
@@ -2053,7 +2069,9 @@ private fun DarkPillBadge(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (accentDotColor != null) {
+            if (leadingContent != null) {
+                leadingContent()
+            } else if (accentDotColor != null) {
                 Box(
                     modifier = Modifier
                         .size(10.dp)
@@ -2443,4 +2461,59 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+/**
+ * Compact native-Compose sweeping-phone cue shown while ARCore is searching for the floor plane.
+ * Static when system "remove animations" is enabled.
+ */
+@Composable
+private fun ArFloorSweepIndicator(modifier: Modifier = Modifier) {
+    val reduceMotion = cz.fotometr.app.ui.common.rememberReduceMotion()
+    val phase = if (reduceMotion) {
+        0f
+    } else {
+        val transition = rememberInfiniteTransition(label = "ar_floor_sweep")
+        transition.animateFloat(
+            initialValue = -1f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "sweep_phase"
+        ).value
+    }
+
+    Canvas(modifier = modifier.size(width = 28.dp, height = 20.dp)) {
+        val w = size.width
+        val h = size.height
+        val strokePx = 1.6.dp.toPx()
+        // Subtle dotted floor arc underneath
+        drawLine(
+            color = Color(0xFF06D6A0).copy(alpha = 0.65f),
+            start = androidx.compose.ui.geometry.Offset(w * 0.12f, h * 0.86f),
+            end = androidx.compose.ui.geometry.Offset(w * 0.88f, h * 0.86f),
+            strokeWidth = strokePx,
+            cap = androidx.compose.ui.graphics.StrokeCap.Round
+        )
+        // Small tilted phone outline sweeping left-right
+        val phoneW = w * 0.34f
+        val phoneH = h * 0.62f
+        val cx = w * 0.5f + phase * (w * 0.22f)
+        val cy = h * 0.42f
+        val rectTopLeft = androidx.compose.ui.geometry.Offset(cx - phoneW / 2f, cy - phoneH / 2f)
+        drawRoundRect(
+            color = Color.White,
+            topLeft = rectTopLeft,
+            size = androidx.compose.ui.geometry.Size(phoneW, phoneH),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokePx)
+        )
+        drawCircle(
+            color = Color(0xFF06D6A0),
+            radius = 1.4.dp.toPx(),
+            center = androidx.compose.ui.geometry.Offset(cx, cy + phoneH * 0.25f)
+        )
+    }
 }

@@ -2,6 +2,8 @@ package cz.fotometr.app.ui.room
 
 import android.widget.Toast
 import android.graphics.Paint
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -92,7 +94,9 @@ import cz.fotometr.app.domain.model.Point2D
 import cz.fotometr.app.domain.model.Room
 import cz.fotometr.app.domain.model.WallElement
 import cz.fotometr.app.domain.model.WallElementType
+import cz.fotometr.app.ui.common.Motion
 import cz.fotometr.app.ui.common.labelRes
+import cz.fotometr.app.ui.common.rememberReduceMotion
 import cz.fotometr.app.ui.icons.FotometrIcons
 import cz.fotometr.app.ui.theme.CanvasBackdropColors
 import cz.fotometr.app.ui.theme.CanvasBackdropTheme
@@ -118,6 +122,7 @@ fun RoomEditorScreen(
 ) {
     val context = LocalContext.current
     var is3DMode by remember { mutableStateOf(false) }
+    val reduceMotion = rememberReduceMotion()
     var predictiveSnapEnabled by remember { mutableStateOf(true) }
     var activeVertexSnap by remember { mutableStateOf<VertexSnapResult?>(null) }
     val undoStack = remember { mutableStateListOf<Room>() }
@@ -360,7 +365,13 @@ fun RoomEditorScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            if (is3DMode) {
+            AnimatedContent(
+                targetState = is3DMode,
+                modifier = Modifier.fillMaxSize(),
+                transitionSpec = { Motion.viewModeSwitch(targetState, reduceMotion) },
+                label = "room_view_mode"
+            ) { in3D ->
+            if (in3D) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     Room3DPreview(room = room, backdrop = backdrop, modifier = Modifier.fillMaxSize())
                     Surface(
@@ -381,13 +392,19 @@ fun RoomEditorScreen(
                     }
                 }
             } else {
+            Box(modifier = Modifier.fillMaxSize()) {
             val primaryColor = MaterialTheme.colorScheme.primary
             val onPrimaryColor = MaterialTheme.colorScheme.onPrimary
-            val canvasBgColor = when (backdrop) {
+            val targetCanvasBgColor = when (backdrop) {
                 CanvasBackdropTheme.GARDEN -> CanvasBackdropColors.GardenGrass2D
                 CanvasBackdropTheme.BLUEPRINT -> CanvasBackdropColors.BlueprintBg2D
                 CanvasBackdropTheme.ARCHITECT -> MaterialTheme.colorScheme.background
             }
+            val canvasBgColor by animateColorAsState(
+                targetValue = targetCanvasBgColor,
+                animationSpec = Motion.quick(reduceMotion),
+                label = "room_bg_color"
+            )
             val wallColor = when (backdrop) {
                 CanvasBackdropTheme.GARDEN -> Color(0xFF1F2937)
                 CanvasBackdropTheme.BLUEPRINT -> CanvasBackdropColors.BlueprintWall
@@ -1129,6 +1146,8 @@ fun RoomEditorScreen(
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 12.dp, start = 16.dp, end = 16.dp)
             )
+            }
+            }
             }
         }
     }

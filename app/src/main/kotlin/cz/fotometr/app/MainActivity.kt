@@ -22,6 +22,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -31,6 +32,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -238,6 +240,8 @@ private fun FotometrApp(
     var currentScreen by rememberSaveable(stateSaver = ScreenSaver) {
         mutableStateOf<Screen>(if (hasSeenWelcome) Screen.Projects else Screen.Welcome)
     }
+    var roomZoomPivotX by rememberSaveable { mutableFloatStateOf(0.5f) }
+    var roomZoomPivotY by rememberSaveable { mutableFloatStateOf(0.5f) }
     var canvasBackdrop by rememberSaveable(stateSaver = BackdropSaver) {
         mutableStateOf(CanvasBackdropTheme.ARCHITECT)
     }
@@ -365,6 +369,11 @@ private fun FotometrApp(
                 // Camera / GL surface: never slide or alpha-blend it.
                 to is Screen.ArScan -> Motion.revealSurfaceScreen()
                 from is Screen.ArScan -> Motion.coverSurfaceScreen()
+                // Spatial zoom into / out of a specific room on the apartment canvas.
+                from is Screen.ApartmentDetail && to is Screen.RoomEdit ->
+                    Motion.zoomIntoRoom(TransformOrigin(roomZoomPivotX, roomZoomPivotY))
+                from is Screen.RoomEdit && to is Screen.ApartmentDetail ->
+                    Motion.zoomOutFromRoom(TransformOrigin(roomZoomPivotX, roomZoomPivotY))
                 // Onboarding and the project list have no spatial relationship.
                 (from is Screen.Projects && to.depth < from.depth) ||
                     (to is Screen.Projects && from.depth < to.depth) -> Motion.fadeThrough()
@@ -497,12 +506,16 @@ private fun FotometrApp(
                             },
                             onAddManualRoom = { room ->
                                 repository.upsertRoom(apartment.id, room)
+                                roomZoomPivotX = 0.5f
+                                roomZoomPivotY = 0.5f
                                 currentScreen = Screen.RoomEdit(apartment.id, room.id)
                             },
                             onStartArMeasure = {
                                 currentScreen = Screen.ArScan(apartment.id)
                             },
-                            onOpenRoomEditor = { roomId ->
+                            onOpenRoomEditor = { roomId, pivotX, pivotY ->
+                                roomZoomPivotX = pivotX
+                                roomZoomPivotY = pivotY
                                 currentScreen = Screen.RoomEdit(apartment.id, roomId)
                             },
                             onUpdateRoomTransform = { roomId, ox, oy, rot ->

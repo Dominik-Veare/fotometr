@@ -4,6 +4,19 @@ import android.graphics.Paint
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -65,6 +78,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -91,8 +105,10 @@ import cz.fotometr.app.domain.model.Point2D
 import cz.fotometr.app.domain.model.Room
 import cz.fotometr.app.domain.model.WallElement
 import cz.fotometr.app.domain.model.WallElementType
+import cz.fotometr.app.ui.common.Motion
 import cz.fotometr.app.ui.common.labelRes
 import cz.fotometr.app.ui.common.labelResOrNull
+import cz.fotometr.app.ui.common.rememberReduceMotion
 import cz.fotometr.app.ui.icons.FotometrIcons
 import cz.fotometr.app.ui.room.Apartment3DPreview
 import cz.fotometr.app.ui.room.ManualRoomSheet
@@ -122,7 +138,7 @@ fun ApartmentEditorScreen(
     onCycleBackdrop: () -> Unit = {},
     onAddManualRoom: (Room) -> Unit,
     onStartArMeasure: () -> Unit,
-    onOpenRoomEditor: (String) -> Unit,
+    onOpenRoomEditor: (roomId: String, pivotX: Float, pivotY: Float) -> Unit,
     onUpdateRoomTransform: (roomId: String, offsetXMm: Double, offsetYMm: Double, rotationDeg: Double) -> Unit,
     onLinkSharedDoors: (roomAId: String, elemAId: String, roomBId: String, elemBId: String) -> Unit,
     onUnlinkSharedDoor: (roomId: String, elemId: String) -> Unit,
@@ -266,8 +282,12 @@ fun ApartmentEditorScreen(
     var userPanX by remember { mutableFloatStateOf(0f) }
     var userPanY by remember { mutableFloatStateOf(0f) }
     var apartmentViewRotationDeg by remember { mutableFloatStateOf(0f) }
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    val reduceMotion = rememberReduceMotion()
 
     val selectedRoom = apartment.rooms.firstOrNull { it.id == selectedRoomId }
+    var lastSelectedRoom by remember { mutableStateOf<Room?>(null) }
+    if (selectedRoom != null) lastSelectedRoom = selectedRoom
     val totalAreaSqM = remember(apartment.rooms) {
         apartment.rooms.sumOf { RoomGeometry.netFloorAreaSqM(it) }
     }
@@ -297,6 +317,22 @@ fun ApartmentEditorScreen(
             screenCenterY = size.height / 2f + userPanY,
             rotationDeg = apartmentViewRotationDeg
         )
+    }
+
+    fun roomScreenPivot(roomId: String): Pair<Float, Float> {
+        if (canvasSize.width <= 0 || canvasSize.height <= 0 || apartment.rooms.isEmpty()) {
+            return 0.5f to 0.5f
+        }
+        val room = apartment.rooms.firstOrNull { it.id == roomId } ?: return 0.5f to 0.5f
+        val verts = RoomGeometry.roomWorldVertices(room)
+        if (verts.isEmpty()) return 0.5f to 0.5f
+        val cx = verts.sumOf { it.xMm } / verts.size
+        val cy = verts.sumOf { it.yMm } / verts.size
+        val transform = computeViewTransform(canvasSize, RoomGeometry.apartmentBoundingBox(apartment))
+        val screenPt = transform.worldToScreen(Point2D(cx, cy))
+        val px = (screenPt.x / canvasSize.width.toFloat()).coerceIn(0.15f, 0.85f)
+        val py = (screenPt.y / canvasSize.height.toFloat()).coerceIn(0.15f, 0.85f)
+        return px to py
     }
 
     Scaffold(
@@ -357,79 +393,91 @@ fun ApartmentEditorScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     // Contextual row when a room is selected in 2D mode
-                    if (!is3DMode && selectedRoom != null) {
-                        val isDoorLocked = selectedRoom.wallElements.any { it.linkedElementId != null }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = selectedRoom.name,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (isDoorLocked) {
-                                    Text(
-                                        text = stringResource(R.string.apartment_door_locked),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.secondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                    AnimatedVisibility(
+                        visible = !is3DMode && selectedRoom != null,
+                        enter = if (reduceMotion) EnterTransition.None else expandVertically(Motion.quick(false)) + fadeIn(Motion.quick(false)),
+                        exit = if (reduceMotion) ExitTransition.None else shrinkVertically(Motion.quick(false)) + fadeOut(Motion.quick(false))
+                    ) {
+                        val activeRoom = selectedRoom ?: lastSelectedRoom
+                        if (activeRoom != null) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                val isDoorLocked = activeRoom.wallElements.any { it.linkedElementId != null }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = activeRoom.name,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (isDoorLocked) {
+                                            Text(
+                                                text = stringResource(R.string.apartment_door_locked),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.secondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    // Icon-above-label so three actions plus the room name fit a 360dp phone.
+                                    val roomActionPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                    FilledTonalButton(
+                                        onClick = {
+                                            val newRot = (activeRoom.rotationDeg + 90.0) % 360.0
+                                            onUpdateRoomTransform(
+                                                activeRoom.id,
+                                                activeRoom.offsetXMm,
+                                                activeRoom.offsetYMm,
+                                                newRot
+                                            )
+                                        },
+                                        enabled = !isDoorLocked,
+                                        contentPadding = roomActionPadding,
+                                        modifier = Modifier
+                                            .width(68.dp)
+                                            .height(52.dp)
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Icon(FotometrIcons.Rotate90, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Text("90°", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                                        }
+                                    }
+                                    FilledTonalButton(
+                                        onClick = { onDuplicateRoom(activeRoom.id) },
+                                        contentPadding = roomActionPadding,
+                                        modifier = Modifier
+                                            .width(68.dp)
+                                            .height(52.dp)
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Icon(FotometrIcons.Copy, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Text(stringResource(R.string.apartment_action_copy), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                                        }
+                                    }
+                                    FilledTonalButton(
+                                        onClick = {
+                                            val (px, py) = roomScreenPivot(activeRoom.id)
+                                            onOpenRoomEditor(activeRoom.id, px, py)
+                                        },
+                                        contentPadding = roomActionPadding,
+                                        modifier = Modifier
+                                            .width(68.dp)
+                                            .height(52.dp)
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Icon(FotometrIcons.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Text(stringResource(R.string.action_edit), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                                        }
+                                    }
                                 }
-                            }
-                            // Icon-above-label so three actions plus the room name fit a 360dp phone.
-                            val roomActionPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
-                            FilledTonalButton(
-                                onClick = {
-                                    val newRot = (selectedRoom.rotationDeg + 90.0) % 360.0
-                                    onUpdateRoomTransform(
-                                        selectedRoom.id,
-                                        selectedRoom.offsetXMm,
-                                        selectedRoom.offsetYMm,
-                                        newRot
-                                    )
-                                },
-                                enabled = !isDoorLocked,
-                                contentPadding = roomActionPadding,
-                                modifier = Modifier
-                                    .width(68.dp)
-                                    .height(52.dp)
-                            ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Icon(FotometrIcons.Rotate90, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Text("90°", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
-                                }
-                            }
-                            FilledTonalButton(
-                                onClick = { onDuplicateRoom(selectedRoom.id) },
-                                contentPadding = roomActionPadding,
-                                modifier = Modifier
-                                    .width(68.dp)
-                                    .height(52.dp)
-                            ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Icon(FotometrIcons.Copy, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Text(stringResource(R.string.apartment_action_copy), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
-                                }
-                            }
-                            FilledTonalButton(
-                                onClick = { onOpenRoomEditor(selectedRoom.id) },
-                                contentPadding = roomActionPadding,
-                                modifier = Modifier
-                                    .width(68.dp)
-                                    .height(52.dp)
-                            ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Icon(FotometrIcons.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Text(stringResource(R.string.action_edit), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
-                                }
+                                HorizontalDivider()
                             }
                         }
-                        HorizontalDivider()
                     }
 
                     // Primary thumb-zone actions (icon-above-label for crisp readability on all phone widths)
@@ -524,7 +572,14 @@ fun ApartmentEditorScreen(
                         )
                     }
                 }
-            } else if (is3DMode) {
+            } else {
+                AnimatedContent(
+                    targetState = is3DMode,
+                    modifier = Modifier.fillMaxSize(),
+                    transitionSpec = { Motion.viewModeSwitch(targetState, reduceMotion) },
+                    label = "apartment_view_mode"
+                ) { in3D ->
+                if (in3D) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     Apartment3DPreview(apartment = apartment, backdrop = backdrop, modifier = Modifier.fillMaxSize())
                     Surface(
@@ -545,12 +600,18 @@ fun ApartmentEditorScreen(
                     }
                 }
             } else {
+                Box(modifier = Modifier.fillMaxSize()) {
                 val primaryColor = MaterialTheme.colorScheme.primary
-                val canvasBgColor = when (backdrop) {
+                val targetCanvasBgColor = when (backdrop) {
                     CanvasBackdropTheme.GARDEN -> CanvasBackdropColors.GardenGrass2D
                     CanvasBackdropTheme.BLUEPRINT -> CanvasBackdropColors.BlueprintBg2D
                     CanvasBackdropTheme.ARCHITECT -> MaterialTheme.colorScheme.background
                 }
+                val canvasBgColor by animateColorAsState(
+                    targetValue = targetCanvasBgColor,
+                    animationSpec = Motion.quick(reduceMotion),
+                    label = "apartment_bg_color"
+                )
                 val wallColor = when (backdrop) {
                     CanvasBackdropTheme.GARDEN -> Color(0xFF1F2937)
                     CanvasBackdropTheme.BLUEPRINT -> CanvasBackdropColors.BlueprintWall
@@ -633,6 +694,7 @@ fun ApartmentEditorScreen(
                 Canvas(
                     modifier = Modifier
                         .fillMaxSize()
+                        .onSizeChanged { canvasSize = it }
                         .background(canvasBgColor)
                         .pointerInput(Unit) {
                             detectTapGestures(
@@ -649,7 +711,13 @@ fun ApartmentEditorScreen(
                                     val worldPt = transform.screenToWorld(tapOffset)
                                     val tapped = cache.rooms.lastOrNull { pointInPolygon(worldPt, it.worldVerts) }
                                     if (tapped != null) {
-                                        latestOnOpenRoom(tapped.room.id)
+                                        val verts = tapped.worldVerts
+                                        val cx = if (verts.isNotEmpty()) verts.sumOf { it.xMm } / verts.size else worldPt.xMm
+                                        val cy = if (verts.isNotEmpty()) verts.sumOf { it.yMm } / verts.size else worldPt.yMm
+                                        val screenCenter = transform.worldToScreen(Point2D(cx, cy))
+                                        val px = if (size.width > 0) (screenCenter.x / size.width.toFloat()).coerceIn(0.15f, 0.85f) else 0.5f
+                                        val py = if (size.height > 0) (screenCenter.y / size.height.toFloat()).coerceIn(0.15f, 0.85f) else 0.5f
+                                        latestOnOpenRoom(tapped.room.id, px, py)
                                     }
                                 }
                             )
@@ -1055,21 +1123,27 @@ fun ApartmentEditorScreen(
                 }
 
                 // Door-to-door snap feedback banner at bottom center (never overlaps top-right button!)
-                snapStatusBanner?.let { banner ->
-                    Surface(
-                        color = Color(0xFF00796B),
-                        shape = MaterialTheme.shapes.large,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            // Side padding keeps the banner clear of the floating undo button.
-                            .padding(bottom = 16.dp, start = 68.dp, end = 68.dp)
-                    ) {
-                        Text(
-                            text = banner,
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                        )
+                AnimatedVisibility(
+                    visible = snapStatusBanner != null,
+                    enter = if (reduceMotion) EnterTransition.None else slideInVertically(Motion.quick(false)) { it / 2 } + fadeIn(Motion.quick(false)),
+                    exit = if (reduceMotion) ExitTransition.None else slideOutVertically(Motion.quick(false)) { it / 2 } + fadeOut(Motion.quick(false)),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        // Side padding keeps the banner clear of the floating undo button.
+                        .padding(bottom = 16.dp, start = 68.dp, end = 68.dp)
+                ) {
+                    snapStatusBanner?.let { banner ->
+                        Surface(
+                            color = Color(0xFF00796B),
+                            shape = MaterialTheme.shapes.large
+                        ) {
+                            Text(
+                                text = banner,
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                            )
+                        }
                     }
                 }
 
@@ -1139,11 +1213,15 @@ fun ApartmentEditorScreen(
                         Text(stringResource(R.string.apartment_summary))
                     }
                 }
-                if (isExporting) {
+                AnimatedVisibility(
+                    visible = isExporting,
+                    enter = if (reduceMotion) EnterTransition.None else fadeIn(Motion.quick(false)) + scaleIn(Motion.quick(false), initialScale = 0.92f),
+                    exit = if (reduceMotion) ExitTransition.None else fadeOut(Motion.quick(false)) + scaleOut(Motion.quick(false), targetScale = 0.92f),
+                    modifier = Modifier.align(Alignment.Center)
+                ) {
                     Surface(
                         color = Color(0xCC111827),
-                        shape = MaterialTheme.shapes.large,
-                        modifier = Modifier.align(Alignment.Center)
+                        shape = MaterialTheme.shapes.large
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1159,6 +1237,9 @@ fun ApartmentEditorScreen(
                         }
                     }
                 }
+                }
+            }
+            }
             }
 
             // Undo: floating at the bottom-right corner of the canvas, right above the bottom bar
