@@ -1,6 +1,7 @@
 package cz.fotometr.app.domain.export
 
 import cz.fotometr.app.domain.model.Apartment
+import cz.fotometr.app.domain.geometry.RoomGeometry
 import cz.fotometr.app.domain.model.DoorSwing
 import cz.fotometr.app.domain.model.InteriorElement
 import cz.fotometr.app.domain.model.PillarShape
@@ -88,9 +89,12 @@ object DxfExporter {
         val signedArea2 = polygonSignedArea2(worldVerts)
         // In screen coords (+X right, +Y down), CW has signedArea2 > 0
         val cwSign = if (signedArea2 >= 0.0) 1.0 else -1.0
-        val areaM2 = abs(signedArea2) / 2.0 / 1_000_000.0
+        // Same net floor area the app shows on screen (niches added, pillars subtracted).
+        val areaM2 = RoomGeometry.netFloorAreaSqM(room)
 
         val n = worldVerts.size
+        // Watertight outer wall corners (no notches at convex corners, no crossing at concave ones).
+        val outerVerts = RoomGeometry.miteredOuterVertices(worldVerts, room)
         for (i in 0 until n) {
             val a = worldVerts[i]
             val b = worldVerts[(i + 1) % n]
@@ -107,20 +111,47 @@ object DxfExporter {
             val outX = ty * cwSign
             val outY = -tx * cwSign
 
-            val thickness = room.thicknessForWall(i).toDouble()
+            // Matches the minimum thickness used by RoomGeometry.miteredOuterVertices.
+            val thickness = room.thicknessForWall(i).toDouble().coerceAtLeast(50.0)
+            val elementsOnWall = room.wallElements.filter { it.wallIndex == i }
+
+            // Doors and windows are real openings: both wall faces are interrupted across them.
+            val openings = mergeIntervals(
+                elementsOnWall
+                    .filter { it.type == WallElementType.DOOR || it.type == WallElementType.WINDOW }
+                    .mapNotNull { elem ->
+                        val start = elem.offsetFromStartMm.toDouble().coerceIn(0.0, len)
+                        val end = (start + elem.widthMm.toDouble()).coerceIn(start, len)
+                        if (end - start < 1.0) null else start to end
+                    }
+            )
 
             // Inner wall face
-            w.line(LAYER_WALLS, a.xMm, a.yMm, b.xMm, b.yMm)
+            var curX = a.xMm
+            var curY = a.yMm
+            for ((gapStart, gapEnd) in openings) {
+                w.lineIfNotDegenerate(LAYER_WALLS, curX, curY, a.xMm + tx * gapStart, a.yMm + ty * gapStart)
+                curX = a.xMm + tx * gapEnd
+                curY = a.yMm + ty * gapEnd
+            }
+            w.lineIfNotDegenerate(LAYER_WALLS, curX, curY, b.xMm, b.yMm)
 
-            // Outer offset wall face
-            val oaX = a.xMm + outX * thickness
-            val oaY = a.yMm + outY * thickness
-            val obX = b.xMm + outX * thickness
-            val obY = b.yMm + outY * thickness
-            w.line(LAYER_WALLS, oaX, oaY, obX, obY)
+            // Outer wall face between the mitered corners
+            val outerStart = outerVerts[i]
+            val outerEnd = outerVerts[(i + 1) % n]
+            curX = outerStart.xMm
+            curY = outerStart.yMm
+            for ((gapStart, gapEnd) in openings) {
+                w.lineIfNotDegenerate(
+                    LAYER_WALLS, curX, curY,
+                    a.xMm + tx * gapStart + outX * thickness, a.yMm + ty * gapStart + outY * thickness
+                )
+                curX = a.xMm + tx * gapEnd + outX * thickness
+                curY = a.yMm + ty * gapEnd + outY * thickness
+            }
+            w.lineIfNotDegenerate(LAYER_WALLS, curX, curY, outerEnd.xMm, outerEnd.yMm)
 
             // Wall elements anchored to wall i
-            val elementsOnWall = room.wallElements.filter { it.wallIndex == i }
             for (elem in elementsOnWall) {
                 emitWallElement(
                     w = w,
@@ -315,6 +346,21 @@ object DxfExporter {
         }
     }
 
+    /** Sorts and merges overlapping `[start, end]` intervals along a wall. */
+    private fun mergeIntervals(intervals: List<Pair<Double, Double>>): List<Pair<Double, Double>> {
+        if (intervals.size < 2) return intervals
+        val merged = ArrayList<Pair<Double, Double>>(intervals.size)
+        for (interval in intervals.sortedBy { it.first }) {
+            val last = merged.lastOrNull()
+            if (last != null && interval.first <= last.second) {
+                merged[merged.lastIndex] = last.first to maxOf(last.second, interval.second)
+            } else {
+                merged.add(interval)
+            }
+        }
+        return merged
+    }
+
     private fun emitRectOnWall(
         w: DxfWriter,
         layer: String,
@@ -388,7 +434,8 @@ object DxfExporter {
         }
         val label = when (unit) {
             DxfUnit.MILLIMETERS -> "${Math.round(len)}"
-            DxfUnit.METERS -> String.format(Locale.US, "%.2f", len / 1000.0)
+            // 3 decimals = full millimetre precision (2 decimals would round 3454 mm to "3.45")
+            DxfUnit.METERS -> String.format(Locale.US, "%.3f", len / 1000.0)
         }
         w.centeredText(
             layer = LAYER_DIMENSIONS,
@@ -573,6 +620,11 @@ object DxfExporter {
                 pair(6, "CONTINUOUS")
             }
             pair(0, "ENDTAB")
+        }
+
+        /** Emits a LINE unless both end points coincide (within 0.5 mm). */
+        fun lineIfNotDegenerate(layer: String, x1Mm: Double, y1Mm: Double, x2Mm: Double, y2Mm: Double) {
+            if (hypot(x2Mm - x1Mm, y2Mm - y1Mm) >= 0.5) line(layer, x1Mm, y1Mm, x2Mm, y2Mm)
         }
 
         fun line(layer: String, x1Mm: Double, y1Mm: Double, x2Mm: Double, y2Mm: Double) {

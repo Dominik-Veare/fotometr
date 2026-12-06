@@ -148,6 +148,17 @@ private fun FotometrApp(
         }
     }
 
+    val storageErrorCount by repository.storageErrorCount.collectAsState()
+    LaunchedEffect(storageErrorCount) {
+        if (storageErrorCount > 0) {
+            Toast.makeText(
+                context,
+                "Změny se nepodařilo uložit. Zkontroluj volné místo v telefonu.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
     var currentScreen by rememberSaveable(stateSaver = ScreenSaver) {
         mutableStateOf<Screen>(if (hasSeenWelcome) Screen.Projects else Screen.Welcome)
     }
@@ -184,6 +195,7 @@ private fun FotometrApp(
                 isPro = billingState.isPro,
                 formattedPrice = billingState.formattedPrice,
                 freeExportsUsed = freeExportsUsed,
+                showTestTools = BuildConfig.DEBUG,
                 onSelectUnit = { repository.setDisplayUnit(it) },
                 onRequestCreateApartment = {
                     when (val decision = FreeTierPolicy.canCreateApartment(billingState.isPro, apartments.size)) {

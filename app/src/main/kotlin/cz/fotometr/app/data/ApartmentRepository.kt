@@ -9,6 +9,9 @@ import cz.fotometr.app.domain.model.DoorSwing
 import cz.fotometr.app.domain.model.Room
 import cz.fotometr.app.domain.model.WallElement
 import cz.fotometr.app.domain.model.WallElementType
+import android.util.Log
+import cz.fotometr.app.BuildConfig
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -16,14 +19,26 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 class ApartmentRepository(
     internal val database: FotometrDatabase
 ) {
 
+    private val _storageErrorCount = MutableStateFlow(0)
+    /** Incremented whenever a database write fails (e.g. full storage) so the UI can warn the user. */
+    val storageErrorCount: StateFlow<Int> = _storageErrorCount.asStateFlow()
+
+    // Without a handler a failed write (SQLiteFullException, disk I/O error...) would crash the app.
     @OptIn(ExperimentalCoroutinesApi::class)
-    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    private val ioScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO.limitedParallelism(1) +
+            CoroutineExceptionHandler { _, e ->
+                Log.e(TAG, "Database operation failed", e)
+                _storageErrorCount.update { it + 1 }
+            }
+    )
 
     private val _isLoaded = MutableStateFlow(false)
     val isLoaded: StateFlow<Boolean> = _isLoaded.asStateFlow()
@@ -42,20 +57,28 @@ class ApartmentRepository(
 
     init {
         ioScope.launch {
-            val loaded = database.loadAllApartments()
-            val unit = database.getDisplayUnit()
-            val seenWelcome = database.getHasSeenWelcome()
-            synchronized(this@ApartmentRepository) {
-                _displayUnit.value = unit
-                _hasSeenWelcome.value = seenWelcome
-                _corruptedApartmentsCount.value = loaded.corruptedCount
-                if (loaded.apartments.isEmpty() && loaded.corruptedCount == 0 && _apartments.value.isEmpty()) {
-                    val seeded = buildTestProject()
-                    database.upsertApartment(seeded)
-                    _apartments.value = listOf(seeded)
-                } else if (_apartments.value.isEmpty()) {
-                    _apartments.value = loaded.apartments
+            try {
+                val loaded = database.loadAllApartments()
+                val unit = database.getDisplayUnit()
+                val seenWelcome = database.getHasSeenWelcome()
+                synchronized(this@ApartmentRepository) {
+                    _displayUnit.value = unit
+                    _hasSeenWelcome.value = seenWelcome
+                    _corruptedApartmentsCount.value = loaded.corruptedCount
+                    // The demo project is a development aid only; release builds start empty so it
+                    // never eats into the free-tier apartment/room limits.
+                    val seedDemo = BuildConfig.DEBUG &&
+                        loaded.apartments.isEmpty() && loaded.corruptedCount == 0 && _apartments.value.isEmpty()
+                    if (seedDemo) {
+                        val seeded = buildTestProject()
+                        database.upsertApartment(seeded)
+                        _apartments.value = listOf(seeded)
+                    } else if (_apartments.value.isEmpty()) {
+                        _apartments.value = loaded.apartments
+                    }
                 }
+            } finally {
+                // Never leave the UI on an endless spinner, even if the database could not be read.
                 _isLoaded.value = true
             }
         }
@@ -208,7 +231,9 @@ class ApartmentRepository(
     }
 
     @Synchronized
-    fun upsertRoom(apartmentId: String, room: Room) {
+    fun upsertRoom(apartmentId: String, rawRoom: Room) {
+        // Last line of defence for every caller (editor, AR scan, manual templates).
+        val room = RoomGeometry.fitWallElementsToWalls(rawRoom)
         updateApartment(apartmentId) { apt ->
             val exists = apt.rooms.any { it.id == room.id }
             val updatedRooms = if (exists) {
@@ -339,7 +364,8 @@ class ApartmentRepository(
     private fun updateApartment(apartmentId: String, transform: (Apartment) -> Apartment) {
         val currentList = _apartments.value
         val current = currentList.firstOrNull { it.id == apartmentId } ?: return
-        val updated = transform(current)
+        // Deleting or dropping a linked door must not leave its partner pointing at nothing.
+        val updated = RoomGeometry.clearDanglingDoorLinks(transform(current))
         _apartments.value = currentList
             .map { if (it.id == apartmentId) updated else it }
             .sortedByDescending { it.updatedAtEpochMs }
@@ -347,6 +373,8 @@ class ApartmentRepository(
     }
 
     companion object {
+        private const val TAG = "ApartmentRepository"
+
         @Volatile
         private var instance: ApartmentRepository? = null
 

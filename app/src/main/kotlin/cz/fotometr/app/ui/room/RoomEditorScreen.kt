@@ -147,10 +147,13 @@ fun RoomEditorScreen(
     val latestPredictiveSnap by rememberUpdatedState(predictiveSnapEnabled)
 
     fun commitRoomEdit(updated: Room) {
-        if (updated != latestRoom) {
+        // Every edit path (corner drag, 90° snap, wall length, split, delete...) goes through here,
+        // so doors/windows can never end up past a shortened wall or on top of each other.
+        val fitted = RoomGeometry.fitWallElementsToWalls(updated)
+        if (fitted != latestRoom) {
             if (undoStack.size >= 30) undoStack.removeAt(0)
             undoStack.add(latestRoom)
-            latestOnUpdateRoom(updated)
+            latestOnUpdateRoom(fitted)
         }
     }
 
@@ -1063,10 +1066,8 @@ fun RoomEditorScreen(
                     if (room.vertices.size > 3) {
                         TextButton(
                             onClick = {
-                                val newVerts = room.vertices.toMutableList().apply { removeAt(vIdx) }
-                                // Drop elements on removed/shifted wall indices safely
-                                val newElems = room.wallElements.filter { it.wallIndex < newVerts.size }
-                                commitRoomEdit(room.copy(vertices = newVerts, wallElements = newElems))
+                                // Re-indexes elements & wall thicknesses of all later walls
+                                commitRoomEdit(RoomGeometry.removeVertex(room, vIdx))
                                 selectedVertexIndex = null
                             }
                         ) {
@@ -1144,6 +1145,9 @@ fun RoomEditorScreen(
     }
 }
 
+private const val MIN_WALL_LENGTH_MM = 100
+private const val MAX_WALL_LENGTH_MM = 50_000
+
 @Composable
 private fun QuickWallLengthDialog(
     wallNumber: Int,
@@ -1154,7 +1158,9 @@ private fun QuickWallLengthDialog(
 ) {
     val initialText = remember(currentLengthMm, displayUnit) {
         when (displayUnit) {
-            DisplayUnit.METERS -> String.format(java.util.Locale.US, "%.2f", currentLengthMm / 1000.0)
+            // Full mm precision so confirming the dialog unchanged never alters the wall.
+            DisplayUnit.METERS -> String.format(java.util.Locale.US, "%.3f", currentLengthMm / 1000.0)
+                .trimEnd('0').let { if (it.endsWith('.')) it + "0" else it }
             DisplayUnit.CENTIMETERS -> String.format(java.util.Locale.US, "%.1f", currentLengthMm / 10.0).removeSuffix(".0")
             DisplayUnit.MILLIMETERS -> currentLengthMm.toString()
         }
@@ -1169,8 +1175,10 @@ private fun QuickWallLengthDialog(
             DisplayUnit.CENTIMETERS -> (value * 10.0).roundToInt()
             DisplayUnit.MILLIMETERS -> value.roundToInt()
         }
-        return mm.coerceIn(100, 50000)
+        // Reject out-of-range values instead of silently clamping them to a different length.
+        return mm.takeIf { it in MIN_WALL_LENGTH_MM..MAX_WALL_LENGTH_MM }
     }
+    val parsedMm = parseToMm(inputText)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1185,6 +1193,15 @@ private fun QuickWallLengthDialog(
                     label = { Text("Délka (${displayUnit.suffix})") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
+                    isError = parsedMm == null,
+                    supportingText = {
+                        if (parsedMm == null) {
+                            Text(
+                                "Zadej délku od ${RoomGeometry.formatLength(MIN_WALL_LENGTH_MM.toDouble(), displayUnit)} " +
+                                    "do ${RoomGeometry.formatLength(MAX_WALL_LENGTH_MM.toDouble(), displayUnit)}."
+                            )
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
@@ -1196,8 +1213,8 @@ private fun QuickWallLengthDialog(
         },
         confirmButton = {
             Button(
-                onClick = { parseToMm(inputText)?.let(onConfirmMm) },
-                enabled = parseToMm(inputText) != null,
+                onClick = { parsedMm?.let(onConfirmMm) },
+                enabled = parsedMm != null,
                 modifier = Modifier.height(48.dp)
             ) {
                 Text("Uložit")
@@ -1257,13 +1274,16 @@ private fun WallEditBottomSheet(
                     label = { Text("Délka (mm)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
+                    isError = lengthMmInput.toIntOrNull()?.let { it in MIN_WALL_LENGTH_MM..MAX_WALL_LENGTH_MM } != true,
                     modifier = Modifier.weight(1f)
                 )
                 Button(
                     onClick = {
-                        val newLen = lengthMmInput.toIntOrNull()?.coerceIn(100, 50000) ?: return@Button
+                        val newLen = lengthMmInput.toIntOrNull()
+                            ?.takeIf { it in MIN_WALL_LENGTH_MM..MAX_WALL_LENGTH_MM } ?: return@Button
                         onUpdateRoom(RoomGeometry.updateWallLength(room, wallIndex, newLen.toDouble()))
                     },
+                    enabled = lengthMmInput.toIntOrNull()?.let { it in MIN_WALL_LENGTH_MM..MAX_WALL_LENGTH_MM } == true,
                     modifier = Modifier.height(52.dp)
                 ) {
                     Text("Použít")
@@ -1313,14 +1333,7 @@ private fun WallEditBottomSheet(
             // Split wall to add a new corner
             OutlinedButton(
                 onClick = {
-                    val a = room.vertices[wallIndex]
-                    val b = room.vertices[(wallIndex + 1) % room.vertices.size]
-                    val mid = Point2D((a.xMm + b.xMm) / 2.0, (a.yMm + b.yMm) / 2.0)
-                    val newVerts = room.vertices.toMutableList().apply { add(wallIndex + 1, mid) }
-                    val shiftedElems = room.wallElements.map { e ->
-                        if (e.wallIndex > wallIndex) e.copy(wallIndex = e.wallIndex + 1) else e
-                    }
-                    onUpdateRoom(room.copy(vertices = newVerts, wallElements = shiftedElems))
+                    onUpdateRoom(RoomGeometry.splitWall(room, wallIndex))
                     onDismiss()
                 },
                 modifier = Modifier

@@ -285,4 +285,180 @@ class RoomGeometryTest {
         assertEquals("3450 mm", RoomGeometry.formatLength(3450.0, DisplayUnit.MILLIMETERS))
         assertEquals("18,45 m²", RoomGeometry.formatArea(18.45))
     }
+
+    private fun element(
+        id: String,
+        wallIndex: Int,
+        offsetMm: Int,
+        widthMm: Int,
+        type: WallElementType = WallElementType.WINDOW,
+        linkedElementId: String? = null
+    ) = WallElement(
+        id = id,
+        wallIndex = wallIndex,
+        type = type,
+        offsetFromStartMm = offsetMm,
+        widthMm = widthMm,
+        heightMm = 1200,
+        linkedElementId = linkedElementId
+    )
+
+    @Test
+    fun shorteningWallShrinksElementWiderThanWall() {
+        val room = RoomGeometry.createRectangleRoom("A", 4000, 3000)
+            .copy(wallElements = listOf(element("door", 0, 0, 900, WallElementType.DOOR)))
+        val updated = RoomGeometry.updateWallLength(room, 0, 500.0)
+        val door = updated.wallElements.single()
+        assertEquals(0, door.offsetFromStartMm)
+        assertEquals(500, door.widthMm)
+    }
+
+    @Test
+    fun shorteningWallNeverLeavesElementsOverlapping() {
+        val room = RoomGeometry.createRectangleRoom("A", 4000, 3000).copy(
+            wallElements = listOf(element("e1", 0, 500, 900), element("e2", 0, 3000, 900))
+        )
+        val updated = RoomGeometry.updateWallLength(room, 0, 2000.0)
+        val e1 = updated.wallElements.first { it.id == "e1" }
+        val e2 = updated.wallElements.first { it.id == "e2" }
+        assertEquals(200, e1.offsetFromStartMm)
+        assertEquals(1100, e2.offsetFromStartMm)
+        assertEquals(2000, e2.offsetFromStartMm + e2.widthMm)
+        assertFalse(RoomGeometry.hasWallElementOverlap(updated.wallElements, 0, e1.offsetFromStartMm, e1.widthMm, "e1"))
+    }
+
+    @Test
+    fun fitDropsElementsThatCannotFitAndOnesOnMissingWalls() {
+        val room = RoomGeometry.createRectangleRoom("A", 1000, 3000).copy(
+            wallElements = listOf(
+                element("a", 0, 0, 600),
+                element("b", 0, 600, 600),
+                element("ghost", 9, 0, 500)
+            )
+        )
+        val fitted = RoomGeometry.fitWallElementsToWalls(room)
+        assertEquals(listOf("a"), fitted.wallElements.map { it.id })
+    }
+
+    @Test
+    fun fitReturnsSameInstanceWhenRoomIsAlreadyValid() {
+        val room = RoomGeometry.createRectangleRoom("A", 4000, 3000)
+            .copy(wallElements = listOf(element("a", 0, 100, 800), element("b", 2, 100, 800)))
+        assertTrue(RoomGeometry.fitWallElementsToWalls(room) === room)
+    }
+
+    @Test
+    fun splitWallMovesElementsAndThicknessToCorrectHalves() {
+        val room = RoomGeometry.createRectangleRoom("A", 4000, 3000).copy(
+            wallElements = listOf(
+                element("near", 0, 200, 600),
+                element("far", 0, 2500, 800),
+                element("bottom", 2, 1000, 900),
+                element("left", 3, 500, 800)
+            ),
+            wallThicknessMm = mapOf(0 to 300, 3 to 150)
+        )
+        val split = RoomGeometry.splitWall(room, 0)
+
+        assertEquals(5, split.vertices.size)
+        assertEquals(Point2D(2000.0, 0.0), split.vertices[1])
+        fun elem(id: String) = split.wallElements.first { it.id == id }
+        assertEquals(0, elem("near").wallIndex)
+        assertEquals(200, elem("near").offsetFromStartMm)
+        assertEquals(1, elem("far").wallIndex)
+        assertEquals(500, elem("far").offsetFromStartMm)
+        assertEquals(3, elem("bottom").wallIndex)
+        assertEquals(4, elem("left").wallIndex)
+        assertEquals(mapOf(0 to 300, 1 to 300, 4 to 150), split.wallThicknessMm)
+    }
+
+    @Test
+    fun removeVertexIsInverseOfSplitWall() {
+        val room = RoomGeometry.createRectangleRoom("A", 4000, 3000).copy(
+            wallElements = listOf(
+                element("near", 0, 200, 600),
+                element("far", 0, 2500, 800),
+                element("bottom", 2, 1000, 900),
+                element("left", 3, 500, 800)
+            ),
+            wallThicknessMm = mapOf(0 to 300, 3 to 150)
+        )
+        val restored = RoomGeometry.removeVertex(RoomGeometry.splitWall(room, 0), 1)
+
+        assertEquals(room.vertices, restored.vertices)
+        assertEquals(room.wallElements, restored.wallElements)
+        assertEquals(room.wallThicknessMm, restored.wallThicknessMm)
+    }
+
+    @Test
+    fun removeFirstVertexReindexesAllWalls() {
+        val room = Room(
+            name = "Pentagon",
+            vertices = listOf(
+                Point2D(0.0, 0.0),
+                Point2D(2000.0, 0.0),
+                Point2D(4000.0, 0.0),
+                Point2D(4000.0, 3000.0),
+                Point2D(0.0, 3000.0)
+            ),
+            wallElements = listOf(element("right", 2, 1000, 900), element("left", 4, 1000, 500)),
+            wallThicknessMm = mapOf(2 to 150)
+        )
+        val updated = RoomGeometry.removeVertex(room, 0)
+
+        assertEquals(4, updated.vertices.size)
+        assertEquals(Point2D(2000.0, 0.0), updated.vertices[0])
+        // Wall (4000,0)->(4000,3000) was index 2, is index 1 now
+        assertEquals(1, updated.wallElements.first { it.id == "right" }.wallIndex)
+        // Old closing wall 4 merged with old wall 0 into the new closing wall 3
+        val left = updated.wallElements.first { it.id == "left" }
+        assertEquals(3, left.wallIndex)
+        assertEquals(1000, left.offsetFromStartMm)
+        assertEquals(mapOf(1 to 150), updated.wallThicknessMm)
+    }
+
+    @Test
+    fun removeVertexRefusesToGoBelowTriangle() {
+        val triangle = Room(
+            name = "T",
+            vertices = listOf(Point2D(0.0, 0.0), Point2D(3000.0, 0.0), Point2D(0.0, 3000.0))
+        )
+        assertTrue(RoomGeometry.removeVertex(triangle, 1) === triangle)
+    }
+
+    @Test
+    fun roomInsideNotchOfLShapeDoesNotCountAsOverlap() {
+        val lRoom = RoomGeometry.createLShapeRoom("L", 5000, 4000, cutWidthMm = 3000, cutHeightMm = 2500)
+        val inNotch = RoomGeometry.createRectangleRoom("B", 2400, 2100)
+            .copy(offsetXMm = 2400.0, offsetYMm = 0.0)
+        assertFalse(RoomGeometry.roomsOverlap(lRoom, inNotch))
+        assertFalse(RoomGeometry.roomsOverlap(inNotch, lRoom))
+
+        val insideL = RoomGeometry.createRectangleRoom("C", 1000, 1000)
+            .copy(offsetXMm = 500.0, offsetYMm = 2800.0)
+        assertTrue(RoomGeometry.roomsOverlap(lRoom, insideL))
+        assertTrue(RoomGeometry.roomsOverlap(insideL, lRoom))
+    }
+
+    @Test
+    fun danglingDoorLinksAreClearedButValidOnesKept() {
+        val roomA = RoomGeometry.createRectangleRoom("A", 4000, 3000).copy(
+            wallElements = listOf(
+                element("a1", 1, 500, 800, WallElementType.DOOR, linkedElementId = "b1"),
+                element("a2", 2, 500, 800, WallElementType.DOOR, linkedElementId = "deleted")
+            )
+        )
+        val roomB = RoomGeometry.createRectangleRoom("B", 4000, 3000).copy(
+            wallElements = listOf(element("b1", 3, 500, 800, WallElementType.DOOR, linkedElementId = "a1"))
+        )
+        val apartment = cz.fotometr.app.domain.model.Apartment(name = "Byt", rooms = listOf(roomA, roomB))
+
+        val cleaned = RoomGeometry.clearDanglingDoorLinks(apartment)
+        val elems = cleaned.rooms.flatMap { it.wallElements }.associateBy { it.id }
+        assertEquals("b1", elems.getValue("a1").linkedElementId)
+        assertEquals("a1", elems.getValue("b1").linkedElementId)
+        assertEquals(null, elems.getValue("a2").linkedElementId)
+
+        assertTrue(RoomGeometry.clearDanglingDoorLinks(cleaned) === cleaned)
+    }
 }

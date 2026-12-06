@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.opengl.GLSurfaceView
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -437,6 +438,41 @@ private fun ArScannerActiveContent(
         }
     }
 
+    // Leaving mid-scan throws away every captured corner, so ask first once there is progress.
+    var pendingExitAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    fun requestExit(action: () -> Unit) {
+        val hasProgress = floorCorners.isNotEmpty() || currentStep != ArScannerStep.FLOOR_CORNERS
+        if (hasProgress) pendingExitAction = action else action()
+    }
+    BackHandler { requestExit(onBack) }
+
+    pendingExitAction?.let { exitAction ->
+        AlertDialog(
+            onDismissRequest = { pendingExitAction = null },
+            title = { Text("Ukončit měření?") },
+            text = { Text("Rozpracované měření místnosti se neuloží a zaměřené rohy se ztratí.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingExitAction = null
+                        exitAction()
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Ukončit", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingExitAction = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Pokračovat v měření")
+                }
+            }
+        )
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         // ARCore OpenGL camera surface
         AndroidView(
@@ -448,6 +484,8 @@ private fun ArScannerActiveContent(
                     setEGLConfigChooser(8, 8, 8, 8, 16, 0)
                     setRenderer(renderer)
                     renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+                    // A screen timeout pauses the AR session and can shift already captured corners.
+                    keepScreenOn = true
                     glSurfaceView = this
                 }
             },
@@ -484,7 +522,7 @@ private fun ArScannerActiveContent(
                     color = PillScrimColor
                 ) {
                     IconButton(
-                        onClick = onBack,
+                        onClick = { requestExit(onBack) },
                         modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
@@ -506,7 +544,7 @@ private fun ArScannerActiveContent(
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(24.dp))
-                        .clickable(onClick = onSwitchToManual)
+                        .clickable(onClick = { requestExit(onSwitchToManual) })
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp),

@@ -127,20 +127,26 @@ dependencies {
   androidTestImplementation(libs.androidx.test.espresso.core)
 }
 
+val missingReleaseConfig: List<String> = buildList {
+  if (!hasReleaseSigning) {
+    add("Release signing keystore (FOTOMETR_KEYSTORE_FILE / PASSWORD / KEY_ALIAS / KEY_PASSWORD)")
+  }
+  if (playBillingPublicKey.isBlank()) {
+    add("PLAY_BILLING_PUBLIC_KEY (Google Play RSA license key)")
+  }
+}
+
 val verifyReleaseConfig by tasks.registering {
   group = "verification"
   description = "Fails release builds if signing keystore or PLAY_BILLING_PUBLIC_KEY is missing."
+  // Copy into a local so the task action captures only a serializable List<String>
+  // (referencing script-level properties here breaks the Gradle configuration cache).
+  val missing = missingReleaseConfig
+  inputs.property("missingReleaseConfig", missing)
   doLast {
-    val missing = mutableListOf<String>()
-    if (!hasReleaseSigning) {
-      missing += "Release signing keystore (FOTOMETR_KEYSTORE_FILE / PASSWORD / KEY_ALIAS / KEY_PASSWORD)"
-    }
-    if (playBillingPublicKey.isBlank()) {
-      missing += "PLAY_BILLING_PUBLIC_KEY (Google Play RSA license key)"
-    }
     if (missing.isNotEmpty()) {
       throw GradleException(
-        "Release build blocked — missing required Play Store configuration:\n - " +
+        "Release build blocked - missing required Play Store configuration:\n - " +
           missing.joinToString("\n - ")
       )
     }

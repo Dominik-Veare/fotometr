@@ -28,6 +28,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import cz.fotometr.app.domain.geometry.RoomGeometry
 import cz.fotometr.app.domain.model.Room
+import kotlin.math.max
 
 private enum class RoomTemplate(val labelCs: String) {
     RECTANGLE("Obdélník"),
@@ -166,8 +167,9 @@ fun ManualRoomSheet(
                 onClick = {
                     val wMm = ((widthCm.toIntOrNull() ?: 400).coerceIn(50, 5000)) * 10
                     val hMm = ((heightCm.toIntOrNull() ?: 350).coerceIn(50, 5000)) * 10
-                    val cWMm = ((cutWidthCm.toIntOrNull() ?: 150).coerceIn(30, (wMm / 10) - 30)) * 10
-                    val cHMm = ((cutHeightCm.toIntOrNull() ?: 150).coerceIn(30, (hMm / 10) - 30)) * 10
+                    // Upper bound must never drop below the lower one (rooms under 60 cm would crash coerceIn).
+                    val cWMm = ((cutWidthCm.toIntOrNull() ?: 150).coerceIn(30, max(30, (wMm / 10) - 30))) * 10
+                    val cHMm = ((cutHeightCm.toIntOrNull() ?: 150).coerceIn(30, max(30, (hMm / 10) - 30))) * 10
                     val ceilMm = ((ceilingCm.toIntOrNull() ?: 250).coerceIn(150, 1000)) * 10
                     val roomName = name.ifBlank { "Místnost $defaultRoomNumber" }
                     val room = when (template) {

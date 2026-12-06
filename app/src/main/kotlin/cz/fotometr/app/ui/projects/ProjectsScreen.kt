@@ -67,6 +67,8 @@ fun ProjectsScreen(
     isPro: Boolean = true,
     formattedPrice: String? = null,
     freeExportsUsed: Int = 0,
+    /** Development-only demo project button; hidden in release builds. */
+    showTestTools: Boolean = false,
     onSelectUnit: (DisplayUnit) -> Unit,
     onRequestCreateApartment: () -> Boolean = { true },
     onCreateApartment: (String) -> Unit,
@@ -202,6 +204,7 @@ fun ProjectsScreen(
 
                 HorizontalDivider()
 
+                if (showTestTools) {
                 Text("Testování a ukázka", style = MaterialTheme.typography.titleMedium)
                 FilledTonalButton(
                     onClick = {
@@ -216,6 +219,7 @@ fun ProjectsScreen(
                     Spacer(Modifier.width(8.dp))
                     Text("Přidat zkušební projekt (3 místnosti)")
                 }
+                }
 
                 if (!isPro) {
                     FilledTonalButton(
@@ -229,7 +233,14 @@ fun ProjectsScreen(
                     ) {
                         Icon(Icons.Default.Star, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text("Odemknout plnou verzi (${formattedPrice ?: "29 Kč"})")
+                        // Only ever show the real Play Store price; a hardcoded fallback could be wrong.
+                        Text(
+                            if (formattedPrice != null) {
+                                "Odemknout plnou verzi ($formattedPrice)"
+                            } else {
+                                "Odemknout plnou verzi"
+                            }
+                        )
                     }
                 }
 

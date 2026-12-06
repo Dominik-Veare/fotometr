@@ -200,4 +200,69 @@ class DxfExporterTest {
             dxf.all { it.code in 0x0A..0x7E }
         )
     }
+
+    private fun wallLine(x1: Int, y1: Int, x2: Int, y2: Int) =
+        "0\nLINE\n8\nWALLS\n10\n$x1\n20\n$y1\n30\n0\n11\n$x2\n21\n$y2\n31\n0\n"
+
+    @Test
+    fun `outer wall faces meet at mitered corners`() {
+        // Default wall thickness 400 mm -> outer rectangle from (-400,-400) to (4400,3400); DXF flips Y
+        val dxf = DxfExporter.export(Apartment(id = "a", name = "Byt", rooms = listOf(rectRoom())), DxfUnit.MILLIMETERS)
+
+        assertTrue(dxf.contains(wallLine(-400, 400, 4400, 400)))
+        assertTrue(dxf.contains(wallLine(4400, 400, 4400, -3400)))
+        assertTrue(dxf.contains(wallLine(4400, -3400, -400, -3400)))
+        assertTrue(dxf.contains(wallLine(-400, -3400, -400, 400)))
+    }
+
+    @Test
+    fun `wall faces are interrupted across door and window openings`() {
+        val door = WallElement(
+            id = "door", wallIndex = 0, type = WallElementType.DOOR,
+            offsetFromStartMm = 1000, widthMm = 800, heightMm = 1970
+        )
+        val window = WallElement(
+            id = "window", wallIndex = 0, type = WallElementType.WINDOW,
+            offsetFromStartMm = 2500, widthMm = 1000, heightMm = 1400, elevationMm = 900
+        )
+        val radiator = WallElement(
+            id = "rad", wallIndex = 2, type = WallElementType.RADIATOR,
+            offsetFromStartMm = 1000, widthMm = 1000, heightMm = 600
+        )
+        val room = rectRoom(wallElements = listOf(door, window, radiator))
+        val dxf = DxfExporter.export(Apartment(id = "a", name = "Byt", rooms = listOf(room)), DxfUnit.MILLIMETERS)
+
+        // Inner face of wall 0 is split into three pieces around the two openings
+        assertFalse(dxf.contains(wallLine(0, 0, 4000, 0)))
+        assertTrue(dxf.contains(wallLine(0, 0, 1000, 0)))
+        assertTrue(dxf.contains(wallLine(1800, 0, 2500, 0)))
+        assertTrue(dxf.contains(wallLine(3500, 0, 4000, 0)))
+        // Outer face likewise (offset 400 mm outward = +400 in flipped DXF Y)
+        assertFalse(dxf.contains(wallLine(-400, 400, 4400, 400)))
+        assertTrue(dxf.contains(wallLine(-400, 400, 1000, 400)))
+        assertTrue(dxf.contains(wallLine(1800, 400, 2500, 400)))
+        assertTrue(dxf.contains(wallLine(3500, 400, 4400, 400)))
+        // A radiator is not an opening: wall 2 stays in one piece
+        assertTrue(dxf.contains(wallLine(4000, -3000, 0, -3000)))
+    }
+
+    @Test
+    fun `meter dimension labels keep millimetre precision`() {
+        val room = rectRoom(widthMm = 3454.0, heightMm = 3000.0)
+        val dxf = DxfExporter.export(Apartment(id = "a", name = "Byt", rooms = listOf(room)), DxfUnit.METERS)
+        assertTrue(dxf.contains("1\n3.454\n"))
+        assertFalse(dxf.contains("1\n3.45\n"))
+    }
+
+    @Test
+    fun `room label uses net floor area with pillars subtracted`() {
+        val pillar = InteriorElement(
+            id = "p", shape = PillarShape.RECTANGULAR, center = Point2D(2000.0, 1500.0),
+            widthMm = 1000, depthMm = 1000
+        )
+        val room = rectRoom(interiorElements = listOf(pillar))
+        val dxf = DxfExporter.export(Apartment(id = "a", name = "Byt", rooms = listOf(room)), DxfUnit.MILLIMETERS)
+        assertTrue(dxf.contains("11.00 m2") || dxf.contains("11,00 m2"))
+        assertFalse(dxf.contains("12.00 m2") || dxf.contains("12,00 m2"))
+    }
 }

@@ -58,6 +58,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -95,6 +96,7 @@ import cz.fotometr.app.ui.room.ManualRoomSheet
 import cz.fotometr.app.ui.theme.CanvasBackdropColors
 import cz.fotometr.app.ui.theme.CanvasBackdropTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.atan2
@@ -133,8 +135,9 @@ fun ApartmentEditorScreen(
     var showSharedDoorsSheet by remember { mutableStateOf(false) }
     var snapStatusBanner by remember { mutableStateOf<String?>(null) }
     var isExporting by remember { mutableStateOf(false) }
-    var pendingPdfOptions by remember { mutableStateOf<Pair<PdfPaperSize, PdfScaleOption>?>(null) }
-    var pendingDxfUnit by remember { mutableStateOf<DxfUnit?>(null) }
+    // Saveable: Android may destroy the activity while the system file picker is in front.
+    var pendingPdfOptions by rememberSaveable { mutableStateOf<Pair<PdfPaperSize, PdfScaleOption>?>(null) }
+    var pendingDxfUnit by rememberSaveable { mutableStateOf<DxfUnit?>(null) }
 
     val latestApartment by rememberUpdatedState(apartment)
     val latestDisplayUnit by rememberUpdatedState(displayUnit)
@@ -145,24 +148,37 @@ fun ApartmentEditorScreen(
     ) { uri ->
         val options = pendingPdfOptions
         pendingPdfOptions = null
-        if (uri == null || options == null) return@rememberLauncherForActivityResult
+        if (uri == null) return@rememberLauncherForActivityResult
+        if (options == null) {
+            ExportShareHelper.deleteDocumentQuietly(context, uri)
+            Toast.makeText(context, "Export se nepodařilo dokončit, zkus to prosím znovu.", Toast.LENGTH_LONG).show()
+            return@rememberLauncherForActivityResult
+        }
+        val exportApartment = latestApartment
+        val exportUnit = latestDisplayUnit
+        val onCompleted = latestOnExportCompleted
         isExporting = true
         exportScope.launch {
-            val result = withContext(Dispatchers.IO) {
+            // NonCancellable: leaving the screen mid-export must neither leave a half-written
+            // file behind nor skip counting a file that was written successfully.
+            val result = withContext(NonCancellable + Dispatchers.IO) {
                 runCatching {
                     ExportShareHelper.writePdfToUri(
                         context = context,
                         uri = uri,
-                        apartment = latestApartment,
+                        apartment = exportApartment,
                         paperSize = options.first,
                         scaleOption = options.second,
-                        displayUnit = latestDisplayUnit
+                        displayUnit = exportUnit
                     )
+                }.onSuccess {
+                    onCompleted()
+                }.onFailure {
+                    ExportShareHelper.deleteDocumentQuietly(context, uri)
                 }
             }
             isExporting = false
             result.onSuccess {
-                latestOnExportCompleted()
                 Toast.makeText(context, "PDF výkres byl uložen.", Toast.LENGTH_SHORT).show()
             }.onFailure { e ->
                 Toast.makeText(context, "Chyba při exportu PDF: ${e.message}", Toast.LENGTH_LONG).show()
@@ -175,22 +191,32 @@ fun ApartmentEditorScreen(
     ) { uri ->
         val unit = pendingDxfUnit
         pendingDxfUnit = null
-        if (uri == null || unit == null) return@rememberLauncherForActivityResult
+        if (uri == null) return@rememberLauncherForActivityResult
+        if (unit == null) {
+            ExportShareHelper.deleteDocumentQuietly(context, uri)
+            Toast.makeText(context, "Export se nepodařilo dokončit, zkus to prosím znovu.", Toast.LENGTH_LONG).show()
+            return@rememberLauncherForActivityResult
+        }
+        val exportApartment = latestApartment
+        val onCompleted = latestOnExportCompleted
         isExporting = true
         exportScope.launch {
-            val result = withContext(Dispatchers.IO) {
+            val result = withContext(NonCancellable + Dispatchers.IO) {
                 runCatching {
                     ExportShareHelper.writeDxfToUri(
                         context = context,
                         uri = uri,
-                        apartment = latestApartment,
+                        apartment = exportApartment,
                         unit = unit
                     )
+                }.onSuccess {
+                    onCompleted()
+                }.onFailure {
+                    ExportShareHelper.deleteDocumentQuietly(context, uri)
                 }
             }
             isExporting = false
             result.onSuccess {
-                latestOnExportCompleted()
                 Toast.makeText(context, "DXF výkres byl uložen.", Toast.LENGTH_SHORT).show()
             }.onFailure { e ->
                 Toast.makeText(context, "Chyba při exportu DXF: ${e.message}", Toast.LENGTH_LONG).show()
@@ -1101,6 +1127,14 @@ private fun ExportBottomSheet(
                         modifier = Modifier.height(48.dp)
                     )
                 }
+            }
+            if (scaleOption != PdfScaleOption.AUTO) {
+                Text(
+                    text = "Pokud se půdorys v měřítku ${scaleOption.labelCs} na papír nevejde, použije se " +
+                        "nejbližší menší měřítko. Skutečné měřítko je vždy uvedeno v záhlaví výkresu.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             Button(
                 onClick = { onExportPdf(paperSize, scaleOption) },

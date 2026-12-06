@@ -7,6 +7,7 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import cz.fotometr.app.domain.geometry.RoomGeometry
 import cz.fotometr.app.domain.model.Apartment
 import cz.fotometr.app.domain.model.DisplayUnit
 import cz.fotometr.app.domain.model.DoorSwing
@@ -57,10 +58,9 @@ enum class PdfScaleOption(
  */
 object PdfFloorPlanExporter {
 
-    private const val PT_PER_MM = 72.0 / 25.4
+    private const val PT_PER_MM = PdfLayoutMath.PT_PER_MM
     private const val PAGE_MARGIN_PT = 28f
     private const val HEADER_HEIGHT_PT = 46f
-    private val STANDARD_SCALES = listOf(10, 20, 25, 50, 75, 100, 125, 150, 200, 250, 500)
 
     private val COLOR_INK = Color.parseColor("#1A1D24")
     private val COLOR_MUTED = Color.parseColor("#5A6270")
@@ -82,6 +82,9 @@ object PdfFloorPlanExporter {
         displayUnit: DisplayUnit = DisplayUnit.METERS
     ): File {
         val document = PdfDocument()
+        // PdfDocument.close() refuses to run while a page is still open, which would mask the
+        // real drawing error and leak the native document.
+        var openPage: PdfDocument.Page? = null
         val dateStr = SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(Date())
 
         try {
@@ -92,6 +95,7 @@ object PdfFloorPlanExporter {
                 1
             ).create()
             val overviewPage = document.startPage(overviewInfo)
+            openPage = overviewPage
             drawOverviewPage(
                 canvas = overviewPage.canvas,
                 apartment = apartment,
@@ -101,6 +105,7 @@ object PdfFloorPlanExporter {
                 dateStr = dateStr
             )
             document.finishPage(overviewPage)
+            openPage = null
 
             // Pages 2..N: Per-room detailed sheets
             apartment.rooms.forEachIndexed { index, room ->
@@ -110,6 +115,7 @@ object PdfFloorPlanExporter {
                     index + 2
                 ).create()
                 val page = document.startPage(pageInfo)
+                openPage = page
                 drawRoomDetailPage(
                     canvas = page.canvas,
                     apartment = apartment,
@@ -121,6 +127,7 @@ object PdfFloorPlanExporter {
                     dateStr = dateStr
                 )
                 document.finishPage(page)
+                openPage = null
             }
 
             outputFile.parentFile?.mkdirs()
@@ -129,7 +136,8 @@ object PdfFloorPlanExporter {
             }
             return outputFile
         } finally {
-            document.close()
+            openPage?.let { page -> runCatching { document.finishPage(page) } }
+            runCatching { document.close() }
         }
     }
 
@@ -189,7 +197,7 @@ object PdfFloorPlanExporter {
         val ptPerMm = (PT_PER_MM / scaleDenom).toFloat()
 
         // Total floor area
-        val totalAreaM2 = apartment.rooms.sumOf { roomAreaM2(it.vertices) }
+        val totalAreaM2 = apartment.rooms.sumOf { RoomGeometry.netFloorAreaSqM(it) }
 
         // Header
         drawTitleBlock(
@@ -349,7 +357,8 @@ object PdfFloorPlanExporter {
         }
 
         val localVerts = room.vertices
-        val areaM2 = roomAreaM2(localVerts)
+        // Net floor area, identical to what the app shows (niches added, pillars subtracted)
+        val areaM2 = RoomGeometry.netFloorAreaSqM(room)
         val perimeterMm = roomPerimeterMm(localVerts)
         val bounds = computeBounds(localVerts)
 
@@ -559,9 +568,12 @@ object PdfFloorPlanExporter {
 
             val elements = room.wallElements.filter { it.wallIndex == i }
             for (elem in elements) {
+                var gapOnly = false
                 if (elem.type == WallElementType.DOOR && deduplicateSharedDoors) {
                     val linkedId = elem.linkedElementId
-                    if (linkedId != null && elem.id >= linkedId) continue
+                    // The partner room draws the door leaf; this side still needs its doorway gap,
+                    // otherwise the opening shows as a solid wall from this room.
+                    gapOnly = linkedId != null && elem.id >= linkedId
                 }
                 drawWallElement(
                     canvas = canvas,
@@ -580,7 +592,8 @@ object PdfFloorPlanExporter {
                     ptPerMm = ptPerMm,
                     gapPaint = gapPaint,
                     drawWidthLabel = drawElementWidthLabels,
-                    displayUnit = displayUnit
+                    displayUnit = displayUnit,
+                    gapOnly = gapOnly
                 )
             }
         }
@@ -612,7 +625,8 @@ object PdfFloorPlanExporter {
         ptPerMm: Float,
         gapPaint: Paint,
         drawWidthLabel: Boolean,
-        displayUnit: DisplayUnit
+        displayUnit: DisplayUnit,
+        gapOnly: Boolean = false
     ) {
         val start = elem.offsetFromStartMm.toDouble().coerceIn(0.0, wallLen)
         val end = (start + elem.widthMm.toDouble()).coerceIn(start, wallLen)
@@ -629,6 +643,7 @@ object PdfFloorPlanExporter {
             WallElementType.DOOR -> {
                 gapPaint.strokeWidth = thicknessPt + 1.4f
                 canvas.drawLine(sx, sy, ex, ey, gapPaint)
+                if (gapOnly) return
 
                 val doorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = COLOR_DOOR
@@ -845,7 +860,7 @@ object PdfFloorPlanExporter {
         compact: Boolean
     ) {
         val signedArea2 = polygonSignedArea2(verts)
-        val areaM2 = abs(signedArea2) / 2.0 / 1_000_000.0
+        val areaM2 = RoomGeometry.netFloorAreaSqM(room)
         val centroid = polygonCentroid(verts, signedArea2)
         val cx = originX + (centroid.xMm * ptPerMm).toFloat()
         val cy = originY + (centroid.yMm * ptPerMm).toFloat()
@@ -1089,18 +1104,33 @@ object PdfFloorPlanExporter {
         var totalArea = 0.0
         var totalPerimeter = 0.0
 
-        for (room in rooms) {
-            val area = roomAreaM2(room.vertices)
+        // Rows that fit above the "Celkem" row. If not all rooms fit, the last slot is used for
+        // an explicit "+ N more" note instead of dropping rooms silently.
+        val rowCapacity = max(0, ((maxBottom - y - rowH) / rowH).toInt())
+        val visibleRooms = PdfLayoutMath.visibleRowCount(rooms.size, rowCapacity)
+
+        rooms.forEachIndexed { index, room ->
+            val area = RoomGeometry.netFloorAreaSqM(room)
             val perim = roomPerimeterMm(room.vertices) / 1000.0
             totalArea += area
             totalPerimeter += perim
 
-            if (y + rowH * 2 > maxBottom) continue
+            if (index >= visibleRooms) return@forEachIndexed
 
             canvas.drawText(ellipsize(room.name, 16), col1, y + 11f, cellPaint)
             canvas.drawText("${formatCzech(area, 2)} m²", col2, y + 11f, cellPaint)
             canvas.drawText("${formatCzech(room.ceilingHeightMm / 1000.0, 2)} m", col3, y + 11f, cellPaint)
             canvas.drawText("${formatCzech(perim, 2)} m", col4, y + 11f, cellPaint)
+            y += rowH
+            canvas.drawLine(left, y, right, y, gridPaint)
+        }
+
+        val hiddenRooms = rooms.size - visibleRooms
+        if (hiddenRooms > 0 && rowCapacity > 0) {
+            canvas.drawText(
+                "… a dalších $hiddenRooms (viz detailní stránky místností)",
+                col1, y + 11f, cellPaint
+            )
             y += rowH
             canvas.drawLine(left, y, right, y, gridPaint)
         }
@@ -1257,8 +1287,15 @@ object PdfFloorPlanExporter {
             canvas.drawText("Žádné prvky na stěnách", left + 4f, y + 13f, mutedPaint)
             y += 20f
         } else {
-            for (elem in sortedElements) {
-                if (y + rowH > bottom - 20f) break
+            // Keep room for the pillar section below, and never drop rows without saying so.
+            val pillarReserve = if (room.interiorElements.isEmpty()) {
+                0f
+            } else {
+                20f + rowH * (1 + min(room.interiorElements.size, 3))
+            }
+            val elementCapacity = max(0, ((bottom - 20f - pillarReserve - y) / rowH).toInt())
+            val visibleElements = PdfLayoutMath.visibleRowCount(sortedElements.size, elementCapacity)
+            for (elem in sortedElements.take(visibleElements)) {
                 val name = elem.label.ifBlank { elem.type.labelCs }
                 val sizeStr = "${formatLengthCompact(elem.widthMm.toDouble(), displayUnit)}×${formatLengthCompact(elem.heightMm.toDouble(), displayUnit)}"
                 val offsetStr = formatLengthCompact(elem.offsetFromStartMm.toDouble(), displayUnit)
@@ -1273,6 +1310,12 @@ object PdfFloorPlanExporter {
                 canvas.drawText(sizeStr, cSize, y + 10.5f, cellPaint)
                 canvas.drawText(offsetStr, cOffset, y + 10.5f, cellPaint)
                 canvas.drawText(sillStr, cSill, y + 10.5f, cellPaint)
+                y += rowH
+                canvas.drawLine(left, y, right, y, gridPaint)
+            }
+            val hiddenElements = sortedElements.size - visibleElements
+            if (hiddenElements > 0 && elementCapacity > 0) {
+                canvas.drawText("… a dalších $hiddenElements prvků (nevešly se na stránku)", cWall, y + 10.5f, cellPaint)
                 y += rowH
                 canvas.drawLine(left, y, right, y, gridPaint)
             }
@@ -1291,8 +1334,10 @@ object PdfFloorPlanExporter {
             y += rowH
             canvas.drawLine(left, y, right, y, gridPaint)
 
-            for (pillar in room.interiorElements) {
-                if (y + rowH > bottom) break
+            val pillarCapacity = max(0, ((bottom - y) / rowH).toInt())
+            val visiblePillars = PdfLayoutMath.visibleRowCount(room.interiorElements.size, pillarCapacity)
+            val hiddenPillars = room.interiorElements.size - visiblePillars
+            for (pillar in room.interiorElements.take(visiblePillars)) {
                 val dimStr = when (pillar.shape) {
                     PillarShape.CIRCULAR -> "Ø ${formatLength(pillar.widthMm.toDouble(), displayUnit)}"
                     PillarShape.RECTANGULAR -> "${formatLengthCompact(pillar.widthMm.toDouble(), displayUnit)}×${formatLength(pillar.depthMm.toDouble(), displayUnit)}"
@@ -1302,6 +1347,9 @@ object PdfFloorPlanExporter {
                 canvas.drawText(dimStr, left + width * 0.65f, y + 10.5f, cellPaint)
                 y += rowH
                 canvas.drawLine(left, y, right, y, gridPaint)
+            }
+            if (hiddenPillars > 0 && pillarCapacity > 0) {
+                canvas.drawText("… a dalších $hiddenPillars (nevešly se na stránku)", cWall, y + 10.5f, cellPaint)
             }
         }
     }
@@ -1341,17 +1389,13 @@ object PdfFloorPlanExporter {
         availWidthPt: Float,
         availHeightPt: Float,
         option: PdfScaleOption
-    ): Int {
-        option.denominator?.let { return it }
-        if (boundsWidthMm <= 1.0 && boundsHeightMm <= 1.0) return 50
-
-        val neededForW = if (boundsWidthMm > 0.0) (boundsWidthMm * PT_PER_MM) / availWidthPt else 1.0
-        val neededForH = if (boundsHeightMm > 0.0) (boundsHeightMm * PT_PER_MM) / availHeightPt else 1.0
-        val minDenom = max(neededForW, neededForH)
-
-        return STANDARD_SCALES.firstOrNull { it >= minDenom }
-            ?: max(10, ceil(minDenom / 10.0).toInt() * 10)
-    }
+    ): Int = PdfLayoutMath.resolveScaleDenominator(
+        boundsWidthMm = boundsWidthMm,
+        boundsHeightMm = boundsHeightMm,
+        availWidthPt = availWidthPt,
+        availHeightPt = availHeightPt,
+        fixedDenominator = option.denominator
+    )
 
     private fun toWorld(local: Point2D, room: Room): Point2D {
         val rad = Math.toRadians(room.rotationDeg)
@@ -1374,9 +1418,6 @@ object PdfFloorPlanExporter {
         }
         return sum
     }
-
-    private fun roomAreaM2(verts: List<Point2D>): Double =
-        abs(polygonSignedArea2(verts)) / 2.0 / 1_000_000.0
 
     private fun roomPerimeterMm(verts: List<Point2D>): Double {
         if (verts.size < 2) return 0.0

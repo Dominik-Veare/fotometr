@@ -281,6 +281,14 @@ class ArGlRenderer(
             val floorY = currentFloorYLocked() ?: hit[1]
             val worldPt = floatArrayOf(hit[0], floorY, hit[2])
 
+            // Ignore accidental double taps: a corner closer than 10 cm to an existing one would
+            // create a zero-length wall.
+            val tooClose = floorCorners.any { node ->
+                val p = node.worldPos(floorY)
+                hypot((p[0] - worldPt[0]).toDouble(), (p[2] - worldPt[2]).toDouble()) < MIN_CORNER_SPACING_M
+            }
+            if (tooClose) return null
+
             val cornerAnchor = try {
                 currentSession?.createAnchor(Pose.makeTranslation(worldPt[0], worldPt[1], worldPt[2]))
             } catch (e: Exception) {
@@ -586,57 +594,68 @@ class ArGlRenderer(
      * and anchors it so [lockedFloorY] stays rock-solid for ray-plane intersection.
      */
     private fun ensureFloorPlaneLocked(currentSession: Session, frame: Frame) {
+        val existingY: Float?
         synchronized(stateLock) {
             val existing = floorPlaneAnchor
-            if (existing != null && existing.trackingState == TrackingState.TRACKING) {
+            val existingTracking = existing != null && existing.trackingState == TrackingState.TRACKING
+            if (existingTracking) {
                 lockedFloorY = existing.pose.ty()
-                return
             }
+            // Once the user has captured corners the floor height must never jump, otherwise
+            // earlier and later corners would be measured at different heights.
+            if (floorCorners.isNotEmpty() && lockedFloorY != null) return
+            existingY = if (existingTracking) lockedFloorY else null
         }
 
-        // Prefer a direct center hit on a horizontal upward-facing plane first
-        val centerHits = frame.hitTest(viewportWidth / 2f, viewportHeight / 2f)
-        val directFloorHit = centerHits.firstOrNull { hit ->
+        val camY = frame.camera.pose.ty()
+        val maxFloorY = camY - MIN_FLOOR_BELOW_CAMERA_M
+
+        // Candidate 1: the horizontal plane the user is aiming at (if it is plausibly below them).
+        val centerHit = frame.hitTest(viewportWidth / 2f, viewportHeight / 2f).firstOrNull { hit ->
             val t = hit.trackable
             t is Plane &&
                 t.trackingState == TrackingState.TRACKING &&
                 t.type == Plane.Type.HORIZONTAL_UPWARD_FACING &&
-                t.isPoseInPolygon(hit.hitPose)
-        }
-        if (directFloorHit != null) {
-            val plane = directFloorHit.trackable as Plane
-            try {
-                val anchor = plane.createAnchor(directFloorHit.hitPose)
-                synchronized(stateLock) {
-                    floorPlaneAnchor = anchor
-                    lockedFloorY = anchor.pose.ty()
-                }
-                return
-            } catch (_: Exception) {
-            }
+                t.isPoseInPolygon(hit.hitPose) &&
+                hit.hitPose.ty() < maxFloorY
         }
 
-        // Otherwise pick the largest horizontal upward-facing plane below camera height
-        val camY = frame.camera.pose.ty()
-        val bestFloorPlane = currentSession.getAllTrackables(Plane::class.java)
+        // Candidate 2: the LOWEST sufficiently large upward-facing plane. Tables, beds and sofas
+        // are also upward-facing planes, but the real floor is always the lowest one.
+        val lowestPlane = currentSession.getAllTrackables(Plane::class.java)
             .filter {
                 it.trackingState == TrackingState.TRACKING &&
                     it.subsumedBy == null &&
                     it.type == Plane.Type.HORIZONTAL_UPWARD_FACING &&
-                    it.centerPose.ty() < camY - 0.4f &&
+                    it.centerPose.ty() < maxFloorY &&
                     it.extentX * it.extentZ >= 0.15f
             }
-            .maxByOrNull { it.extentX * it.extentZ }
+            .minByOrNull { it.centerPose.ty() }
 
-        if (bestFloorPlane != null) {
-            try {
-                val anchor = bestFloorPlane.createAnchor(bestFloorPlane.centerPose)
-                synchronized(stateLock) {
-                    floorPlaneAnchor = anchor
-                    lockedFloorY = anchor.pose.ty()
-                }
-            } catch (_: Exception) {
+        val centerY = centerHit?.hitPose?.ty()
+        val lowestY = lowestPlane?.centerPose?.ty()
+        val useLowest = lowestY != null && (centerY == null || lowestY < centerY - FLOOR_RELOCK_DROP_M)
+        val candidateY = (if (useLowest) lowestY else centerY) ?: return
+
+        // Keep the current lock unless a clearly lower surface (the real floor) has appeared.
+        if (existingY != null && candidateY > existingY - FLOOR_RELOCK_DROP_M) return
+
+        try {
+            val anchor = if (useLowest) {
+                lowestPlane.createAnchor(lowestPlane.centerPose)
+            } else {
+                (centerHit!!.trackable as Plane).createAnchor(centerHit.hitPose)
             }
+            synchronized(stateLock) {
+                if (floorCorners.isNotEmpty() && lockedFloorY != null) {
+                    anchor.detach()
+                    return
+                }
+                floorPlaneAnchor?.detach()
+                floorPlaneAnchor = anchor
+                lockedFloorY = anchor.pose.ty()
+            }
+        } catch (_: Exception) {
         }
     }
 
@@ -672,15 +691,20 @@ class ArGlRenderer(
             }
 
             ArScanMode.CEILING -> {
-                // Priority 1: Intersect center ray with the measured vertical wall planes (works on plain white ceilings!)
+                // Priority 1: a real detected ceiling plane. When the user aims at the ceiling itself,
+                // the wall-plane intersection below would land on the wall extended ABOVE the ceiling
+                // and over-read the height.
+                planeHitTest(frame, Plane.Type.HORIZONTAL_DOWNWARD_FACING)?.let { return it }
+                // Priority 2: Intersect center ray with the measured vertical wall planes
+                // (aim at the wall/ceiling edge; works on plain white ceilings without features)
                 if (ray != null && cornersWorld.size >= 3 && floorY != null) {
                     val wallHit = intersectRayWithMeasuredWalls(ray.first, ray.second, cornersWorld, floorY)
                     if (wallHit != null && wallHit[1] - floorY >= 1.2f) {
                         return wallHit
                     }
                 }
-                // Priority 2: ARCore ceiling plane or depth point
-                return fallbackArHitTest(frame, Plane.Type.HORIZONTAL_DOWNWARD_FACING)
+                // Priority 3: depth point
+                return depthHitTest(frame)
             }
 
             ArScanMode.OPENING -> {
@@ -697,25 +721,23 @@ class ArGlRenderer(
         }
     }
 
-    private fun fallbackArHitTest(frame: Frame, preferredPlaneType: Plane.Type): FloatArray? {
-        val hits = frame.hitTest(viewportWidth / 2f, viewportHeight / 2f)
-        if (hits.isEmpty()) return null
+    private fun fallbackArHitTest(frame: Frame, preferredPlaneType: Plane.Type): FloatArray? =
+        planeHitTest(frame, preferredPlaneType) ?: depthHitTest(frame)
 
-        hits.firstOrNull { hit ->
+    private fun planeHitTest(frame: Frame, planeType: Plane.Type): FloatArray? =
+        frame.hitTest(viewportWidth / 2f, viewportHeight / 2f).firstOrNull { hit ->
             val t = hit.trackable
             t is Plane &&
                 t.trackingState == TrackingState.TRACKING &&
-                t.type == preferredPlaneType &&
+                t.type == planeType &&
                 t.isPoseInPolygon(hit.hitPose)
-        }?.let { return floatArrayOf(it.hitPose.tx(), it.hitPose.ty(), it.hitPose.tz()) }
+        }?.let { floatArrayOf(it.hitPose.tx(), it.hitPose.ty(), it.hitPose.tz()) }
 
-        hits.firstOrNull { hit ->
+    private fun depthHitTest(frame: Frame): FloatArray? =
+        frame.hitTest(viewportWidth / 2f, viewportHeight / 2f).firstOrNull { hit ->
             val t = hit.trackable
             t is DepthPoint && t.trackingState == TrackingState.TRACKING
-        }?.let { return floatArrayOf(it.hitPose.tx(), it.hitPose.ty(), it.hitPose.tz()) }
-
-        return null
-    }
+        }?.let { floatArrayOf(it.hitPose.tx(), it.hitPose.ty(), it.hitPose.tz()) }
 
     /**
      * Unprojects screen center NDC `(0, 0)` into a world-space `(origin, unitDirection)` ray.
@@ -1261,6 +1283,12 @@ class ArGlRenderer(
     companion object {
         private const val TAG = "ArGlRenderer"
         private const val CALLBACK_INTERVAL_MS = 50L
+        /** Corners closer than this to an existing corner are treated as accidental double taps. */
+        private const val MIN_CORNER_SPACING_M = 0.10
+        /** A floor candidate must be at least this far below the camera. */
+        private const val MIN_FLOOR_BELOW_CAMERA_M = 0.4f
+        /** A new surface must be this much lower than the locked one to replace it as the floor. */
+        private const val FLOOR_RELOCK_DROP_M = 0.15f
 
         private const val BG_VERTEX_SHADER = """
             attribute vec4 a_Position;

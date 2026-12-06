@@ -296,17 +296,207 @@ object RoomGeometry {
             }
         }
 
-        val updatedRoom = room.copy(vertices = updatedVertices)
-        val clampedElements = updatedRoom.wallElements.map { elem ->
-            val lenMm = wallLengthMm(updatedRoom, elem.wallIndex).roundToInt().coerceAtLeast(0)
-            if (elem.offsetFromStartMm + elem.widthMm > lenMm) {
-                val clampedOffset = (lenMm - elem.widthMm).coerceAtLeast(0)
-                elem.copy(offsetFromStartMm = clampedOffset)
-            } else {
-                elem
+        return fitWallElementsToWalls(room.copy(vertices = updatedVertices))
+    }
+
+    /**
+     * Guarantees every wall element lies fully on an existing wall without overlapping its
+     * neighbours. Call after any edit that can shorten, move or re-index walls.
+     * - Elements on a non-existent wall are dropped.
+     * - Width is reduced to the wall length, offset is clamped into `[0, wallLength - width]`.
+     * - Overlapping elements on one wall are pushed apart; if the wall is too short to hold
+     *   all of them, the ones furthest along the wall are dropped.
+     * A room that is already valid is returned unchanged (same instance).
+     */
+    fun fitWallElementsToWalls(room: Room): Room {
+        val n = room.vertices.size
+        if (room.wallElements.isEmpty()) return room
+        if (n < 2) return room.copy(wallElements = emptyList())
+
+        val fitted = HashMap<String, cz.fotometr.app.domain.model.WallElement>()
+        for ((wallIndex, onWall) in room.wallElements.groupBy { it.wallIndex }) {
+            if (wallIndex !in 0 until n) continue
+            val lenMm = wallLengthMm(room, wallIndex).roundToInt()
+            if (lenMm <= 0) continue
+
+            // Clamp each element to the wall on its own.
+            var placed = onWall
+                .sortedBy { it.offsetFromStartMm }
+                .map { elem ->
+                    val width = elem.widthMm.coerceIn(1, lenMm)
+                    val offset = elem.offsetFromStartMm.coerceIn(0, lenMm - width)
+                    if (width == elem.widthMm && offset == elem.offsetFromStartMm) {
+                        elem
+                    } else {
+                        elem.copy(widthMm = width, offsetFromStartMm = offset)
+                    }
+                }
+
+            // Drop trailing elements until the remaining ones can physically fit side by side.
+            while (placed.sumOf { it.widthMm } > lenMm) {
+                placed = placed.dropLast(1)
+            }
+
+            // Forward pass: push each element past the end of the previous one.
+            val offsets = IntArray(placed.size)
+            var cursor = 0
+            for (k in placed.indices) {
+                offsets[k] = max(placed[k].offsetFromStartMm, cursor)
+                cursor = offsets[k] + placed[k].widthMm
+            }
+            // Backward pass: pull elements back so the last one ends on the wall.
+            var limit = lenMm
+            for (k in placed.indices.reversed()) {
+                offsets[k] = min(offsets[k], limit - placed[k].widthMm)
+                limit = offsets[k]
+            }
+            for (k in placed.indices) {
+                val elem = placed[k]
+                fitted[elem.id] = if (offsets[k] == elem.offsetFromStartMm) {
+                    elem
+                } else {
+                    elem.copy(offsetFromStartMm = offsets[k])
+                }
             }
         }
-        return updatedRoom.copy(wallElements = clampedElements)
+
+        // Preserve the original list order.
+        val result = room.wallElements.mapNotNull { fitted[it.id] }
+        return if (result == room.wallElements) room else room.copy(wallElements = result)
+    }
+
+    /**
+     * Clears `linkedElementId` on every door whose partner no longer exists anywhere in the
+     * apartment (partner door deleted, or dropped because its wall was removed/shortened).
+     * Returns the same instance when nothing needs fixing.
+     */
+    fun clearDanglingDoorLinks(apartment: Apartment): Apartment {
+        val allElementIds = HashSet<String>()
+        for (room in apartment.rooms) for (elem in room.wallElements) allElementIds.add(elem.id)
+
+        var changed = false
+        val rooms = apartment.rooms.map { room ->
+            if (room.wallElements.none { it.linkedElementId != null && it.linkedElementId !in allElementIds }) {
+                room
+            } else {
+                changed = true
+                room.copy(
+                    wallElements = room.wallElements.map { elem ->
+                        if (elem.linkedElementId != null && elem.linkedElementId !in allElementIds) {
+                            elem.copy(linkedElementId = null)
+                        } else {
+                            elem
+                        }
+                    }
+                )
+            }
+        }
+        return if (changed) apartment.copy(rooms = rooms) else apartment
+    }
+
+    /**
+     * Removes corner [vertexIndex], merging its two adjacent walls into one. Elements and wall
+     * thicknesses on later walls are re-indexed; elements on the two merged walls are kept on
+     * the merged wall (measured from the vertex they were nearest to). Returns [room] unchanged
+     * if the polygon would drop below 3 corners.
+     */
+    fun removeVertex(room: Room, vertexIndex: Int): Room {
+        val n = room.vertices.size
+        if (n <= 3 || vertexIndex !in 0 until n) return room
+
+        val prevWall = (vertexIndex - 1 + n) % n
+        val newVertices = room.vertices.toMutableList().apply { removeAt(vertexIndex) }
+        val mergedWall = if (vertexIndex == 0) n - 2 else vertexIndex - 1
+        val oldSecondLen = wallLengthMm(room, vertexIndex)
+        val mergedLen = distanceMm(
+            room.vertices[prevWall],
+            room.vertices[(vertexIndex + 1) % n]
+        )
+
+        fun remapWall(oldIndex: Int): Int = when {
+            oldIndex == prevWall || oldIndex == vertexIndex -> mergedWall
+            oldIndex > vertexIndex -> oldIndex - 1
+            else -> oldIndex
+        }
+
+        val newElements = room.wallElements
+            .filter { it.wallIndex in 0 until n }
+            .map { elem ->
+                when (elem.wallIndex) {
+                    // First merged wall shares its start vertex with the merged wall.
+                    prevWall -> elem.copy(wallIndex = mergedWall)
+                    // Second merged wall shares its end vertex: keep the distance from that end.
+                    vertexIndex -> {
+                        val distFromEnd = oldSecondLen - elem.offsetFromStartMm - elem.widthMm
+                        elem.copy(
+                            wallIndex = mergedWall,
+                            offsetFromStartMm = (mergedLen - distFromEnd - elem.widthMm).roundToInt()
+                        )
+                    }
+                    else -> elem.copy(wallIndex = remapWall(elem.wallIndex))
+                }
+            }
+
+        val newThickness = HashMap<Int, Int>()
+        for ((oldIndex, thickness) in room.wallThicknessMm) {
+            if (oldIndex !in 0 until n) continue
+            if (oldIndex == vertexIndex && room.wallThicknessMm.containsKey(prevWall)) continue
+            newThickness[remapWall(oldIndex)] = thickness
+        }
+
+        return fitWallElementsToWalls(
+            room.copy(vertices = newVertices, wallElements = newElements, wallThicknessMm = newThickness)
+        )
+    }
+
+    /**
+     * Splits [wallIndex] at its midpoint by inserting a new corner. Elements and wall thicknesses
+     * on later walls are re-indexed; elements on the split wall move to whichever half holds
+     * their centre, and both halves inherit the original wall thickness.
+     */
+    fun splitWall(room: Room, wallIndex: Int): Room {
+        val n = room.vertices.size
+        if (n < 2 || wallIndex !in 0 until n) return room
+
+        val a = room.vertices[wallIndex]
+        val b = room.vertices[(wallIndex + 1) % n]
+        val mid = Point2D((a.xMm + b.xMm) / 2.0, (a.yMm + b.yMm) / 2.0)
+        val halfLen = distanceMm(a, b) / 2.0
+        val newVertices = room.vertices.toMutableList().apply { add(wallIndex + 1, mid) }
+
+        val newElements = room.wallElements.map { elem ->
+            when {
+                elem.wallIndex > wallIndex -> elem.copy(wallIndex = elem.wallIndex + 1)
+                elem.wallIndex == wallIndex -> {
+                    val center = elem.offsetFromStartMm + elem.widthMm / 2.0
+                    if (center <= halfLen) {
+                        elem
+                    } else {
+                        elem.copy(
+                            wallIndex = wallIndex + 1,
+                            offsetFromStartMm = (elem.offsetFromStartMm - halfLen).roundToInt()
+                        )
+                    }
+                }
+                else -> elem
+            }
+        }
+
+        val newThickness = HashMap<Int, Int>()
+        for ((oldIndex, thickness) in room.wallThicknessMm) {
+            when {
+                oldIndex > wallIndex -> newThickness[oldIndex + 1] = thickness
+                oldIndex == wallIndex -> {
+                    newThickness[wallIndex] = thickness
+                    newThickness[wallIndex + 1] = thickness
+                }
+                else -> newThickness[oldIndex] = thickness
+            }
+        }
+
+        return fitWallElementsToWalls(
+            room.copy(vertices = newVertices, wallElements = newElements, wallThicknessMm = newThickness)
+        )
     }
 
     fun roomLocalToWorld(point: Point2D, room: Room): Point2D {
@@ -637,8 +827,12 @@ object RoomGeometry {
         val shrunkB = shrinkPolygonTowardCentroid(polyB, 25.0)
         if (shrunkA.any { isPointInPolygon(it, polyB) }) return true
         if (shrunkB.any { isPointInPolygon(it, polyA) }) return true
-        if (isPointInPolygon(Point2D(boxA.centerX, boxA.centerY), polyB)) return true
-        if (isPointInPolygon(Point2D(boxB.centerX, boxB.centerY), polyA)) return true
+        // The bounding-box centre is only meaningful when it actually lies inside its own room:
+        // for L/T/U shapes it can fall in the notch, where another room may legitimately sit.
+        val centerA = Point2D(boxA.centerX, boxA.centerY)
+        val centerB = Point2D(boxB.centerX, boxB.centerY)
+        if (isPointInPolygon(centerA, polyA) && isPointInPolygon(centerA, polyB)) return true
+        if (isPointInPolygon(centerB, polyB) && isPointInPolygon(centerB, polyA)) return true
 
         // Check strict edge intersections of shrunken polygons (handles cross-shaped overlaps)
         for (i in shrunkA.indices) {

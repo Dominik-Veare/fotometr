@@ -5,9 +5,18 @@ import cz.fotometr.app.BuildConfig
 import cz.fotometr.app.data.local.FotometrDatabase
 import cz.fotometr.app.domain.billing.FreeTierPolicy
 import cz.fotometr.app.domain.billing.PurchaseSignatureVerifier
+import android.util.Log
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
+import kotlinx.coroutines.launch
 
 /**
  * Local entitlement & free-export counter store.
@@ -22,22 +31,33 @@ class EntitlementStore(
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    private val _freeExportsUsed = MutableStateFlow(readFreeExportsUsed())
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val ioScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO.limitedParallelism(1) +
+            CoroutineExceptionHandler { _, e -> Log.e(TAG, "Entitlement storage failed", e) }
+    )
+
+    // Start from SharedPreferences (cheap) and merge in the SQLite mirror off the main thread,
+    // so app start never waits on the database.
+    private val _freeExportsUsed = MutableStateFlow(
+        prefs.getInt(KEY_FREE_EXPORTS_USED, 0).coerceAtLeast(0)
+    )
     val freeExportsUsed: StateFlow<Int> = _freeExportsUsed.asStateFlow()
 
-    @Synchronized
-    private fun readFreeExportsUsed(): Int {
-        val fromDb = database.getFreeExportsUsed()
-        val fromPrefs = prefs.getInt(KEY_FREE_EXPORTS_USED, 0).coerceAtLeast(0)
-        return maxOf(fromDb, fromPrefs)
+    init {
+        ioScope.launch {
+            val fromDb = database.getFreeExportsUsed()
+            _freeExportsUsed.update { maxOf(it, fromDb) }
+        }
     }
 
-    @Synchronized
+    /** Safe to call from any thread. */
     fun recordFreeExport() {
-        val next = readFreeExportsUsed() + 1
-        database.setFreeExportsUsed(next)
+        val next = _freeExportsUsed.updateAndGet { it + 1 }
         prefs.edit().putInt(KEY_FREE_EXPORTS_USED, next).apply()
-        _freeExportsUsed.value = next
+        ioScope.launch {
+            database.setFreeExportsUsed(maxOf(next, database.getFreeExportsUsed()))
+        }
     }
 
     @Synchronized
@@ -71,6 +91,7 @@ class EntitlementStore(
     }
 
     companion object {
+        private const val TAG = "EntitlementStore"
         private const val PREFS_NAME = "fotometr_entitlement"
         private const val KEY_FREE_EXPORTS_USED = "free_exports_used"
         private const val KEY_RECEIPT_JSON = "receipt_json"
