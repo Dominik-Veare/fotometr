@@ -273,14 +273,18 @@ object PdfFloorPlanExporter {
             panelRect = RectF(contentLeft, contentBottom - panelHeight, contentRight, contentBottom)
         }
 
-        // Compute world bounding box across all rooms
+        // Compute world bounding box across all rooms (plus mitered outer wall faces)
         val allRoomWorldVerts = apartment.rooms.map { room ->
             room to room.vertices.map { toWorld(it, room) }
         }
+        val allRoomOuterVerts = allRoomWorldVerts.map { (room, verts) ->
+            roomOuterVertices(room, verts)
+        }
         val bounds = computeBounds(allRoomWorldVerts.flatMap { it.second })
-        // Space the drawing really needs: room outlines plus door swings and niches outside them.
+        // Space the drawing really needs: outer wall outlines plus door swings and niches outside them.
         val fitBounds = computeBounds(
-            allRoomWorldVerts.flatMap { (room, verts) -> verts + RoomGeometry.elementExtentPoints(verts, room) }
+            allRoomOuterVerts.flatten() +
+                allRoomWorldVerts.flatMap { (room, verts) -> verts + RoomGeometry.elementExtentPoints(verts, room) }
         )
 
         // Reserve inner padding for exterior bounding dimensions
@@ -332,13 +336,19 @@ object PdfFloorPlanExporter {
             canvas.save()
             canvas.clipRect(drawRect)
 
-            // 1. Room fills
-            for ((_, verts) in allRoomWorldVerts) {
-                if (verts.size < 3) continue
-                drawPolygonFill(canvas, verts, originX, originY, ptPerMm)
+            // 1. Fused mitered outer wall mass across all rooms (snapped rooms share one solid wall)
+            for (outerVerts in allRoomOuterVerts) {
+                if (outerVerts.size < 3) continue
+                drawPolygonFill(canvas, outerVerts, originX, originY, ptPerMm, COLOR_INK)
             }
 
-            // 2. Walls & elements
+            // 2. Interior floor cutouts (carves out each room so only crisp walls remain)
+            for ((_, verts) in allRoomWorldVerts) {
+                if (verts.size < 3) continue
+                drawPolygonFill(canvas, verts, originX, originY, ptPerMm, COLOR_ROOM_FILL)
+            }
+
+            // 3. Openings, wall elements, and interior pillars
             for ((room, verts) in allRoomWorldVerts) {
                 if (verts.size < 3) continue
                 drawRoomWallsAndElements(
@@ -350,7 +360,8 @@ object PdfFloorPlanExporter {
                     ptPerMm = ptPerMm,
                     deduplicateSharedDoors = true,
                     drawElementWidthLabels = false,
-                    displayUnit = displayUnit
+                    displayUnit = displayUnit,
+                    drawWalls = false
                 )
             }
 
@@ -466,12 +477,13 @@ object PdfFloorPlanExporter {
         }
 
         val localVerts = room.vertices
+        val outerVerts = roomOuterVertices(room, localVerts)
         // Net floor area, identical to what the app shows (niches added, pillars subtracted)
         val areaM2 = RoomGeometry.netFloorAreaSqM(room)
         val perimeterMm = roomPerimeterMm(localVerts)
         val bounds = computeBounds(localVerts)
-        // Space the drawing really needs: outline plus door swings and niches outside it.
-        val fitBounds = computeBounds(localVerts + RoomGeometry.elementExtentPoints(localVerts, room))
+        // Space the drawing really needs: outer wall outline plus door swings and niches outside it.
+        val fitBounds = computeBounds(outerVerts + localVerts + RoomGeometry.elementExtentPoints(localVerts, room))
 
         // Large padding so wall dimension lines and labels never clip or overlap
         val innerPad = 56f
@@ -517,7 +529,8 @@ object PdfFloorPlanExporter {
             canvas.save()
             canvas.clipRect(drawRect)
 
-            drawPolygonFill(canvas, localVerts, originX, originY, ptPerMm)
+            drawPolygonFill(canvas, outerVerts, originX, originY, ptPerMm, COLOR_INK)
+            drawPolygonFill(canvas, localVerts, originX, originY, ptPerMm, COLOR_ROOM_FILL)
             drawRoomWallsAndElements(
                 canvas = canvas,
                 room = room,
@@ -527,7 +540,8 @@ object PdfFloorPlanExporter {
                 ptPerMm = ptPerMm,
                 deduplicateSharedDoors = false,
                 drawElementWidthLabels = true,
-                displayUnit = displayUnit
+                displayUnit = displayUnit,
+                drawWalls = false
             )
             drawWallDimensionsForDetail(
                 canvas = canvas,
@@ -726,12 +740,18 @@ object PdfFloorPlanExporter {
         canvas.drawLine(left, top + HEADER_HEIGHT_PT, right, top + HEADER_HEIGHT_PT, linePaint)
     }
 
+    private fun roomOuterVertices(room: Room, verts: List<Point2D>): List<Point2D> {
+        if (verts.size < 3) return verts
+        return RoomGeometry.miteredOuterVertices(verts, room)
+    }
+
     private fun drawPolygonFill(
         canvas: Canvas,
         verts: List<Point2D>,
         originX: Float,
         originY: Float,
-        ptPerMm: Float
+        ptPerMm: Float,
+        color: Int = COLOR_ROOM_FILL
     ) {
         val path = Path()
         verts.forEachIndexed { idx, p ->
@@ -741,7 +761,7 @@ object PdfFloorPlanExporter {
         }
         path.close()
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = COLOR_ROOM_FILL
+            this.color = color
             style = Paint.Style.FILL
         }
         canvas.drawPath(path, fillPaint)
@@ -756,7 +776,8 @@ object PdfFloorPlanExporter {
         ptPerMm: Float,
         deduplicateSharedDoors: Boolean,
         drawElementWidthLabels: Boolean,
-        displayUnit: DisplayUnit
+        displayUnit: DisplayUnit,
+        drawWalls: Boolean = true
     ) {
         val signedArea2 = polygonSignedArea2(verts)
         val cwSign = if (signedArea2 >= 0.0) 1.0 else -1.0
@@ -773,22 +794,23 @@ object PdfFloorPlanExporter {
             strokeCap = Paint.Cap.BUTT
         }
 
-        // First draw all wall segments
-        for (i in 0 until n) {
-            val a = verts[i]
-            val b = verts[(i + 1) % n]
-            val thicknessPt = (room.thicknessForWall(i) * ptPerMm).coerceIn(2.2f, 8.5f)
-            wallPaint.strokeWidth = thicknessPt
-            canvas.drawLine(
-                originX + (a.xMm * ptPerMm).toFloat(),
-                originY + (a.yMm * ptPerMm).toFloat(),
-                originX + (b.xMm * ptPerMm).toFloat(),
-                originY + (b.yMm * ptPerMm).toFloat(),
-                wallPaint
-            )
+        if (drawWalls) {
+            for (i in 0 until n) {
+                val a = verts[i]
+                val b = verts[(i + 1) % n]
+                val thicknessPt = max(1.8f, (room.thicknessForWall(i) * ptPerMm).toFloat())
+                wallPaint.strokeWidth = thicknessPt
+                canvas.drawLine(
+                    originX + (a.xMm * ptPerMm).toFloat(),
+                    originY + (a.yMm * ptPerMm).toFloat(),
+                    originX + (b.xMm * ptPerMm).toFloat(),
+                    originY + (b.yMm * ptPerMm).toFloat(),
+                    wallPaint
+                )
+            }
         }
 
-        // Then draw wall elements on top
+        // Draw wall elements on top of the fused wall band (extending 0..thicknessPt outward)
         for (i in 0 until n) {
             val a = verts[i]
             val b = verts[(i + 1) % n]
@@ -803,7 +825,7 @@ object PdfFloorPlanExporter {
             val inY = tx * cwSign
             val outX = ty * cwSign
             val outY = -tx * cwSign
-            val thicknessPt = (room.thicknessForWall(i) * ptPerMm).coerceIn(2.2f, 8.5f)
+            val thicknessPt = max(1.8f, (room.thicknessForWall(i) * ptPerMm).toFloat())
 
             val elements = room.wallElements.filter { it.wallIndex == i }
             for (elem in elements) {
@@ -878,10 +900,16 @@ object PdfFloorPlanExporter {
         val ey = originY + ((wallStart.yMm + ty * end) * ptPerMm).toFloat()
         val widthPt = (widthMm * ptPerMm).toFloat()
 
+        val wallMidOut = thicknessPt * 0.5f
+        val msx = sx + (outX * wallMidOut).toFloat()
+        val msy = sy + (outY * wallMidOut).toFloat()
+        val mex = ex + (outX * wallMidOut).toFloat()
+        val mey = ey + (outY * wallMidOut).toFloat()
+
         when (elem.type) {
             WallElementType.DOOR -> {
-                gapPaint.strokeWidth = thicknessPt + 1.4f
-                canvas.drawLine(sx, sy, ex, ey, gapPaint)
+                gapPaint.strokeWidth = thicknessPt + 1.2f
+                canvas.drawLine(msx, msy, mex, mey, gapPaint)
                 if (gapOnly) return
 
                 val doorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -896,15 +924,16 @@ object PdfFloorPlanExporter {
                 }
 
                 if (elem.doorSwing == DoorSwing.SLIDING) {
-                    val off = thicknessPt * 0.25f
+                    val off1 = thicknessPt * 0.35f
+                    val off2 = thicknessPt * 0.65f
                     canvas.drawLine(
-                        sx + (outX * off).toFloat(), sy + (outY * off).toFloat(),
-                        ex + (outX * off).toFloat(), ey + (outY * off).toFloat(),
+                        sx + (outX * off1).toFloat(), sy + (outY * off1).toFloat(),
+                        ex + (outX * off1).toFloat(), ey + (outY * off1).toFloat(),
                         doorPaint
                     )
                     canvas.drawLine(
-                        sx - (outX * off).toFloat(), sy - (outY * off).toFloat(),
-                        ex - (outX * off).toFloat(), ey - (outY * off).toFloat(),
+                        sx + (outX * off2).toFloat(), sy + (outY * off2).toFloat(),
+                        ex + (outX * off2).toFloat(), ey + (outY * off2).toFloat(),
                         doorPaint
                     )
                 } else {
@@ -915,10 +944,11 @@ object PdfFloorPlanExporter {
                     val swingX = if (isInward) inX else outX
                     val swingY = if (isInward) inY else outY
 
-                    val hx = if (isLeftHinge) sx else ex
-                    val hy = if (isLeftHinge) sy else ey
-                    val lx = if (isLeftHinge) ex else sx
-                    val ly = if (isLeftHinge) ey else sy
+                    val hingeFaceOff = if (isInward) 0f else thicknessPt
+                    val hx = (if (isLeftHinge) sx else ex) + (outX * hingeFaceOff).toFloat()
+                    val hy = (if (isLeftHinge) sy else ey) + (outY * hingeFaceOff).toFloat()
+                    val lx = (if (isLeftHinge) ex else sx) + (outX * hingeFaceOff).toFloat()
+                    val ly = (if (isLeftHinge) ey else sy) + (outY * hingeFaceOff).toFloat()
 
                     val ox = hx + (swingX * widthPt).toFloat()
                     val oy = hy + (swingY * widthPt).toFloat()
@@ -942,34 +972,34 @@ object PdfFloorPlanExporter {
 
             WallElementType.WINDOW -> {
                 gapPaint.strokeWidth = thicknessPt + 1.2f
-                canvas.drawLine(sx, sy, ex, ey, gapPaint)
+                canvas.drawLine(msx, msy, mex, mey, gapPaint)
 
                 val winPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = COLOR_WINDOW
                     style = Paint.Style.STROKE
                     strokeWidth = 1.2f
                 }
-                val off = thicknessPt * 0.28f
+                val off1 = thicknessPt * 0.30f
+                val off2 = thicknessPt * 0.70f
                 canvas.drawLine(
-                    sx + (outX * off).toFloat(), sy + (outY * off).toFloat(),
-                    ex + (outX * off).toFloat(), ey + (outY * off).toFloat(),
+                    sx + (outX * off1).toFloat(), sy + (outY * off1).toFloat(),
+                    ex + (outX * off1).toFloat(), ey + (outY * off1).toFloat(),
                     winPaint
                 )
                 canvas.drawLine(
-                    sx - (outX * off).toFloat(), sy - (outY * off).toFloat(),
-                    ex - (outX * off).toFloat(), ey - (outY * off).toFloat(),
+                    sx + (outX * off2).toFloat(), sy + (outY * off2).toFloat(),
+                    ex + (outX * off2).toFloat(), ey + (outY * off2).toFloat(),
                     winPaint
                 )
-                // Jamb ticks
-                val jamb = thicknessPt * 0.5f
+                // Jamb ticks spanning inner face to outer face
                 canvas.drawLine(
-                    sx - (outX * jamb).toFloat(), sy - (outY * jamb).toFloat(),
-                    sx + (outX * jamb).toFloat(), sy + (outY * jamb).toFloat(),
+                    sx, sy,
+                    sx + (outX * thicknessPt).toFloat(), sy + (outY * thicknessPt).toFloat(),
                     winPaint
                 )
                 canvas.drawLine(
-                    ex - (outX * jamb).toFloat(), ey - (outY * jamb).toFloat(),
-                    ex + (outX * jamb).toFloat(), ey + (outY * jamb).toFloat(),
+                    ex, ey,
+                    ex + (outX * thicknessPt).toFloat(), ey + (outY * thicknessPt).toFloat(),
                     winPaint
                 )
             }
