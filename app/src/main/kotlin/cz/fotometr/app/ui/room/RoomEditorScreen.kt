@@ -2,6 +2,7 @@ package cz.fotometr.app.ui.room
 
 import android.graphics.Paint
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateRotation
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Height
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.ViewColumn
 import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material3.AlertDialog
@@ -80,6 +82,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -93,6 +96,8 @@ import cz.fotometr.app.domain.model.Point2D
 import cz.fotometr.app.domain.model.Room
 import cz.fotometr.app.domain.model.WallElement
 import cz.fotometr.app.domain.model.WallElementType
+import cz.fotometr.app.ui.theme.CanvasBackdropColors
+import cz.fotometr.app.ui.theme.CanvasBackdropTheme
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -106,6 +111,8 @@ import kotlin.math.sin
 fun RoomEditorScreen(
     room: Room,
     displayUnit: DisplayUnit,
+    backdrop: CanvasBackdropTheme = CanvasBackdropTheme.ARCHITECT,
+    onCycleBackdrop: () -> Unit = {},
     onUpdateRoom: (Room) -> Unit,
     onDeleteRoom: () -> Unit,
     onBack: () -> Unit
@@ -119,6 +126,7 @@ fun RoomEditorScreen(
     var viewZoom by remember { mutableFloatStateOf(1f) }
 
     var selectedWallIndex by remember { mutableStateOf<Int?>(null) }
+    var quickEditLengthWallIndex by remember { mutableStateOf<Int?>(null) }
     var selectedVertexIndex by remember { mutableStateOf<Int?>(null) }
     var draggingVertexIndex by remember { mutableIntStateOf(-1) }
     var draggingPillarId by remember { mutableStateOf<String?>(null) }
@@ -185,11 +193,18 @@ fun RoomEditorScreen(
                 },
                 title = {
                     Column {
-                        Text(room.name, style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = "${RoomGeometry.formatArea(areaSqM)}  •  Strop ${RoomGeometry.formatLength(room.ceilingHeightMm.toDouble(), displayUnit)}  •  Obvod ${RoomGeometry.formatLength(perimeterMm, displayUnit)}",
+                            text = room.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${RoomGeometry.formatArea(areaSqM)} • Strop ${RoomGeometry.formatLength(room.ceilingHeightMm.toDouble(), displayUnit)}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 },
@@ -310,12 +325,43 @@ fun RoomEditorScreen(
                 .padding(innerPadding)
         ) {
             if (is3DMode) {
-                Room3DPreview(room = room, modifier = Modifier.fillMaxSize())
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Room3DPreview(room = room, backdrop = backdrop, modifier = Modifier.fillMaxSize())
+                    Surface(
+                        tonalElevation = 4.dp,
+                        shadowElevation = 4.dp,
+                        shape = MaterialTheme.shapes.large,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(12.dp)
+                    ) {
+                        IconButton(onClick = onCycleBackdrop, modifier = Modifier.size(48.dp)) {
+                            Icon(
+                                Icons.Default.Palette,
+                                contentDescription = "Změnit pozadí (${backdrop.labelCs})",
+                                tint = if (backdrop != CanvasBackdropTheme.ARCHITECT) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
             } else {
             val primaryColor = MaterialTheme.colorScheme.primary
             val onPrimaryColor = MaterialTheme.colorScheme.onPrimary
-            val wallColor = MaterialTheme.colorScheme.onBackground
-            val floorFill = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+            val canvasBgColor = when (backdrop) {
+                CanvasBackdropTheme.GARDEN -> CanvasBackdropColors.GardenGrass2D
+                CanvasBackdropTheme.BLUEPRINT -> CanvasBackdropColors.BlueprintBg2D
+                CanvasBackdropTheme.ARCHITECT -> MaterialTheme.colorScheme.background
+            }
+            val wallColor = when (backdrop) {
+                CanvasBackdropTheme.GARDEN -> Color(0xFF1F2937)
+                CanvasBackdropTheme.BLUEPRINT -> CanvasBackdropColors.BlueprintWall
+                CanvasBackdropTheme.ARCHITECT -> MaterialTheme.colorScheme.onBackground
+            }
+            val floorFill = when (backdrop) {
+                CanvasBackdropTheme.GARDEN -> CanvasBackdropColors.GardenFloorGray
+                CanvasBackdropTheme.BLUEPRINT -> CanvasBackdropColors.BlueprintFloor
+                CanvasBackdropTheme.ARCHITECT -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+            }
             val surfaceColor = MaterialTheme.colorScheme.surface
             val onSurfaceColor = MaterialTheme.colorScheme.onSurface
             val onSurfaceVariantColor = MaterialTheme.colorScheme.onSurfaceVariant
@@ -324,6 +370,7 @@ fun RoomEditorScreen(
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
+                    .background(canvasBgColor)
                     .pointerInput(Unit) {
                         // Two-finger rotate & zoom gesture (never steals 1-finger tap or drag!)
                         awaitEachGesture {
@@ -348,6 +395,29 @@ fun RoomEditorScreen(
                             val r = latestRoom
                             val transform = computeTransform(size, r)
                             fun toScreen(p: Point2D) = transform.worldToScreen(p)
+
+                            // 0. Check wall CAD dimension pills first for instant inline length editing!
+                            val nDim = r.vertices.size
+                            val dimOffsetPx = with(density) { 28.dp.toPx() }
+                            val dimHitW = with(density) { 46.dp.toPx() }
+                            val dimHitH = with(density) { 24.dp.toPx() }
+                            val hitDimWall = (0 until nDim).firstOrNull { i ->
+                                val a = r.vertices[i]
+                                val b = r.vertices[(i + 1) % nDim]
+                                if (RoomGeometry.distanceMm(a, b) < 1.0) return@firstOrNull false
+                                val sa = toScreen(a)
+                                val sb = toScreen(b)
+                                val normal = RoomGeometry.outwardNormal(r.vertices, i)
+                                val sn = transform.worldDirToScreen(normal.xMm, normal.yMm)
+                                val midX = (sa.x + sb.x) / 2f + sn.x * dimOffsetPx
+                                val midY = (sa.y + sb.y) / 2f + sn.y * dimOffsetPx
+                                kotlin.math.abs(tapOffset.x - midX) <= dimHitW &&
+                                    kotlin.math.abs(tapOffset.y - midY) <= dimHitH
+                            }
+                            if (hitDimWall != null) {
+                                quickEditLengthWallIndex = hitDimWall
+                                return@detectTapGestures
+                            }
 
                             // 1. Check pillars first
                             val hitPillar = r.interiorElements.firstOrNull { pillar ->
@@ -522,11 +592,15 @@ fun RoomEditorScreen(
                                     val deltaAlongWallMm = worldDelta.xMm * ux + worldDelta.yMm * uy
                                     val maxOff = max(0.0, wallLen - elem.widthMm)
                                     val nextOff = (dragRawElementOffsetMm + deltaAlongWallMm).coerceIn(0.0, maxOff)
-                                    dragRawElementOffsetMm = nextOff
-                                    val updatedElems = draft.wallElements.map { e ->
-                                        if (e.id == draggingElementId) e.copy(offsetFromStartMm = nextOff.roundToInt()) else e
+                                    // Prevent dragging one element on top of another element on the same wall
+                                    val nextInt = nextOff.roundToInt()
+                                    if (!RoomGeometry.hasWallElementOverlap(draft.wallElements, elem.wallIndex, nextInt, elem.widthMm, excludeElementId = elem.id)) {
+                                        dragRawElementOffsetMm = nextOff
+                                        val updatedElems = draft.wallElements.map { e ->
+                                            if (e.id == draggingElementId) e.copy(offsetFromStartMm = nextInt) else e
+                                        }
+                                        dragDraftRoom = draft.copy(wallElements = updatedElems)
                                     }
-                                    dragDraftRoom = draft.copy(wallElements = updatedElems)
                                     return@detectDragGestures
                                 }
 
@@ -569,7 +643,19 @@ fun RoomEditorScreen(
                 val n = activeRoom.vertices.size
                 if (n < 3) return@Canvas
 
-                // 1. Floor polygon fill
+                // 1. Solid mitered outer wall polygon (zero corner notches/teeth!) + floor fill on top
+                val outerVerts = RoomGeometry.miteredOuterVertices(activeRoom.vertices, activeRoom)
+                val outerWallPath = Path().apply {
+                    val first = toScreen(outerVerts[0])
+                    moveTo(first.x, first.y)
+                    for (i in 1 until n) {
+                        val pt = toScreen(outerVerts[i])
+                        lineTo(pt.x, pt.y)
+                    }
+                    close()
+                }
+                drawPath(outerWallPath, color = wallColor)
+
                 val floorPath = Path().apply {
                     val first = toScreen(activeRoom.vertices[0])
                     moveTo(first.x, first.y)
@@ -579,6 +665,7 @@ fun RoomEditorScreen(
                     }
                     close()
                 }
+                drawPath(floorPath, color = surfaceColor)
                 drawPath(floorPath, color = floorFill)
 
                 val dimTextSizePx = 14.sp.toPx()
@@ -590,9 +677,14 @@ fun RoomEditorScreen(
                     textAlign = Paint.Align.CENTER
                     isFakeBoldText = true
                 }
+                val elemLabelColorInt = when (backdrop) {
+                    CanvasBackdropTheme.GARDEN -> android.graphics.Color.rgb(15, 23, 42)
+                    CanvasBackdropTheme.BLUEPRINT -> android.graphics.Color.WHITE
+                    CanvasBackdropTheme.ARCHITECT -> onSurfaceVariantColor.toArgb()
+                }
                 val elemTextPaint = Paint().apply {
                     isAntiAlias = true
-                    color = onSurfaceVariantColor.toArgb()
+                    color = elemLabelColorInt
                     textSize = elemTextSizePx
                     textAlign = Paint.Align.CENTER
                     isFakeBoldText = true
@@ -610,18 +702,25 @@ fun RoomEditorScreen(
                     val ux = (b.xMm - a.xMm) / wallLen
                     val uy = (b.yMm - a.yMm) / wallLen
                     val normal = RoomGeometry.outwardNormal(activeRoom.vertices, i)
+                    val halfThickMm = activeRoom.thicknessForWall(i) / 2.0
                     val thicknessPx = max(6f, activeRoom.thicknessForWall(i) * scale)
                     val isSelected = selectedWallIndex == i
 
-                    drawLine(
-                        color = if (isSelected) primaryColor else wallColor,
-                        start = sa,
-                        end = sb,
-                        strokeWidth = thicknessPx,
-                        cap = StrokeCap.Square
-                    )
+                    // Highlight selected wall segment cleanly on the mitered wall quad
+                    if (isSelected) {
+                        val selWallQuad = Path().apply {
+                            val oA = toScreen(outerVerts[i])
+                            val oB = toScreen(outerVerts[(i + 1) % n])
+                            moveTo(sa.x, sa.y)
+                            lineTo(sb.x, sb.y)
+                            lineTo(oB.x, oB.y)
+                            lineTo(oA.x, oA.y)
+                            close()
+                        }
+                        drawPath(selWallQuad, color = primaryColor)
+                    }
 
-                    // Draw wall elements on this wall
+                    // Draw wall elements on this wall (centered in the outward wall thickness)
                     activeRoom.wallElements.filter { it.wallIndex == i }.forEach { elem ->
                         val p1 = Point2D(a.xMm + ux * elem.offsetFromStartMm, a.yMm + uy * elem.offsetFromStartMm)
                         val p2 = Point2D(
@@ -630,38 +729,49 @@ fun RoomEditorScreen(
                         )
                         val sp1 = toScreen(p1)
                         val sp2 = toScreen(p2)
+                        val sp1Mid = toScreen(Point2D(p1.xMm + normal.xMm * halfThickMm, p1.yMm + normal.yMm * halfThickMm))
+                        val sp2Mid = toScreen(Point2D(p2.xMm + normal.xMm * halfThickMm, p2.yMm + normal.yMm * halfThickMm))
                         when (elem.type) {
                             WallElementType.DOOR -> {
-                                // Clear opening + green door swing arc
-                                drawLine(color = surfaceColor, start = sp1, end = sp2, strokeWidth = thicknessPx + 2f)
+                                // Clear opening cleanly through the full wall thickness + green door swing arc
+                                drawLine(color = surfaceColor, start = sp1Mid, end = sp2Mid, strokeWidth = thicknessPx + 3f)
                                 val doorColor = Color(0xFF059669)
-                                val inward = elem.doorSwing == DoorSwing.INWARD_LEFT || elem.doorSwing == DoorSwing.INWARD_RIGHT
-                                val swingDir = if (inward) -1.0 else 1.0
-                                val leafEnd = Point2D(
-                                    p1.xMm + normal.xMm * swingDir * elem.widthMm,
-                                    p1.yMm + normal.yMm * swingDir * elem.widthMm
-                                )
-                                drawLine(color = doorColor, start = sp1, end = toScreen(leafEnd), strokeWidth = 4f)
-                                val radiusPx = elem.widthMm * scale
-                                val sLeaf = toScreen(leafEnd)
-                                val startAngle = Math.toDegrees(atan2((sp2.y - sp1.y).toDouble(), (sp2.x - sp1.x).toDouble())).toFloat()
-                                val leafAngle = Math.toDegrees(atan2((sLeaf.y - sp1.y).toDouble(), (sLeaf.x - sp1.x).toDouble())).toFloat()
-                                var sweep = leafAngle - startAngle
-                                while (sweep > 180f) sweep -= 360f
-                                while (sweep < -180f) sweep += 360f
-                                drawArc(
-                                    color = doorColor.copy(alpha = 0.7f),
-                                    startAngle = startAngle,
-                                    sweepAngle = sweep,
-                                    useCenter = false,
-                                    topLeft = Offset(sp1.x - radiusPx, sp1.y - radiusPx),
-                                    size = Size(radiusPx * 2f, radiusPx * 2f),
-                                    style = Stroke(width = 3f)
-                                )
+                                if (elem.doorSwing == DoorSwing.SLIDING) {
+                                    drawLine(color = doorColor, start = sp1Mid, end = sp2Mid, strokeWidth = 5f)
+                                } else {
+                                    val isRightHinge = elem.doorSwing == DoorSwing.INWARD_RIGHT || elem.doorSwing == DoorSwing.OUTWARD_RIGHT
+                                    val inward = elem.doorSwing == DoorSwing.INWARD_LEFT || elem.doorSwing == DoorSwing.INWARD_RIGHT
+                                    val swingDir = if (inward) -1.0 else 1.0
+                                    val hinge = if (isRightHinge) p2 else p1
+                                    val latch = if (isRightHinge) p1 else p2
+                                    val sHinge = toScreen(hinge)
+                                    val sLatch = toScreen(latch)
+                                    val leafEnd = Point2D(
+                                        hinge.xMm + normal.xMm * swingDir * elem.widthMm,
+                                        hinge.yMm + normal.yMm * swingDir * elem.widthMm
+                                    )
+                                    val sLeaf = toScreen(leafEnd)
+                                    drawLine(color = doorColor, start = sHinge, end = sLeaf, strokeWidth = 4f)
+                                    val radiusPx = elem.widthMm * scale
+                                    val startAngle = Math.toDegrees(atan2((sLatch.y - sHinge.y).toDouble(), (sLatch.x - sHinge.x).toDouble())).toFloat()
+                                    val leafAngle = Math.toDegrees(atan2((sLeaf.y - sHinge.y).toDouble(), (sLeaf.x - sHinge.x).toDouble())).toFloat()
+                                    var sweep = leafAngle - startAngle
+                                    while (sweep > 180f) sweep -= 360f
+                                    while (sweep < -180f) sweep += 360f
+                                    drawArc(
+                                        color = doorColor.copy(alpha = 0.7f),
+                                        startAngle = startAngle,
+                                        sweepAngle = sweep,
+                                        useCenter = false,
+                                        topLeft = Offset(sHinge.x - radiusPx, sHinge.y - radiusPx),
+                                        size = Size(radiusPx * 2f, radiusPx * 2f),
+                                        style = Stroke(width = 3f)
+                                    )
+                                }
                             }
                             WallElementType.WINDOW -> {
-                                drawLine(color = surfaceColor, start = sp1, end = sp2, strokeWidth = thicknessPx + 2f)
-                                drawLine(color = Color(0xFF0284C7), start = sp1, end = sp2, strokeWidth = 6f)
+                                drawLine(color = surfaceColor, start = sp1Mid, end = sp2Mid, strokeWidth = thicknessPx + 3f)
+                                drawLine(color = Color(0xFF0284C7), start = sp1Mid, end = sp2Mid, strokeWidth = 6f)
                             }
                             WallElementType.RADIATOR -> {
                                 drawLine(color = Color(0xFFD97706), start = sp1, end = sp2, strokeWidth = 10f)
@@ -679,7 +789,7 @@ fun RoomEditorScreen(
                                 drawPath(path, color = Color(0xFF7C3AED), style = Stroke(width = 4f))
                             }
                             WallElementType.CUSTOM -> {
-                                drawLine(color = Color(0xFF9333EA), start = sp1, end = sp2, strokeWidth = 8f)
+                                drawLine(color = Color(0xFF9333EA), start = sp1Mid, end = sp2Mid, strokeWidth = 8f)
                             }
                         }
                     }
@@ -848,16 +958,34 @@ fun RoomEditorScreen(
                 }
             }
 
-            // Predictive Snap toggle chip (top-left, 48dp touch height)
-            FilterChip(
-                selected = predictiveSnapEnabled,
-                onClick = { predictiveSnapEnabled = !predictiveSnapEnabled },
-                label = { Text(if (predictiveSnapEnabled) "Snap 90°: ZAP" else "Snap 90°: VYP") },
+            // Predictive Snap & Backdrop controls (top-left, keeping TopAppBar clean)
+            Row(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(12.dp)
-                    .height(48.dp)
-            )
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = predictiveSnapEnabled,
+                    onClick = { predictiveSnapEnabled = !predictiveSnapEnabled },
+                    label = { Text(if (predictiveSnapEnabled) "Snap 90°: ZAP" else "Snap 90°: VYP") },
+                    modifier = Modifier.height(48.dp)
+                )
+                Surface(
+                    tonalElevation = 4.dp,
+                    shadowElevation = 4.dp,
+                    shape = MaterialTheme.shapes.large
+                ) {
+                    IconButton(onClick = onCycleBackdrop, modifier = Modifier.size(48.dp)) {
+                        Icon(
+                            Icons.Default.Palette,
+                            contentDescription = "Změnit pozadí (${backdrop.labelCs})",
+                            tint = if (backdrop != CanvasBackdropTheme.ARCHITECT) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
 
             // Reset rotation/zoom button when rotated or zoomed
             if (kotlin.math.abs(viewRotationDeg) > 1f || kotlin.math.abs(viewZoom - 1f) > 0.05f) {
@@ -886,12 +1014,28 @@ fun RoomEditorScreen(
                     .padding(bottom = 12.dp, start = 16.dp, end = 16.dp)
             ) {
                 Text(
-                    text = "Klepni na stěnu • Táhni rohy/prvky • 2 prsty otočení",
+                    text = "Klepni na kótu (délka) • Na stěnu (prvky) • Táhni rohy",
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                 )
             }
             }
+        }
+    }
+
+    // Instant inline dialog when tapping directly on a wall's dimension pill
+    quickEditLengthWallIndex?.let { wallIdx ->
+        if (wallIdx in room.vertices.indices) {
+            QuickWallLengthDialog(
+                wallNumber = wallIdx + 1,
+                currentLengthMm = RoomGeometry.wallLengthMm(room, wallIdx).roundToInt(),
+                displayUnit = displayUnit,
+                onDismiss = { quickEditLengthWallIndex = null },
+                onConfirmMm = { newLenMm ->
+                    commitRoomEdit(RoomGeometry.updateWallLength(room, wallIdx, newLenMm.toDouble()))
+                    quickEditLengthWallIndex = null
+                }
+            )
         }
     }
 
@@ -1000,6 +1144,76 @@ fun RoomEditorScreen(
     }
 }
 
+@Composable
+private fun QuickWallLengthDialog(
+    wallNumber: Int,
+    currentLengthMm: Int,
+    displayUnit: DisplayUnit,
+    onDismiss: () -> Unit,
+    onConfirmMm: (Int) -> Unit
+) {
+    val initialText = remember(currentLengthMm, displayUnit) {
+        when (displayUnit) {
+            DisplayUnit.METERS -> String.format(java.util.Locale.US, "%.2f", currentLengthMm / 1000.0)
+            DisplayUnit.CENTIMETERS -> String.format(java.util.Locale.US, "%.1f", currentLengthMm / 10.0).removeSuffix(".0")
+            DisplayUnit.MILLIMETERS -> currentLengthMm.toString()
+        }
+    }
+    var inputText by remember(initialText) { mutableStateOf(initialText) }
+
+    fun parseToMm(raw: String): Int? {
+        val normalized = raw.trim().replace(',', '.')
+        val value = normalized.toDoubleOrNull() ?: return null
+        val mm = when (displayUnit) {
+            DisplayUnit.METERS -> (value * 1000.0).roundToInt()
+            DisplayUnit.CENTIMETERS -> (value * 10.0).roundToInt()
+            DisplayUnit.MILLIMETERS -> value.roundToInt()
+        }
+        return mm.coerceIn(100, 50000)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Délka stěny #$wallNumber") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = inputText,
+                    onValueChange = { s ->
+                        inputText = s.filter { it.isDigit() || it == '.' || it == ',' }
+                    },
+                    label = { Text("Délka (${displayUnit.suffix})") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "U pravoúhlé místnosti se automaticky srovná i protější stěna.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { parseToMm(inputText)?.let(onConfirmMm) },
+                enabled = parseToMm(inputText) != null,
+                modifier = Modifier.height(48.dp)
+            ) {
+                Text("Uložit")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.height(48.dp)
+            ) {
+                Text("Zrušit")
+            }
+        }
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun WallEditBottomSheet(
@@ -1086,12 +1300,12 @@ private fun WallEditBottomSheet(
                     modifier = Modifier.height(48.dp)
                 )
                 FilterChip(
-                    selected = room.thicknessForWall(wallIndex) == 300,
+                    selected = room.thicknessForWall(wallIndex) == 400,
                     onClick = {
-                        thicknessMmInput = "300"
-                        onUpdateRoom(room.copy(wallThicknessMm = room.wallThicknessMm + (wallIndex to 300)))
+                        thicknessMmInput = "400"
+                        onUpdateRoom(room.copy(wallThicknessMm = room.wallThicknessMm + (wallIndex to 400)))
                     },
-                    label = { Text("Nosná 300") },
+                    label = { Text("Nosná 400") },
                     modifier = Modifier.height(48.dp)
                 )
             }
@@ -1140,6 +1354,7 @@ private fun WallEditBottomSheet(
                 AddWallElementForm(
                     wallIndex = wallIndex,
                     wallLengthMm = wallLenMm,
+                    existingWallElements = wallElements,
                     onAdd = { elem ->
                         onUpdateRoom(room.copy(wallElements = room.wallElements + elem))
                         showAddElement = false
@@ -1191,6 +1406,7 @@ private fun WallEditBottomSheet(
 private fun AddWallElementForm(
     wallIndex: Int,
     wallLengthMm: Int,
+    existingWallElements: List<WallElement>,
     onAdd: (WallElement) -> Unit
 ) {
     var type by remember { mutableStateOf(WallElementType.DOOR) }
@@ -1202,7 +1418,16 @@ private fun AddWallElementForm(
     var customDoorHeight by remember { mutableStateOf(false) }
     var elevationMm by remember { mutableStateOf("0") }
     var depthMm by remember { mutableStateOf("0") }
-    var doorSwing by remember { mutableStateOf(DoorSwing.INWARD_LEFT) }
+    // Layman-friendly door controls: openMode ("inward" / "outward" / "sliding") + hingeRight (false = Vlevo, true = Vpravo)
+    var doorOpenMode by remember { mutableStateOf("inward") }
+    var doorHingeRight by remember { mutableStateOf(false) }
+    var overlapError by remember { mutableStateOf<String?>(null) }
+
+    fun currentDoorSwing(): DoorSwing = when (doorOpenMode) {
+        "sliding" -> DoorSwing.SLIDING
+        "outward" -> if (doorHingeRight) DoorSwing.OUTWARD_RIGHT else DoorSwing.OUTWARD_LEFT
+        else -> if (doorHingeRight) DoorSwing.INWARD_RIGHT else DoorSwing.INWARD_LEFT
+    }
 
     fun applyTypeDefaults(newType: WallElementType) {
         type = newType
@@ -1398,20 +1623,54 @@ private fun AddWallElementForm(
             }
 
             if (type == WallElementType.DOOR) {
+                Text("Otevírání dveří", style = MaterialTheme.typography.labelMedium)
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf(DoorSwing.INWARD_LEFT, DoorSwing.OUTWARD_LEFT, DoorSwing.SLIDING).forEach { s ->
+                    listOf("inward" to "Dovnitř", "outward" to "Ven", "sliding" to "Posuvné").forEach { (key, label) ->
                         FilterChip(
-                            selected = doorSwing == s,
-                            onClick = { doorSwing = s },
-                            label = { Text(s.labelCs) },
-                            modifier = Modifier.height(48.dp)
+                            selected = doorOpenMode == key,
+                            onClick = { doorOpenMode = key },
+                            label = { Text(label) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
                         )
                     }
+                }
+
+                if (doorOpenMode != "sliding") {
+                    Text("Panty (strana)", style = MaterialTheme.typography.labelMedium)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = !doorHingeRight,
+                            onClick = { doorHingeRight = false },
+                            label = { Text("Panty vlevo") },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        )
+                        FilterChip(
+                            selected = doorHingeRight,
+                            onClick = { doorHingeRight = true },
+                            label = { Text("Panty vpravo") },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        )
+                    }
+                }
+
+                overlapError?.let { err ->
+                    Text(
+                        text = err,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
 
                 // 1-tap place door to Left or Right of the chosen wall point!
@@ -1424,6 +1683,11 @@ private fun AddWallElementForm(
                             val w = (widthMm.toIntOrNull() ?: 800).coerceIn(50, max(50, wallLengthMm))
                             val anchor = (offsetMm.toIntOrNull() ?: 0).coerceIn(0, wallLengthMm)
                             val off = (anchor - w).coerceIn(0, max(0, wallLengthMm - w))
+                            if (RoomGeometry.hasWallElementOverlap(existingWallElements, wallIndex, off, w)) {
+                                overlapError = "Na tomto místě už je jiný prvek – posuň bod vedle."
+                                return@Button
+                            }
+                            overlapError = null
                             val h = (heightMm.toIntOrNull() ?: 1970).coerceIn(50, 5000)
                             onAdd(
                                 WallElement(
@@ -1434,7 +1698,7 @@ private fun AddWallElementForm(
                                     heightMm = h,
                                     elevationMm = 0,
                                     depthMm = 0,
-                                    doorSwing = doorSwing
+                                    doorSwing = currentDoorSwing()
                                 )
                             )
                         },
@@ -1450,6 +1714,11 @@ private fun AddWallElementForm(
                             val w = (widthMm.toIntOrNull() ?: 800).coerceIn(50, max(50, wallLengthMm))
                             val anchor = (offsetMm.toIntOrNull() ?: 0).coerceIn(0, wallLengthMm)
                             val off = anchor.coerceIn(0, max(0, wallLengthMm - w))
+                            if (RoomGeometry.hasWallElementOverlap(existingWallElements, wallIndex, off, w)) {
+                                overlapError = "Na tomto místě už je jiný prvek – posuň bod vedle."
+                                return@Button
+                            }
+                            overlapError = null
                             val h = (heightMm.toIntOrNull() ?: 1970).coerceIn(50, 5000)
                             onAdd(
                                 WallElement(
@@ -1460,7 +1729,7 @@ private fun AddWallElementForm(
                                     heightMm = h,
                                     elevationMm = 0,
                                     depthMm = 0,
-                                    doorSwing = doorSwing
+                                    doorSwing = currentDoorSwing()
                                 )
                             )
                         },
@@ -1473,10 +1742,22 @@ private fun AddWallElementForm(
                     }
                 }
             } else {
+                overlapError?.let { err ->
+                    Text(
+                        text = err,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
                 Button(
                     onClick = {
                         val w = (widthMm.toIntOrNull() ?: 800).coerceIn(50, max(50, wallLengthMm))
                         val off = (offsetMm.toIntOrNull() ?: 0).coerceIn(0, max(0, wallLengthMm - w))
+                        if (RoomGeometry.hasWallElementOverlap(existingWallElements, wallIndex, off, w)) {
+                            overlapError = "Na tomto místě už je jiný prvek – posuň bod vedle."
+                            return@Button
+                        }
+                        overlapError = null
                         val h = (heightMm.toIntOrNull() ?: 1400).coerceIn(50, 5000)
                         val elev = (elevationMm.toIntOrNull() ?: 0).coerceIn(0, 4000)
                         val d = (depthMm.toIntOrNull() ?: 0).coerceIn(0, 2000)
@@ -1490,7 +1771,7 @@ private fun AddWallElementForm(
                                 heightMm = h,
                                 elevationMm = elev,
                                 depthMm = d,
-                                doorSwing = doorSwing
+                                doorSwing = currentDoorSwing()
                             )
                         )
                     },

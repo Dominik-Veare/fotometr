@@ -2,7 +2,10 @@ package cz.fotometr.app.ui.apartment
 
 import android.graphics.Paint
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -31,8 +34,11 @@ import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.DoorFront
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Straighten
+import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -51,6 +57,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -66,6 +73,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -82,7 +90,13 @@ import cz.fotometr.app.domain.model.Point2D
 import cz.fotometr.app.domain.model.Room
 import cz.fotometr.app.domain.model.WallElement
 import cz.fotometr.app.domain.model.WallElementType
+import cz.fotometr.app.ui.room.Apartment3DPreview
 import cz.fotometr.app.ui.room.ManualRoomSheet
+import cz.fotometr.app.ui.theme.CanvasBackdropColors
+import cz.fotometr.app.ui.theme.CanvasBackdropTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.atan2
 import kotlin.math.max
 import kotlin.math.min
@@ -99,6 +113,8 @@ fun ApartmentEditorScreen(
     canExport: () -> Boolean,
     onRequireExportUpgrade: () -> Unit,
     onExportCompleted: () -> Unit,
+    backdrop: CanvasBackdropTheme = CanvasBackdropTheme.ARCHITECT,
+    onCycleBackdrop: () -> Unit = {},
     onAddManualRoom: (Room) -> Unit,
     onStartArMeasure: () -> Unit,
     onOpenRoomEditor: (String) -> Unit,
@@ -108,12 +124,79 @@ fun ApartmentEditorScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val exportScope = rememberCoroutineScope()
+    var is3DMode by remember { mutableStateOf(false) }
     var selectedRoomId by remember { mutableStateOf<String?>(null) }
     var showDimensions by remember { mutableStateOf(true) }
     var showManualSheet by remember { mutableStateOf(false) }
     var showExportSheet by remember { mutableStateOf(false) }
     var showSharedDoorsSheet by remember { mutableStateOf(false) }
     var snapStatusBanner by remember { mutableStateOf<String?>(null) }
+    var isExporting by remember { mutableStateOf(false) }
+    var pendingPdfOptions by remember { mutableStateOf<Pair<PdfPaperSize, PdfScaleOption>?>(null) }
+    var pendingDxfUnit by remember { mutableStateOf<DxfUnit?>(null) }
+
+    val latestApartment by rememberUpdatedState(apartment)
+    val latestDisplayUnit by rememberUpdatedState(displayUnit)
+    val latestOnExportCompleted by rememberUpdatedState(onExportCompleted)
+
+    val pdfDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        val options = pendingPdfOptions
+        pendingPdfOptions = null
+        if (uri == null || options == null) return@rememberLauncherForActivityResult
+        isExporting = true
+        exportScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    ExportShareHelper.writePdfToUri(
+                        context = context,
+                        uri = uri,
+                        apartment = latestApartment,
+                        paperSize = options.first,
+                        scaleOption = options.second,
+                        displayUnit = latestDisplayUnit
+                    )
+                }
+            }
+            isExporting = false
+            result.onSuccess {
+                latestOnExportCompleted()
+                Toast.makeText(context, "PDF výkres byl uložen.", Toast.LENGTH_SHORT).show()
+            }.onFailure { e ->
+                Toast.makeText(context, "Chyba při exportu PDF: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    val dxfDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/dxf")
+    ) { uri ->
+        val unit = pendingDxfUnit
+        pendingDxfUnit = null
+        if (uri == null || unit == null) return@rememberLauncherForActivityResult
+        isExporting = true
+        exportScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    ExportShareHelper.writeDxfToUri(
+                        context = context,
+                        uri = uri,
+                        apartment = latestApartment,
+                        unit = unit
+                    )
+                }
+            }
+            isExporting = false
+            result.onSuccess {
+                latestOnExportCompleted()
+                Toast.makeText(context, "DXF výkres byl uložen.", Toast.LENGTH_SHORT).show()
+            }.onFailure { e ->
+                Toast.makeText(context, "Chyba při exportu DXF: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     // Camera pan/zoom/rotation state (mm -> px)
     var userZoom by remember { mutableFloatStateOf(1f) }
@@ -165,35 +248,34 @@ fun ApartmentEditorScreen(
                 },
                 title = {
                     Column {
-                        Text(apartment.name, style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = "${apartment.rooms.size} místn.  •  ${RoomGeometry.formatArea(totalAreaSqM)}",
+                            text = apartment.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${apartment.rooms.size} místn. • ${RoomGeometry.formatArea(totalAreaSqM)}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 },
                 actions = {
-                    IconButton(
-                        onClick = { showDimensions = !showDimensions },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.Straighten,
-                            contentDescription = "Zobrazit/skrýt kóty",
-                            tint = if (showDimensions) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    if (apartment.rooms.isNotEmpty()) {
+                        FilterChip(
+                            selected = is3DMode,
+                            onClick = { is3DMode = !is3DMode },
+                            label = { Text(if (is3DMode) "2D" else "3D") },
+                            leadingIcon = {
+                                Icon(Icons.Default.ViewInAr, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                            modifier = Modifier
+                                .padding(end = 8.dp)
+                                .height(48.dp)
                         )
-                    }
-                    IconButton(
-                        onClick = {
-                            userZoom = 1f
-                            userPanX = 0f
-                            userPanY = 0f
-                            apartmentViewRotationDeg = 0f
-                        },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(Icons.Default.CenterFocusStrong, contentDescription = "Vycentrovat")
                     }
                 }
             )
@@ -207,18 +289,27 @@ fun ApartmentEditorScreen(
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Contextual row when a room is selected
-                    if (selectedRoom != null) {
+                    // Contextual row when a room is selected in 2D mode
+                    if (!is3DMode && selectedRoom != null) {
+                        val isDoorLocked = selectedRoom.wallElements.any { it.linkedElementId != null }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = selectedRoom.name,
-                                style = MaterialTheme.typography.labelLarge,
-                                modifier = Modifier.weight(1f)
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = selectedRoom.name,
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                                if (isDoorLocked) {
+                                    Text(
+                                        text = "Napojeno na dveře",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                            }
                             FilledTonalButton(
                                 onClick = {
                                     val newRot = (selectedRoom.rotationDeg + 90.0) % 360.0
@@ -229,6 +320,7 @@ fun ApartmentEditorScreen(
                                         newRot
                                     )
                                 },
+                                enabled = !isDoorLocked,
                                 modifier = Modifier.height(48.dp)
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.RotateRight, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -331,7 +423,7 @@ fun ApartmentEditorScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("Byt zatím nemá žádné místnosti", style = MaterialTheme.typography.titleMedium)
+                        Text("Projekt zatím nemá žádné místnosti", style = MaterialTheme.typography.titleMedium)
                         Text(
                             text = "Použij „AR měření“ dole pro zaměření místnosti kamerou, nebo „Ručně 2D“ pro rychlé zadání ze šablony.",
                             style = MaterialTheme.typography.bodyMedium,
@@ -339,15 +431,52 @@ fun ApartmentEditorScreen(
                         )
                     }
                 }
+            } else if (is3DMode) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Apartment3DPreview(apartment = apartment, backdrop = backdrop, modifier = Modifier.fillMaxSize())
+                    Surface(
+                        tonalElevation = 4.dp,
+                        shadowElevation = 4.dp,
+                        shape = MaterialTheme.shapes.large,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(12.dp)
+                    ) {
+                        IconButton(onClick = onCycleBackdrop, modifier = Modifier.size(48.dp)) {
+                            Icon(
+                                Icons.Default.Palette,
+                                contentDescription = "Změnit pozadí (${backdrop.labelCs})",
+                                tint = if (backdrop != CanvasBackdropTheme.ARCHITECT) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
             } else {
                 val primaryColor = MaterialTheme.colorScheme.primary
-                val wallColor = MaterialTheme.colorScheme.onBackground
+                val canvasBgColor = when (backdrop) {
+                    CanvasBackdropTheme.GARDEN -> CanvasBackdropColors.GardenGrass2D
+                    CanvasBackdropTheme.BLUEPRINT -> CanvasBackdropColors.BlueprintBg2D
+                    CanvasBackdropTheme.ARCHITECT -> MaterialTheme.colorScheme.background
+                }
+                val wallColor = when (backdrop) {
+                    CanvasBackdropTheme.GARDEN -> Color(0xFF1F2937)
+                    CanvasBackdropTheme.BLUEPRINT -> CanvasBackdropColors.BlueprintWall
+                    CanvasBackdropTheme.ARCHITECT -> MaterialTheme.colorScheme.onBackground
+                }
                 val surfaceColor = MaterialTheme.colorScheme.surface
                 val onSurfaceColor = MaterialTheme.colorScheme.onSurface
                 val onSurfaceVariantColor = MaterialTheme.colorScheme.onSurfaceVariant
                 val outlineColor = MaterialTheme.colorScheme.outline
-                val selectedFill = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                val roomFill = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                val selectedFill = when (backdrop) {
+                    CanvasBackdropTheme.GARDEN -> CanvasBackdropColors.GardenFloorSelected
+                    CanvasBackdropTheme.BLUEPRINT -> CanvasBackdropColors.BlueprintFloorSelected
+                    CanvasBackdropTheme.ARCHITECT -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                }
+                val roomFill = when (backdrop) {
+                    CanvasBackdropTheme.GARDEN -> CanvasBackdropColors.GardenFloorGray
+                    CanvasBackdropTheme.BLUEPRINT -> CanvasBackdropColors.BlueprintFloor
+                    CanvasBackdropTheme.ARCHITECT -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                }
 
                 val latestApartment by rememberUpdatedState(apartment)
                 val latestSelectedRoomId by rememberUpdatedState(selectedRoomId)
@@ -358,6 +487,7 @@ fun ApartmentEditorScreen(
                 Canvas(
                     modifier = Modifier
                         .fillMaxSize()
+                        .background(canvasBgColor)
                         .pointerInput(Unit) {
                             detectTapGestures(
                                 onTap = { tapOffset ->
@@ -401,12 +531,13 @@ fun ApartmentEditorScreen(
                                 }
 
                                 if (isMultiTouchTransform) {
+                                    val selectedDoorLocked = selected?.wallElements?.any { it.linkedElementId != null } == true
                                     if (selected != null && centroidOnSelected) {
-                                        // 2 fingers ON selected room: zoom view + rotate selected room
+                                        // 2 fingers ON selected room: zoom view + rotate selected room (only if not door-locked!)
                                         if (zoom != 1f) {
                                             userZoom = (userZoom * zoom).coerceIn(0.35f, 4f)
                                         }
-                                        if (kotlin.math.abs(rotation) > 0.1f) {
+                                        if (!selectedDoorLocked && kotlin.math.abs(rotation) > 0.1f) {
                                             val newRot = ((selected.rotationDeg + rotation) % 360.0 + 360.0) % 360.0
                                             latestOnUpdateTransform(
                                                 selected.id,
@@ -435,11 +566,22 @@ fun ApartmentEditorScreen(
                                     )
                                     val others = apt.rooms.filterNot { it.id == selected.id }
                                     val snapped = RoomGeometry.snapRoomToApartment(candidate, others)
+                                    val finalRot = snapped.rotationDeg ?: selected.rotationDeg
+                                    val placedCandidate = selected.copy(
+                                        offsetXMm = snapped.offsetXMm,
+                                        offsetYMm = snapped.offsetYMm,
+                                        rotationDeg = finalRot
+                                    )
+                                    // Prevent dragging one room inside another room!
+                                    if (others.any { RoomGeometry.roomsOverlap(placedCandidate, it) }) {
+                                        snapStatusBanner = "Místnosti se nemohou překrývat"
+                                        return@detectTransformGestures
+                                    }
                                     latestOnUpdateTransform(
                                         selected.id,
                                         snapped.offsetXMm,
                                         snapped.offsetYMm,
-                                        snapped.rotationDeg ?: selected.rotationDeg
+                                        finalRot
                                     )
                                     val dm = snapped.doorMatch
                                     if (dm != null) {
@@ -466,16 +608,26 @@ fun ApartmentEditorScreen(
                     fun toScreen(p: Point2D) = transform.worldToScreen(p)
                     fun screenDir(dx: Double, dy: Double) = transform.worldDirToScreen(dx, dy)
 
+                    val roomTitleColorInt = when (backdrop) {
+                        CanvasBackdropTheme.GARDEN -> android.graphics.Color.rgb(15, 23, 42)
+                        CanvasBackdropTheme.BLUEPRINT -> android.graphics.Color.WHITE
+                        CanvasBackdropTheme.ARCHITECT -> onSurfaceColor.toArgb()
+                    }
+                    val roomSubColorInt = when (backdrop) {
+                        CanvasBackdropTheme.GARDEN -> android.graphics.Color.rgb(51, 65, 85)
+                        CanvasBackdropTheme.BLUEPRINT -> android.graphics.Color.rgb(186, 230, 253)
+                        CanvasBackdropTheme.ARCHITECT -> onSurfaceVariantColor.toArgb()
+                    }
                     val roomNamePaint = Paint().apply {
                         isAntiAlias = true
-                        color = onSurfaceColor.toArgb()
+                        color = roomTitleColorInt
                         textSize = 14.sp.toPx()
                         textAlign = Paint.Align.CENTER
                         isFakeBoldText = true
                     }
                     val roomMetaPaint = Paint().apply {
                         isAntiAlias = true
-                        color = onSurfaceVariantColor.toArgb()
+                        color = roomSubColorInt
                         textSize = 11.sp.toPx()
                         textAlign = Paint.Align.CENTER
                     }
@@ -489,11 +641,29 @@ fun ApartmentEditorScreen(
 
                     val drawnLinkedDoors = mutableSetOf<String>()
 
+                    // Pass 1: Draw solid mitered outer wall polygons for ALL rooms (100% seamless corners & fused shared walls!)
                     apartment.rooms.forEach { room ->
                         val worldVerts = RoomGeometry.roomWorldVertices(room)
                         if (worldVerts.size < 3) return@forEach
                         val isSelected = room.id == selectedRoomId
+                        val outerVerts = RoomGeometry.miteredOuterVertices(worldVerts, room)
+                        val outerPath = Path().apply {
+                            val first = toScreen(outerVerts[0])
+                            moveTo(first.x, first.y)
+                            for (i in 1 until outerVerts.size) {
+                                val pt = toScreen(outerVerts[i])
+                                lineTo(pt.x, pt.y)
+                            }
+                            close()
+                        }
+                        drawPath(outerPath, color = if (isSelected) primaryColor else wallColor)
+                    }
 
+                    // Pass 2: Draw clean interior room floor polygons on top of the fused walls
+                    apartment.rooms.forEach { room ->
+                        val worldVerts = RoomGeometry.roomWorldVertices(room)
+                        if (worldVerts.size < 3) return@forEach
+                        val isSelected = room.id == selectedRoomId
                         val polyPath = Path().apply {
                             val first = toScreen(worldVerts[0])
                             moveTo(first.x, first.y)
@@ -503,79 +673,92 @@ fun ApartmentEditorScreen(
                             }
                             close()
                         }
+                        drawPath(polyPath, color = surfaceColor)
                         drawPath(polyPath, color = if (isSelected) selectedFill else roomFill)
+                    }
 
-                        // Walls & elements
+                    // Pass 3: Cut doors/windows cleanly through the fused walls + draw pillars, labels & selected room dimensions
+                    apartment.rooms.forEach { room ->
+                        val worldVerts = RoomGeometry.roomWorldVertices(room)
+                        if (worldVerts.size < 3) return@forEach
+                        val isSelected = room.id == selectedRoomId
+
                         for (i in worldVerts.indices) {
                             val a = worldVerts[i]
                             val b = worldVerts[(i + 1) % worldVerts.size]
-                            val sa = toScreen(a)
-                            val sb = toScreen(b)
                             val wallLen = RoomGeometry.distanceMm(a, b)
                             if (wallLen < 1.0) continue
-
-                            val thicknessPx = max(5f, room.thicknessForWall(i) * scale)
-                            drawLine(
-                                color = if (isSelected) primaryColor else wallColor,
-                                start = sa,
-                                end = sb,
-                                strokeWidth = thicknessPx,
-                                cap = StrokeCap.Square
-                            )
 
                             val ux = (b.xMm - a.xMm) / wallLen
                             val uy = (b.yMm - a.yMm) / wallLen
                             val normal = RoomGeometry.outwardNormal(worldVerts, i)
+                            val halfThickMm = room.thicknessForWall(i) / 2.0
+                            val aMid = Point2D(a.xMm + normal.xMm * halfThickMm, a.yMm + normal.yMm * halfThickMm)
+                            val bMid = Point2D(b.xMm + normal.xMm * halfThickMm, b.yMm + normal.yMm * halfThickMm)
+                            val sa = toScreen(aMid)
+                            val sb = toScreen(bMid)
+                            val thicknessPx = max(5f, room.thicknessForWall(i) * scale)
 
                             room.wallElements.filter { it.wallIndex == i }.forEach { elem ->
                                 if (elem.type == WallElementType.DOOR && elem.linkedElementId != null) {
                                     val pairKey = listOf(elem.id, elem.linkedElementId).sorted().joinToString(":")
                                     if (!drawnLinkedDoors.add(pairKey)) return@forEach
                                 }
-                                val p1 = Point2D(a.xMm + ux * elem.offsetFromStartMm, a.yMm + uy * elem.offsetFromStartMm)
-                                val p2 = Point2D(
+                                val p1Inner = Point2D(a.xMm + ux * elem.offsetFromStartMm, a.yMm + uy * elem.offsetFromStartMm)
+                                val p2Inner = Point2D(
                                     a.xMm + ux * (elem.offsetFromStartMm + elem.widthMm),
                                     a.yMm + uy * (elem.offsetFromStartMm + elem.widthMm)
                                 )
-                                val sp1 = toScreen(p1)
-                                val sp2 = toScreen(p2)
+                                val sp1Mid = toScreen(Point2D(p1Inner.xMm + normal.xMm * halfThickMm, p1Inner.yMm + normal.yMm * halfThickMm))
+                                val sp2Mid = toScreen(Point2D(p2Inner.xMm + normal.xMm * halfThickMm, p2Inner.yMm + normal.yMm * halfThickMm))
+                                val sp1 = toScreen(p1Inner)
+                                val sp2 = toScreen(p2Inner)
                                 when (elem.type) {
                                     WallElementType.DOOR -> {
-                                        drawLine(color = surfaceColor, start = sp1, end = sp2, strokeWidth = thicknessPx + 2f)
+                                        drawLine(color = surfaceColor, start = sp1Mid, end = sp2Mid, strokeWidth = thicknessPx + 2.5f)
                                         val doorColor = Color(0xFF059669)
-                                        val inward = elem.doorSwing == DoorSwing.INWARD_LEFT || elem.doorSwing == DoorSwing.INWARD_RIGHT
-                                        val swingDir = if (inward) -1.0 else 1.0
-                                        val leafEnd = Point2D(
-                                            p1.xMm + normal.xMm * swingDir * elem.widthMm,
-                                            p1.yMm + normal.yMm * swingDir * elem.widthMm
-                                        )
-                                        drawLine(color = doorColor, start = sp1, end = toScreen(leafEnd), strokeWidth = 3f)
-                                        val rPx = elem.widthMm * scale
-                                        val sLeaf = toScreen(leafEnd)
-                                        val startDeg = Math.toDegrees(atan2((sp2.y - sp1.y).toDouble(), (sp2.x - sp1.x).toDouble())).toFloat()
-                                        val leafDeg = Math.toDegrees(atan2((sLeaf.y - sp1.y).toDouble(), (sLeaf.x - sp1.x).toDouble())).toFloat()
-                                        var sweep = leafDeg - startDeg
-                                        while (sweep > 180f) sweep -= 360f
-                                        while (sweep < -180f) sweep += 360f
-                                        drawArc(
-                                            color = doorColor.copy(alpha = 0.7f),
-                                            startAngle = startDeg,
-                                            sweepAngle = sweep,
-                                            useCenter = false,
-                                            topLeft = Offset(sp1.x - rPx, sp1.y - rPx),
-                                            size = Size(rPx * 2f, rPx * 2f),
-                                            style = Stroke(width = 2.5f)
-                                        )
+                                        if (elem.doorSwing == DoorSwing.SLIDING) {
+                                            drawLine(color = doorColor, start = sp1Mid, end = sp2Mid, strokeWidth = 4f)
+                                        } else {
+                                            val isRightHinge = elem.doorSwing == DoorSwing.INWARD_RIGHT || elem.doorSwing == DoorSwing.OUTWARD_RIGHT
+                                            val inward = elem.doorSwing == DoorSwing.INWARD_LEFT || elem.doorSwing == DoorSwing.INWARD_RIGHT
+                                            val swingDir = if (inward) -1.0 else 1.0
+                                            val hingeInner = if (isRightHinge) p2Inner else p1Inner
+                                            val latchInner = if (isRightHinge) p1Inner else p2Inner
+                                            val sHinge = toScreen(hingeInner)
+                                            val sLatch = toScreen(latchInner)
+                                            val leafEnd = Point2D(
+                                                hingeInner.xMm + normal.xMm * swingDir * elem.widthMm,
+                                                hingeInner.yMm + normal.yMm * swingDir * elem.widthMm
+                                            )
+                                            val sLeaf = toScreen(leafEnd)
+                                            drawLine(color = doorColor, start = sHinge, end = sLeaf, strokeWidth = 3f)
+                                            val rPx = elem.widthMm * scale
+                                            val startDeg = Math.toDegrees(atan2((sLatch.y - sHinge.y).toDouble(), (sLatch.x - sHinge.x).toDouble())).toFloat()
+                                            val leafDeg = Math.toDegrees(atan2((sLeaf.y - sHinge.y).toDouble(), (sLeaf.x - sHinge.x).toDouble())).toFloat()
+                                            var sweep = leafDeg - startDeg
+                                            while (sweep > 180f) sweep -= 360f
+                                            while (sweep < -180f) sweep += 360f
+                                            drawArc(
+                                                color = doorColor.copy(alpha = 0.7f),
+                                                startAngle = startDeg,
+                                                sweepAngle = sweep,
+                                                useCenter = false,
+                                                topLeft = Offset(sHinge.x - rPx, sHinge.y - rPx),
+                                                size = Size(rPx * 2f, rPx * 2f),
+                                                style = Stroke(width = 2.5f)
+                                            )
+                                        }
                                     }
                                     WallElementType.WINDOW -> {
-                                        drawLine(color = surfaceColor, start = sp1, end = sp2, strokeWidth = thicknessPx + 2f)
-                                        drawLine(color = Color(0xFF0284C7), start = sp1, end = sp2, strokeWidth = 5f)
+                                        drawLine(color = surfaceColor, start = sp1Mid, end = sp2Mid, strokeWidth = thicknessPx + 2.5f)
+                                        drawLine(color = Color(0xFF0284C7), start = sp1Mid, end = sp2Mid, strokeWidth = 5f)
                                     }
                                     WallElementType.RADIATOR -> {
                                         drawLine(color = Color(0xFFD97706), start = sp1, end = sp2, strokeWidth = 8f)
                                     }
                                     WallElementType.NICHE, WallElementType.CUSTOM -> {
-                                        drawLine(color = Color(0xFF7C3AED), start = sp1, end = sp2, strokeWidth = 6f)
+                                        drawLine(color = Color(0xFF7C3AED), start = sp1Mid, end = sp2Mid, strokeWidth = 6f)
                                     }
                                 }
                             }
@@ -704,14 +887,14 @@ fun ApartmentEditorScreen(
                     }
                 }
 
-                // Door-to-door snap feedback banner
+                // Door-to-door snap feedback banner at bottom center (never overlaps top-right button!)
                 snapStatusBanner?.let { banner ->
                     Surface(
                         color = Color(0xFF00796B),
                         shape = MaterialTheme.shapes.large,
                         modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(12.dp)
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 12.dp, start = 16.dp, end = 16.dp)
                     ) {
                         Text(
                             text = banner,
@@ -719,6 +902,44 @@ fun ApartmentEditorScreen(
                             style = MaterialTheme.typography.labelLarge,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                         )
+                    }
+                }
+
+                // Floating compact canvas toolbar (top-left) so TopAppBar title always has full width!
+                Surface(
+                    tonalElevation = 4.dp,
+                    shadowElevation = 4.dp,
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onCycleBackdrop, modifier = Modifier.size(48.dp)) {
+                            Icon(
+                                Icons.Default.Palette,
+                                contentDescription = "Změnit pozadí (${backdrop.labelCs})",
+                                tint = if (backdrop != CanvasBackdropTheme.ARCHITECT) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = { showDimensions = !showDimensions }, modifier = Modifier.size(48.dp)) {
+                            Icon(
+                                Icons.Default.Straighten,
+                                contentDescription = "Zobrazit/skrýt kóty",
+                                tint = if (showDimensions) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                userZoom = 1f
+                                userPanX = 0f
+                                userPanY = 0f
+                                apartmentViewRotationDeg = 0f
+                            },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(Icons.Default.CenterFocusStrong, contentDescription = "Vycentrovat")
+                        }
                     }
                 }
 
@@ -735,6 +956,26 @@ fun ApartmentEditorScreen(
                         Icon(Icons.Default.DoorFront, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Sdílené dveře")
+                    }
+                }
+                if (isExporting) {
+                    Surface(
+                        color = Color(0xCC111827),
+                        shape = MaterialTheme.shapes.large,
+                        modifier = Modifier.align(Alignment.Center)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.5.dp,
+                                color = Color.White
+                            )
+                            Text("Generuji výkres…", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                        }
                     }
                 }
             }
@@ -772,12 +1013,9 @@ fun ApartmentEditorScreen(
                     onRequireExportUpgrade()
                     return@ExportBottomSheet
                 }
-                try {
-                    ExportShareHelper.exportAndSharePdf(context, apartment, paperSize, scaleOption, displayUnit)
-                    onExportCompleted()
-                } catch (e: Exception) {
-                    Toast.makeText(context, "Chyba při exportu PDF: ${e.message}", Toast.LENGTH_LONG).show()
-                }
+                pendingPdfOptions = paperSize to scaleOption
+                val fileName = "${ExportShareHelper.sanitizeFileName(apartment.name)}.pdf"
+                pdfDocumentLauncher.launch(fileName)
             },
             onExportDxf = { dxfUnit ->
                 showExportSheet = false
@@ -785,12 +1023,9 @@ fun ApartmentEditorScreen(
                     onRequireExportUpgrade()
                     return@ExportBottomSheet
                 }
-                try {
-                    ExportShareHelper.exportAndShareDxf(context, apartment, dxfUnit)
-                    onExportCompleted()
-                } catch (e: Exception) {
-                    Toast.makeText(context, "Chyba při exportu DXF: ${e.message}", Toast.LENGTH_LONG).show()
-                }
+                pendingDxfUnit = dxfUnit
+                val fileName = "${ExportShareHelper.sanitizeFileName(apartment.name)}.dxf"
+                dxfDocumentLauncher.launch(fileName)
             }
         )
     }
@@ -873,7 +1108,7 @@ private fun ExportBottomSheet(
                     .fillMaxWidth()
                     .height(52.dp)
             ) {
-                Text("Exportovat a sdílet PDF")
+                Text("Uložit PDF výkres")
             }
 
             HorizontalDivider()
@@ -897,7 +1132,7 @@ private fun ExportBottomSheet(
                     .fillMaxWidth()
                     .height(52.dp)
             ) {
-                Text("Exportovat a sdílet DXF")
+                Text("Uložit DXF výkres")
             }
             Spacer(Modifier.height(12.dp))
         }

@@ -170,22 +170,22 @@ class RoomGeometryTest {
     }
 
     @Test
-    fun snapRoomToApartmentAlignsWith150MmPartitionGap() {
+    fun snapRoomToApartmentAlignsWithPartitionGap() {
         val roomA = RoomGeometry.createRectangleRoom("Pokoj A", widthMm = 4000, heightMm = 3000)
-        // Room B placed ~210 mm to the right of Room A and 40 mm off in Y
+        // Room B placed ~460 mm to the right of Room A and 40 mm off in Y (default wall thickness = 400 mm)
         val roomB = RoomGeometry.createRectangleRoom("Pokoj B", widthMm = 3000, heightMm = 3000)
-            .copy(offsetXMm = 4210.0, offsetYMm = 40.0)
+            .copy(offsetXMm = 4460.0, offsetYMm = 40.0)
 
         val snap = RoomGeometry.snapRoomToApartment(roomB, listOf(roomA), snapThresholdMm = 220.0)
         assertTrue(snap.snapped)
-        assertEquals(4150.0, snap.offsetXMm, 1e-6) // 4000 + 150 mm partition gap
+        assertEquals(4400.0, snap.offsetXMm, 1e-6) // 4000 + 400 mm default wall gap
         assertEquals(0.0, snap.offsetYMm, 1e-6)    // endpoints aligned in Y
 
         // Far away room should not snap
-        val farRoom = roomB.copy(offsetXMm = 5000.0, offsetYMm = 0.0)
+        val farRoom = roomB.copy(offsetXMm = 5400.0, offsetYMm = 0.0)
         val noSnap = RoomGeometry.snapRoomToApartment(farRoom, listOf(roomA), snapThresholdMm = 220.0)
         assertFalse(noSnap.snapped)
-        assertEquals(5000.0, noSnap.offsetXMm, 1e-6)
+        assertEquals(5400.0, noSnap.offsetXMm, 1e-6)
     }
 
     @Test
@@ -211,9 +211,9 @@ class RoomGeometryTest {
             widthMm = 800,
             heightMm = 1970
         )
-        // Placed ~200 mm to the right of Room A, slightly crooked (11°), and off in Y
+        // Placed ~450 mm to the right of Room A, slightly crooked (11°), and off in Y
         val roomB = RoomGeometry.createRectangleRoom("Chodba", widthMm = 2000, heightMm = 3000)
-            .copy(wallElements = listOf(doorB), offsetXMm = 4200.0, offsetYMm = 300.0, rotationDeg = 11.0)
+            .copy(wallElements = listOf(doorB), offsetXMm = 4450.0, offsetYMm = 300.0, rotationDeg = 11.0)
 
         val snap = RoomGeometry.snapRoomToApartment(roomB, listOf(roomA))
         assertTrue(snap.snapped)
@@ -222,7 +222,7 @@ class RoomGeometryTest {
         assertEquals("door-b", match!!.movingElementId)
         assertEquals("door-a", match.targetElementId)
         assertEquals(0.0, snap.rotationDeg!!, 1e-4)  // crooked 11° room snapped rigidly straight to 0°
-        assertEquals(4150.0, snap.offsetXMm, 1e-4)   // exact 150 mm shared wall
+        assertEquals(4400.0, snap.offsetXMm, 1e-4)   // exact 400 mm default shared wall
         assertEquals(500.0, snap.offsetYMm, 1e-4)    // door B center aligns dead-on with door A center
     }
 
@@ -239,6 +239,42 @@ class RoomGeometryTest {
         assertTrue(res.snappedRightAngle)
         assertEquals(4000.0, res.point.xMm, 1e-6)
         assertEquals(3000.0, res.point.yMm, 1e-6)
+    }
+
+    @Test
+    fun roomsOverlapPreventsRoomInsideRoomAndSkipsLinkedDoors() {
+        val roomA = RoomGeometry.createRectangleRoom("Pokoj A", widthMm = 4000, heightMm = 3000)
+        val roomInside = RoomGeometry.createRectangleRoom("Uvnitř", widthMm = 2000, heightMm = 1500)
+            .copy(offsetXMm = 500.0, offsetYMm = 500.0)
+        val roomAdjacent = RoomGeometry.createRectangleRoom("Vedle", widthMm = 2000, heightMm = 3000)
+            .copy(offsetXMm = 4400.0, offsetYMm = 0.0)
+
+        assertTrue(RoomGeometry.roomsOverlap(roomA, roomInside))
+        assertFalse(RoomGeometry.roomsOverlap(roomA, roomAdjacent))
+
+        // Already-linked door must not be hijacked by a third room's door
+        val linkedDoorA = WallElement(
+            id = "door-a",
+            wallIndex = 1,
+            type = WallElementType.DOOR,
+            offsetFromStartMm = 1100,
+            widthMm = 800,
+            heightMm = 1970,
+            linkedElementId = "door-other"
+        )
+        val roomAWithLinked = roomA.copy(wallElements = listOf(linkedDoorA))
+        val thirdDoor = WallElement(
+            id = "door-third",
+            wallIndex = 3,
+            type = WallElementType.DOOR,
+            offsetFromStartMm = 1100,
+            widthMm = 800,
+            heightMm = 1970
+        )
+        val thirdRoom = RoomGeometry.createRectangleRoom("Třetí", widthMm = 2000, heightMm = 3000)
+            .copy(wallElements = listOf(thirdDoor), offsetXMm = 4450.0, offsetYMm = 0.0)
+        val snap = RoomGeometry.snapRoomToApartment(thirdRoom, listOf(roomAWithLinked))
+        assertEquals(null, snap.doorMatch)
     }
 
     @Test

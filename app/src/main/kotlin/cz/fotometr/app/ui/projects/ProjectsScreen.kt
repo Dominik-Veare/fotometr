@@ -23,8 +23,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -62,12 +64,18 @@ import cz.fotometr.app.domain.model.DisplayUnit
 fun ProjectsScreen(
     apartments: List<Apartment>,
     displayUnit: DisplayUnit,
+    isPro: Boolean = true,
+    formattedPrice: String? = null,
+    freeExportsUsed: Int = 0,
     onSelectUnit: (DisplayUnit) -> Unit,
+    onRequestCreateApartment: () -> Boolean = { true },
     onCreateApartment: (String) -> Unit,
     onCreateTestProject: () -> Unit,
     onOpenApartment: (String) -> Unit,
     onRenameApartment: (String, String) -> Unit,
-    onDeleteApartment: (String) -> Unit
+    onDeleteApartment: (String) -> Unit,
+    onOpenPaywall: () -> Unit = {},
+    onOpenAbout: () -> Unit = {}
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
@@ -101,7 +109,11 @@ fun ProjectsScreen(
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(
-                onClick = { showCreateDialog = true },
+                onClick = {
+                    if (onRequestCreateApartment()) {
+                        showCreateDialog = true
+                    }
+                },
                 icon = { Icon(Icons.Default.Add, contentDescription = null) },
                 text = { Text("Nový projekt") },
                 modifier = Modifier.height(56.dp)
@@ -203,6 +215,36 @@ fun ProjectsScreen(
                     Icon(Icons.Default.Science, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text("Přidat zkušební projekt (3 místnosti)")
+                }
+
+                if (!isPro) {
+                    FilledTonalButton(
+                        onClick = {
+                            showSettingsSheet = false
+                            onOpenPaywall()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                    ) {
+                        Icon(Icons.Default.Star, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Odemknout plnou verzi (${formattedPrice ?: "29 Kč"})")
+                    }
+                }
+
+                TextButton(
+                    onClick = {
+                        showSettingsSheet = false
+                        onOpenAbout()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Icon(Icons.Default.Info, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("O aplikaci & soukromí")
                 }
 
                 Spacer(Modifier.height(12.dp))

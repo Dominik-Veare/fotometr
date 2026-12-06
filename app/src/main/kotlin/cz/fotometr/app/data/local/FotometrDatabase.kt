@@ -4,11 +4,17 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.util.Log
 import cz.fotometr.app.domain.model.Apartment
 import cz.fotometr.app.domain.model.DisplayUnit
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+
+data class LoadApartmentsResult(
+    val apartments: List<Apartment>,
+    val corruptedCount: Int
+)
 
 class FotometrDatabase(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION) {
@@ -43,26 +49,36 @@ class FotometrDatabase(context: Context) :
     }
 
     @Synchronized
-    fun getAllApartments(): List<Apartment> {
+    fun loadAllApartments(): LoadApartmentsResult {
         val result = mutableListOf<Apartment>()
+        var corruptedCount = 0
         readableDatabase.query(
             TABLE_APARTMENTS,
-            arrayOf(COL_PAYLOAD),
+            arrayOf(COL_ID, COL_PAYLOAD),
             null,
             null,
             null,
             null,
             "$COL_UPDATED_AT DESC"
         ).use { cursor ->
+            val idIdx = cursor.getColumnIndexOrThrow(COL_ID)
             val payloadIdx = cursor.getColumnIndexOrThrow(COL_PAYLOAD)
             while (cursor.moveToNext()) {
+                val rowId = cursor.getString(idIdx)
                 val payload = cursor.getString(payloadIdx)
                 runCatching { json.decodeFromString<Apartment>(payload) }
                     .onSuccess { result.add(it) }
+                    .onFailure { err ->
+                        corruptedCount++
+                        Log.e(TAG, "Failed to deserialize apartment row '$rowId'", err)
+                    }
             }
         }
-        return result
+        return LoadApartmentsResult(result, corruptedCount)
     }
+
+    @Synchronized
+    fun getAllApartments(): List<Apartment> = loadAllApartments().apartments
 
     @Synchronized
     fun getApartment(id: String): Apartment? {
@@ -169,7 +185,40 @@ class FotometrDatabase(context: Context) :
         )
     }
 
+    @Synchronized
+    fun getHasSeenWelcome(): Boolean {
+        readableDatabase.query(
+            TABLE_PREFS,
+            arrayOf(COL_VALUE),
+            "$COL_KEY = ?",
+            arrayOf(PREF_HAS_SEEN_WELCOME),
+            null,
+            null,
+            null
+        ).use { cursor ->
+            if (cursor.moveToFirst()) {
+                return cursor.getString(cursor.getColumnIndexOrThrow(COL_VALUE)) == "true"
+            }
+        }
+        return false
+    }
+
+    @Synchronized
+    fun setHasSeenWelcome(seen: Boolean) {
+        val values = ContentValues().apply {
+            put(COL_KEY, PREF_HAS_SEEN_WELCOME)
+            put(COL_VALUE, seen.toString())
+        }
+        writableDatabase.insertWithOnConflict(
+            TABLE_PREFS,
+            null,
+            values,
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+    }
+
     companion object {
+        private const val TAG = "FotometrDatabase"
         private const val DB_NAME = "fotometr.db"
         private const val DB_VERSION = 1
 
@@ -183,5 +232,6 @@ class FotometrDatabase(context: Context) :
         private const val COL_VALUE = "value"
         private const val PREF_DISPLAY_UNIT = "display_unit"
         private const val PREF_FREE_EXPORTS_USED = "free_exports_used"
+        private const val PREF_HAS_SEEN_WELCOME = "has_seen_welcome"
     }
 }

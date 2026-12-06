@@ -8,6 +8,7 @@ import cz.fotometr.app.domain.model.Point2D
 import cz.fotometr.app.domain.model.Room
 import cz.fotometr.app.domain.model.WallElement
 import cz.fotometr.app.domain.model.WallElementType
+import java.text.Normalizer
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
@@ -494,6 +495,33 @@ object DxfExporter {
 
     // ---- Low-level DXF writer ----
 
+    /**
+     * Transliterates Czech/Unicode text into 7-bit ASCII safe for DXF R12 (AC1009) readers
+     * such as AutoCAD and LibreCAD, avoiding mojibake on diacritics and superscripts.
+     */
+    internal fun sanitizeDxfText(raw: String): String {
+        val preReplaced = raw
+            .replace('\n', ' ')
+            .replace('\r', ' ')
+            .replace("²", "2")
+            .replace("³", "3")
+            .replace("°", " deg")
+            .replace('–', '-')
+            .replace('—', '-')
+            .replace('•', '-')
+        val decomposed = Normalizer.normalize(preReplaced, Normalizer.Form.NFD)
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+        val sb = StringBuilder(decomposed.length)
+        for (ch in decomposed) {
+            if (ch.code in 0x20..0x7E) {
+                sb.append(ch)
+            } else {
+                sb.append(' ')
+            }
+        }
+        return sb.toString().replace(Regex("\\s+"), " ").trim()
+    }
+
     private class DxfWriter(private val unit: DxfUnit) {
         private val sb = StringBuilder(16_384)
         private val scale = unit.scaleFromMm
@@ -601,7 +629,7 @@ object DxfExporter {
             pair(20, dxfY)
             pair(30, 0.0)
             pair(40, heightMm * scale)
-            pair(1, text.replace('\n', ' '))
+            pair(1, sanitizeDxfText(text))
             pair(50, rotationDeg)
             pair(72, 1) // Horizontal center
             pair(73, 2) // Vertical middle

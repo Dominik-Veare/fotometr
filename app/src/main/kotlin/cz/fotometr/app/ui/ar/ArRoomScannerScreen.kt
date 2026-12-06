@@ -93,6 +93,7 @@ import com.google.ar.core.exceptions.UnavailableArcoreNotInstalledException
 import com.google.ar.core.exceptions.UnavailableDeviceNotCompatibleException
 import com.google.ar.core.exceptions.UnavailableSdkTooOldException
 import com.google.ar.core.exceptions.UnavailableUserDeclinedInstallationException
+import cz.fotometr.app.domain.geometry.RoomGeometry
 import cz.fotometr.app.domain.model.DisplayUnit
 import cz.fotometr.app.domain.model.Point2D
 import cz.fotometr.app.domain.model.Room
@@ -686,6 +687,10 @@ private fun ArScannerActiveContent(
                         } else {
                             (cursorOffMm - clampedW).coerceIn(0, max(0, wallLenMm - clampedW))
                         }
+                        if (RoomGeometry.hasWallElementOverlap(wallElements, wallIdx, offsetMm, clampedW)) {
+                            openingFeedback = "Na tomto místě už je jiný prvek"
+                            return@OpeningsStepBottomControls
+                        }
                         val doorH = min(doorHeightPresetMm, ceilingHeightMm)
                         wallElements.add(
                             WallElement(
@@ -730,6 +735,8 @@ private fun ArScannerActiveContent(
                             val widthMm = maxOff - minOff
                             if (widthMm < 150) {
                                 openingFeedback = "Příliš úzký prvek (< 15 cm), zkuste znovu"
+                            } else if (RoomGeometry.hasWallElementOverlap(wallElements, start.first, minOff, widthMm)) {
+                                openingFeedback = "Na tomto místě už je jiný prvek"
                             } else {
                                 val (defH, defElev, defDepth) = when (selectedElementType) {
                                     WallElementType.DOOR -> Triple(min(doorHeightPresetMm, ceilingHeightMm), 0, 0)

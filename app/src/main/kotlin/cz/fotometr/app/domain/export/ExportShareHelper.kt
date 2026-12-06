@@ -3,10 +3,12 @@ package cz.fotometr.app.domain.export
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.core.content.FileProvider
 import cz.fotometr.app.domain.model.Apartment
 import cz.fotometr.app.domain.model.DisplayUnit
 import java.io.File
+import java.io.IOException
 import java.text.Normalizer
 
 /**
@@ -18,6 +20,51 @@ object ExportShareHelper {
     private const val EXPORTS_DIR = "exports"
     private const val MIME_PDF = "application/pdf"
     private const val MIME_DXF = "application/dxf"
+
+    fun writeDxfToUri(
+        context: Context,
+        uri: Uri,
+        apartment: Apartment,
+        unit: DxfUnit = DxfUnit.MILLIMETERS
+    ) {
+        val dxfContent = DxfExporter.export(apartment, unit)
+        val out = context.contentResolver.openOutputStream(uri)
+            ?: throw IOException("Nepodařilo se otevřít cílový soubor pro zápis.")
+        out.use { stream ->
+            stream.write(dxfContent.toByteArray(Charsets.US_ASCII))
+            stream.flush()
+        }
+    }
+
+    fun writePdfToUri(
+        context: Context,
+        uri: Uri,
+        apartment: Apartment,
+        paperSize: PdfPaperSize = PdfPaperSize.A4_LANDSCAPE,
+        scaleOption: PdfScaleOption = PdfScaleOption.AUTO,
+        displayUnit: DisplayUnit = DisplayUnit.METERS
+    ) {
+        val tempFile = buildExportFile(context, apartment.name, "pdf")
+        try {
+            PdfFloorPlanExporter.export(
+                apartment = apartment,
+                outputFile = tempFile,
+                paperSize = paperSize,
+                scaleOption = scaleOption,
+                displayUnit = displayUnit
+            )
+            val out = context.contentResolver.openOutputStream(uri)
+                ?: throw IOException("Nepodařilo se otevřít cílový soubor pro zápis.")
+            out.use { stream ->
+                tempFile.inputStream().use { input ->
+                    input.copyTo(stream)
+                }
+                stream.flush()
+            }
+        } finally {
+            tempFile.delete()
+        }
+    }
 
     fun exportAndShareDxf(
         context: Context,

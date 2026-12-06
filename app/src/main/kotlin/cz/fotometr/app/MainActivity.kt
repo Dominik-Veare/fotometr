@@ -8,13 +8,21 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import cz.fotometr.app.data.ApartmentRepository
 import cz.fotometr.app.data.billing.BillingManager
@@ -28,6 +36,7 @@ import cz.fotometr.app.ui.billing.AboutAndPrivacyBottomSheet
 import cz.fotometr.app.ui.billing.PaywallBottomSheet
 import cz.fotometr.app.ui.projects.ProjectsScreen
 import cz.fotometr.app.ui.room.RoomEditorScreen
+import cz.fotometr.app.ui.theme.CanvasBackdropTheme
 import cz.fotometr.app.ui.theme.FotometrTheme
 import cz.fotometr.app.ui.welcome.WelcomeScreen
 
@@ -38,6 +47,37 @@ private sealed interface Screen {
     data class RoomEdit(val apartmentId: String, val roomId: String) : Screen
     data class ArScan(val apartmentId: String) : Screen
 }
+
+private val ScreenSaver = Saver<Screen, List<String>>(
+    save = { screen ->
+        when (screen) {
+            is Screen.Welcome -> listOf("welcome")
+            is Screen.Projects -> listOf("projects")
+            is Screen.ApartmentDetail -> listOf("apartment", screen.apartmentId)
+            is Screen.RoomEdit -> listOf("room", screen.apartmentId, screen.roomId)
+            is Screen.ArScan -> listOf("ar", screen.apartmentId)
+        }
+    },
+    restore = { saved ->
+        when (saved.firstOrNull()) {
+            "welcome" -> Screen.Welcome
+            "projects" -> Screen.Projects
+            "apartment" -> saved.getOrNull(1)?.let { Screen.ApartmentDetail(it) } ?: Screen.Projects
+            "room" -> {
+                val aptId = saved.getOrNull(1)
+                val roomId = saved.getOrNull(2)
+                if (aptId != null && roomId != null) Screen.RoomEdit(aptId, roomId) else Screen.Projects
+            }
+            "ar" -> saved.getOrNull(1)?.let { Screen.ArScan(it) } ?: Screen.Projects
+            else -> Screen.Projects
+        }
+    }
+)
+
+private val BackdropSaver = Saver<CanvasBackdropTheme, String>(
+    save = { it.name },
+    restore = { raw -> runCatching { CanvasBackdropTheme.valueOf(raw) }.getOrDefault(CanvasBackdropTheme.ARCHITECT) }
+)
 
 class MainActivity : ComponentActivity() {
 
@@ -80,14 +120,42 @@ private fun FotometrApp(
     billingManager: BillingManager
 ) {
     val context = LocalContext.current
+    val isLoaded by repository.isLoaded.collectAsState()
+    val hasSeenWelcome by repository.hasSeenWelcome.collectAsState()
+    val corruptedCount by repository.corruptedApartmentsCount.collectAsState()
     val apartments by repository.apartments.collectAsState()
     val displayUnit by repository.displayUnit.collectAsState()
     val billingState by billingManager.state.collectAsState()
     val freeExportsUsed by entitlementStore.freeExportsUsed.collectAsState()
 
-    var currentScreen by remember { mutableStateOf<Screen>(Screen.Welcome) }
+    if (!isLoaded) {
+        Surface(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        }
+        return
+    }
+
+    LaunchedEffect(corruptedCount) {
+        if (corruptedCount > 0) {
+            Toast.makeText(
+                context,
+                "Pozor: $corruptedCount uložených projektů se nepodařilo načíst.",
+                Toast.LENGTH_LONG
+            ).show()
+            repository.dismissCorruptedWarning()
+        }
+    }
+
+    var currentScreen by rememberSaveable(stateSaver = ScreenSaver) {
+        mutableStateOf<Screen>(if (hasSeenWelcome) Screen.Projects else Screen.Welcome)
+    }
+    var canvasBackdrop by rememberSaveable(stateSaver = BackdropSaver) {
+        mutableStateOf(CanvasBackdropTheme.ARCHITECT)
+    }
     var activePaywallTrigger by remember { mutableStateOf<FreeTierPolicy.PaywallTrigger?>(null) }
-    var showAboutSheet by remember { mutableStateOf(false) }
+    var showAboutSheet by rememberSaveable { mutableStateOf(false) }
 
     val totalRoomsCount = remember(apartments) { apartments.sumOf { it.rooms.size } }
 
@@ -102,7 +170,10 @@ private fun FotometrApp(
     when (val screen = currentScreen) {
         is Screen.Welcome -> {
             WelcomeScreen(
-                onStart = { currentScreen = Screen.Projects }
+                onStart = {
+                    repository.markWelcomeSeen()
+                    currentScreen = Screen.Projects
+                }
             )
         }
 
@@ -161,6 +232,8 @@ private fun FotometrApp(
                 ApartmentEditorScreen(
                     apartment = apartment,
                     displayUnit = displayUnit,
+                    backdrop = canvasBackdrop,
+                    onCycleBackdrop = { canvasBackdrop = canvasBackdrop.next() },
                     isPro = billingState.isPro,
                     freeExportsRemaining = FreeTierPolicy.remainingFreeExports(billingState.isPro, freeExportsUsed),
                     canAddRoom = {
@@ -216,6 +289,8 @@ private fun FotometrApp(
                 RoomEditorScreen(
                     room = room,
                     displayUnit = displayUnit,
+                    backdrop = canvasBackdrop,
+                    onCycleBackdrop = { canvasBackdrop = canvasBackdrop.next() },
                     onUpdateRoom = { updated ->
                         repository.upsertRoom(apartment.id, updated)
                     },

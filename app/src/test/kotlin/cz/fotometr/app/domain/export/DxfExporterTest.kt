@@ -185,4 +185,19 @@ class DxfExporterTest {
             dxf.contains("0\nCIRCLE\n8\nELEMENTS\n10\n2000\n20\n-1500\n30\n0\n40\n200\n")
         )
     }
+
+    @Test
+    fun `R12 DXF transliterates Czech diacritics and superscripts to pure ASCII`() {
+        val room = rectRoom(name = "Obývák – přízemí (Ložnice)")
+        val apartment = Apartment(id = "apt-cz", name = "Řadový dům", rooms = listOf(room))
+
+        val dxf = DxfExporter.export(apartment, DxfUnit.MILLIMETERS)
+
+        assertTrue("Expected transliterated room name in DXF", dxf.contains("1\nObyvak - prizemi (Loznice)\n"))
+        assertTrue("Expected ASCII m2 instead of superscript", dxf.contains("12.00 m2") || dxf.contains("12,00 m2"))
+        assertTrue(
+            "All characters in AC1009 DXF must be 7-bit ASCII",
+            dxf.all { it.code in 0x0A..0x7E }
+        )
+    }
 }

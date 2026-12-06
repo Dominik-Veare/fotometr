@@ -125,9 +125,30 @@ dependencies {
   androidTestImplementation(libs.androidx.test.ext.junit)
   androidTestImplementation(libs.androidx.test.runner)
   androidTestImplementation(libs.androidx.test.espresso.core)
+}
 
-  // Navigation
-  implementation(libs.androidx.navigation3.ui)
-  implementation(libs.androidx.navigation3.runtime)
-  implementation(libs.androidx.lifecycle.viewmodel.navigation3)
+val verifyReleaseConfig by tasks.registering {
+  group = "verification"
+  description = "Fails release builds if signing keystore or PLAY_BILLING_PUBLIC_KEY is missing."
+  doLast {
+    val missing = mutableListOf<String>()
+    if (!hasReleaseSigning) {
+      missing += "Release signing keystore (FOTOMETR_KEYSTORE_FILE / PASSWORD / KEY_ALIAS / KEY_PASSWORD)"
+    }
+    if (playBillingPublicKey.isBlank()) {
+      missing += "PLAY_BILLING_PUBLIC_KEY (Google Play RSA license key)"
+    }
+    if (missing.isNotEmpty()) {
+      throw GradleException(
+        "Release build blocked — missing required Play Store configuration:\n - " +
+          missing.joinToString("\n - ")
+      )
+    }
+  }
+}
+
+tasks.configureEach {
+  if (name == "bundleRelease" || name == "assembleRelease") {
+    dependsOn(verifyReleaseConfig)
+  }
 }

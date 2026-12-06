@@ -25,6 +25,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -36,8 +38,12 @@ import cz.fotometr.app.domain.model.DoorSwing
 import cz.fotometr.app.domain.model.PillarShape
 import cz.fotometr.app.domain.model.Point2D
 import cz.fotometr.app.domain.model.Room
+import cz.fotometr.app.domain.model.WallElement
 import cz.fotometr.app.domain.model.WallElementType
+import cz.fotometr.app.ui.theme.CanvasBackdropColors
+import cz.fotometr.app.ui.theme.CanvasBackdropTheme
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -50,72 +56,99 @@ private data class Face3D(
     val points: List<Vec3>,
     val fillColor: Color,
     val strokeColor: Color,
-    val strokeWidth: Float = 2f,
+    val strokeWidth: Float = 1.8f,
+    /** Sorting priority layer: 0 = ground lawn, 1 = floor, 2 = walls & elements, 3 = monolithic wall tops */
+    val layer: Int = 2,
     val depthBias: Double = 0.0
 )
 
+private data class EdgeLine3D(
+    val a: Vec3,
+    val b: Vec3,
+    val color: Color,
+    val strokeWidth: Float = 2f
+)
+
+private data class Scene3D(
+    val faces: List<Face3D>,
+    val topEdges: List<EdgeLine3D> = emptyList()
+)
+
 /**
- * Interactive, read-only 3D architectural dollhouse preview of an entire [Apartment] / project
- * (all rooms positioned and rotated in world space).
+ * Interactive, read-only 3D architectural model of an entire [Apartment] / project.
  */
 @Composable
 fun Apartment3DPreview(
     apartment: Apartment,
+    backdrop: CanvasBackdropTheme = CanvasBackdropTheme.ARCHITECT,
     modifier: Modifier = Modifier
 ) {
-    val faces = remember(apartment) { buildApartmentFaces3D(apartment) }
+    val scene = remember(apartment, backdrop) { buildApartmentScene3D(apartment, backdrop) }
     val modelBounds = remember(apartment) {
         val box = RoomGeometry.apartmentBoundingBox(apartment)
         val maxCeil = apartment.rooms.maxOfOrNull { it.ceilingHeightMm } ?: 2500
-        val center = Vec3(box.centerX, maxCeil * 0.45, box.centerY)
+        val center = Vec3(box.centerX, maxCeil * 0.42, box.centerY)
         val radius = max(
             1800.0,
             sqrt(box.width * box.width + box.height * box.height + maxCeil.toDouble() * maxCeil) * 0.62
         )
         center to radius
     }
-    Interactive3DFacesViewer(
-        faces = faces,
+    Interactive3DSceneViewer(
+        scene = scene,
         modelCenter = modelBounds.first,
         modelRadius = modelBounds.second,
+        backdrop = backdrop,
         modifier = modifier
     )
 }
 
 /**
- * Interactive, read-only 3D architectural dollhouse preview of a [Room].
- * Supports 1-finger 360° orbit + pitch tilt and 2-finger pinch-to-zoom.
+ * Interactive, read-only 3D architectural model of a single [Room].
  */
 @Composable
 fun Room3DPreview(
     room: Room,
+    backdrop: CanvasBackdropTheme = CanvasBackdropTheme.ARCHITECT,
     modifier: Modifier = Modifier
 ) {
-    val faces = remember(room) { buildRoomFaces3D(room, useWorldTransform = false, drawnLinkedDoors = null) }
+    val scene = remember(room, backdrop) {
+        val faces = mutableListOf<Face3D>()
+        val topEdges = mutableListOf<EdgeLine3D>()
+        val box = RoomGeometry.boundingBox(room.vertices)
+        addGroundPlaneFaces(faces, box.minX, box.minY, box.maxX, box.maxY, backdrop)
+        val roomScene = buildRoomScene3D(room, useWorldTransform = false, drawnLinkedDoors = null, backdrop = backdrop)
+        faces.addAll(roomScene.faces)
+        topEdges.addAll(roomScene.topEdges)
+        Scene3D(faces, topEdges)
+    }
     val modelBounds = remember(room.vertices, room.ceilingHeightMm) {
         val box = RoomGeometry.boundingBox(room.vertices)
-        val center = Vec3(box.centerX, room.ceilingHeightMm * 0.45, box.centerY)
+        val center = Vec3(box.centerX, room.ceilingHeightMm * 0.42, box.centerY)
         val radius = max(
             1500.0,
             sqrt(box.width * box.width + box.height * box.height + room.ceilingHeightMm.toDouble() * room.ceilingHeightMm) * 0.6
         )
         center to radius
     }
-    Interactive3DFacesViewer(
-        faces = faces,
+    Interactive3DSceneViewer(
+        scene = scene,
         modelCenter = modelBounds.first,
         modelRadius = modelBounds.second,
+        backdrop = backdrop,
         modifier = modifier
     )
 }
 
 @Composable
-private fun Interactive3DFacesViewer(
-    faces: List<Face3D>,
+private fun Interactive3DSceneViewer(
+    scene: Scene3D,
     modelCenter: Vec3,
     modelRadius: Double,
+    backdrop: CanvasBackdropTheme,
     modifier: Modifier = Modifier
 ) {
+    val faces = scene.faces
     var yawDeg by remember { mutableFloatStateOf(38f) }
     var pitchDeg by remember { mutableFloatStateOf(32f) }
     var zoom by remember { mutableFloatStateOf(1f) }
@@ -127,13 +160,34 @@ private fun Interactive3DFacesViewer(
                 .pointerInput(Unit) {
                     detectTransformGestures { _, pan, gestureZoom, _ ->
                         if (gestureZoom != 1f) {
-                            zoom = (zoom * gestureZoom).coerceIn(0.55f, 2.6f)
+                            zoom = (zoom * gestureZoom).coerceIn(0.55f, 2.8f)
                         }
                         yawDeg = (yawDeg + pan.x * 0.35f) % 360f
-                        pitchDeg = (pitchDeg + pan.y * 0.28f).coerceIn(8f, 82f)
+                        pitchDeg = (pitchDeg + pan.y * 0.28f).coerceIn(10f, 82f)
                     }
                 }
         ) {
+            // Sky / backdrop fill
+            when (backdrop) {
+                CanvasBackdropTheme.GARDEN -> {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                CanvasBackdropColors.GardenSkyTop,
+                                CanvasBackdropColors.GardenSkyHorizon,
+                                Color(0xFFDCEFD8)
+                            )
+                        ),
+                        topLeft = Offset.Zero,
+                        size = Size(size.width, size.height)
+                    )
+                }
+                CanvasBackdropTheme.BLUEPRINT -> {
+                    drawRect(color = CanvasBackdropColors.BlueprintBg2D)
+                }
+                CanvasBackdropTheme.ARCHITECT -> Unit
+            }
+
             if (faces.isEmpty()) return@Canvas
 
             val yawRad = Math.toRadians(yawDeg.toDouble())
@@ -143,21 +197,17 @@ private fun Interactive3DFacesViewer(
             val cosP = cos(pitchRad)
             val sinP = sin(pitchRad)
 
-            val camDist = modelRadius * 2.55 / zoom
+            val camDist = modelRadius * 2.65 / zoom
             val focal = min(size.width, size.height) * 0.92
             val cx = size.width / 2f
             val cy = size.height / 2f
 
-            // Camera-space transformation: +X right, +Y up, +Z toward viewer
             fun toCamera(v: Vec3): Vec3 {
                 val dx = v.x - modelCenter.x
                 val dy = v.y - modelCenter.y
                 val dz = v.z - modelCenter.z
-
-                // Yaw around Y axis
                 val x1 = dx * cosY - dz * sinY
                 val z1 = dx * sinY + dz * cosY
-                // Pitch around X axis
                 val y2 = dy * cosP - z1 * sinP
                 val z2 = dy * sinP + z1 * cosP
                 return Vec3(x1, y2, z2)
@@ -173,16 +223,16 @@ private fun Interactive3DFacesViewer(
                 )
             }
 
-            // Painter's algorithm: sort faces farthest-to-nearest by camera Z
+            // Sort by layer first (0 ground -> 1 floors -> 2 walls & elements), then back-to-front by camera Z
             val projectedFaces = faces.mapNotNull { face ->
                 val camPts = face.points.map { toCamera(it) }
                 val avgZ = camPts.sumOf { it.z } / camPts.size + face.depthBias
                 val screenPts = camPts.mapNotNull { project(it) }
                 if (screenPts.size != face.points.size) return@mapNotNull null
 
-                // Simple directional shading based on face normal in camera space
                 var shade = 1.0f
-                if (camPts.size >= 3) {
+                // Keep Layer 3 monolithic wall tops completely uniform in shade so all corners & T-junctions fuse seamlessly!
+                if (face.layer == 2 && camPts.size >= 3) {
                     val u = Vec3(camPts[1].x - camPts[0].x, camPts[1].y - camPts[0].y, camPts[1].z - camPts[0].z)
                     val w = Vec3(camPts[2].x - camPts[0].x, camPts[2].y - camPts[0].y, camPts[2].z - camPts[0].z)
                     val nx = u.y * w.z - u.z * w.y
@@ -191,13 +241,13 @@ private fun Interactive3DFacesViewer(
                     val nLen = sqrt(nx * nx + ny * ny + nz * nz)
                     if (nLen > 1e-6) {
                         val ndotl = ((nx / nLen) * 0.25 + (ny / nLen) * 0.65 + (nz / nLen) * 0.7).coerceIn(-1.0, 1.0)
-                        shade = (0.78 + 0.22 * kotlin.math.abs(ndotl)).toFloat()
+                        shade = (0.80 + 0.20 * abs(ndotl)).toFloat()
                     }
                 }
-                Triple(avgZ, face, Pair(screenPts, shade))
-            }.sortedBy { it.first }
+                Triple(face, avgZ, Pair(screenPts, shade))
+            }.sortedWith(compareBy<Triple<Face3D, Double, Pair<List<Offset>, Float>>> { it.first.layer }.thenBy { it.second })
 
-            projectedFaces.forEach { (_, face, pair) ->
+            projectedFaces.forEach { (face, _, pair) ->
                 val (pts, shade) = pair
                 val path = Path().apply {
                     moveTo(pts[0].x, pts[0].y)
@@ -211,7 +261,23 @@ private fun Interactive3DFacesViewer(
                     alpha = face.fillColor.alpha
                 )
                 drawPath(path, color = shadedFill)
-                drawPath(path, color = face.strokeColor, style = Stroke(width = face.strokeWidth))
+                if (face.strokeWidth > 0f) {
+                    drawPath(path, color = face.strokeColor, style = Stroke(width = face.strokeWidth))
+                }
+            }
+
+            // Draw crisp clean top perimeter edge lines ONLY (never diagonal corner miter lines!)
+            scene.topEdges.forEach { edge ->
+                val sA = project(toCamera(edge.a))
+                val sB = project(toCamera(edge.b))
+                if (sA != null && sB != null) {
+                    drawLine(
+                        color = edge.color,
+                        start = sA,
+                        end = sB,
+                        strokeWidth = edge.strokeWidth
+                    )
+                }
             }
         }
 
@@ -250,40 +316,256 @@ private fun Interactive3DFacesViewer(
     }
 }
 
-private fun buildApartmentFaces3D(apartment: Apartment): List<Face3D> {
+private fun addGroundPlaneFaces(
+    faces: MutableList<Face3D>,
+    minX: Double,
+    minY: Double,
+    maxX: Double,
+    maxY: Double,
+    backdrop: CanvasBackdropTheme
+) {
+    val margin = 2400.0
+    val gx0 = minX - margin
+    val gx1 = maxX + margin
+    val gz0 = minY - margin
+    val gz1 = maxY + margin
+
+    val (groundFill, groundStroke, baseShadow) = when (backdrop) {
+        CanvasBackdropTheme.GARDEN -> Triple(
+            Color(0xFF4F8E54),
+            Color(0xFF396E3D),
+            Color(0xFF3A6B3E)
+        )
+        CanvasBackdropTheme.BLUEPRINT -> Triple(
+            Color(0xFF103250),
+            Color(0xFF1E4E79),
+            Color(0xFF0A2238)
+        )
+        CanvasBackdropTheme.ARCHITECT -> Triple(
+            Color(0xFFEDF2F7),
+            Color(0xFFCBD5E1),
+            Color(0xFFCBD5E1)
+        )
+    }
+
+    // Real 3D ground slab directly under the building (y = -25 mm)
+    faces.add(
+        Face3D(
+            points = listOf(
+                Vec3(gx0, -25.0, gz0),
+                Vec3(gx1, -25.0, gz0),
+                Vec3(gx1, -25.0, gz1),
+                Vec3(gx0, -25.0, gz1)
+            ),
+            fillColor = groundFill,
+            strokeColor = groundStroke,
+            strokeWidth = 2f,
+            layer = 0,
+            depthBias = -1000.0
+        )
+    )
+    // Subtle foundation pad right under the building footprint so it feels grounded
+    val pad = 450.0
+    faces.add(
+        Face3D(
+            points = listOf(
+                Vec3(minX - pad, -12.0, minY - pad),
+                Vec3(maxX + pad, -12.0, minY - pad),
+                Vec3(maxX + pad, -12.0, maxY + pad),
+                Vec3(minX - pad, -12.0, maxY + pad)
+            ),
+            fillColor = baseShadow,
+            strokeColor = Color.Transparent,
+            strokeWidth = 0f,
+            layer = 0,
+            depthBias = -500.0
+        )
+    )
+}
+
+private fun buildApartmentScene3D(apartment: Apartment, backdrop: CanvasBackdropTheme): Scene3D {
+    if (apartment.rooms.isEmpty()) return Scene3D(emptyList())
+    val faces = mutableListOf<Face3D>()
+    val topEdges = mutableListOf<EdgeLine3D>()
+    val box = RoomGeometry.apartmentBoundingBox(apartment)
+    addGroundPlaneFaces(faces, box.minX, box.minY, box.maxX, box.maxY, backdrop)
+
+    // Detect shared wall intervals between rooms:
+    // Only suppress the EXACT overlapping portion of each wall's outer face so exposed exterior stubs
+    // (where a wider room meets a narrower room) remain 100% solid and closed!
+    val worldVertsByRoom = apartment.rooms.map { RoomGeometry.roomWorldVertices(it) }
+    val sharedOuterIntervals = mutableMapOf<Pair<Int, Int>, MutableList<Pair<Double, Double>>>()
+
+    for (rA in apartment.rooms.indices) {
+        val vertsA = worldVertsByRoom[rA]
+        if (vertsA.size < 3) continue
+        val roomA = apartment.rooms[rA]
+        for (i in vertsA.indices) {
+            val a1 = vertsA[i]
+            val a2 = vertsA[(i + 1) % vertsA.size]
+            val lenA = RoomGeometry.distanceMm(a1, a2)
+            if (lenA < 10.0) continue
+            val nA = RoomGeometry.outwardNormal(vertsA, i)
+            val tAx = (a2.xMm - a1.xMm) / lenA
+            val tAy = (a2.yMm - a1.yMm) / lenA
+
+            for (rB in (rA + 1) until apartment.rooms.size) {
+                val vertsB = worldVertsByRoom[rB]
+                if (vertsB.size < 3) continue
+                val roomB = apartment.rooms[rB]
+                for (j in vertsB.indices) {
+                    val b1 = vertsB[j]
+                    val b2 = vertsB[(j + 1) % vertsB.size]
+                    val lenB = RoomGeometry.distanceMm(b1, b2)
+                    if (lenB < 10.0) continue
+                    val nB = RoomGeometry.outwardNormal(vertsB, j)
+                    val dot = nA.xMm * nB.xMm + nA.yMm * nB.yMm
+                    if (dot > -0.95) continue
+
+                    val gap = (b1.xMm - a1.xMm) * nA.xMm + (b1.yMm - a1.yMm) * nA.yMm
+                    val expectedGap = max(roomA.thicknessForWall(i), roomB.thicknessForWall(j)).toDouble()
+                    if (abs(gap - expectedGap) > 80.0) continue
+
+                    // Compute exact overlapping interval along wall A [0..lenA]
+                    val b1AlongA = (b1.xMm - a1.xMm) * tAx + (b1.yMm - a1.yMm) * tAy
+                    val b2AlongA = (b2.xMm - a1.xMm) * tAx + (b2.yMm - a1.yMm) * tAy
+                    val ovAStart = max(0.0, min(b1AlongA, b2AlongA))
+                    val ovAEnd = min(lenA, max(b1AlongA, b2AlongA))
+                    if (ovAEnd - ovAStart < 200.0) continue
+
+                    sharedOuterIntervals.getOrPut(rA to i) { mutableListOf() }.add(ovAStart to ovAEnd)
+
+                    // Compute exact overlapping interval along wall B [0..lenB]
+                    val tBx = (b2.xMm - b1.xMm) / lenB
+                    val tBy = (b2.yMm - b1.yMm) / lenB
+                    val a1AlongB = (a1.xMm - b1.xMm) * tBx + (a1.yMm - b1.yMm) * tBy
+                    val a2AlongB = (a2.xMm - b1.xMm) * tBx + (a2.yMm - b1.yMm) * tBy
+                    val ovBStart = max(0.0, min(a1AlongB, a2AlongB))
+                    val ovBEnd = min(lenB, max(a1AlongB, a2AlongB))
+                    if (ovBEnd - ovBStart >= 200.0) {
+                        sharedOuterIntervals.getOrPut(rB to j) { mutableListOf() }.add(ovBStart to ovBEnd)
+                    }
+                }
+            }
+        }
+    }
+
+    // Precompute mitered outer polygons for all rooms so we can clip outer top-edge lines cleanly
+    val allOuterPolys = apartment.rooms.mapIndexed { idx, room ->
+        RoomGeometry.miteredOuterVertices(worldVertsByRoom[idx], room)
+    }
+
     val drawnLinkedDoors = mutableSetOf<String>()
-    return apartment.rooms.flatMap { room ->
-        buildRoomFaces3D(room, useWorldTransform = true, drawnLinkedDoors = drawnLinkedDoors)
+    apartment.rooms.forEachIndexed { rIdx, room ->
+        val otherOuterPolys = allOuterPolys.filterIndexed { idx, _ -> idx != rIdx }
+        val wallSharedMap = sharedOuterIntervals
+            .filterKeys { it.first == rIdx }
+            .mapKeys { it.key.second }
+        val rs = buildRoomScene3D(
+            room = room,
+            useWorldTransform = true,
+            drawnLinkedDoors = drawnLinkedDoors,
+            backdrop = backdrop,
+            sharedOuterIntervalsByWall = wallSharedMap,
+            otherRoomOuterPolys = otherOuterPolys
+        )
+        faces.addAll(rs.faces)
+        topEdges.addAll(rs.topEdges)
+    }
+    return Scene3D(faces, topEdges)
+}
+
+/**
+ * Computes watertight mitered outer corners for a room polygon so walls connect seamlessly at every corner.
+ */
+private fun computeMiteredOuterVertices(verts: List<Point2D>, room: Room): List<Point2D> {
+    val n = verts.size
+    if (n < 3) return verts
+    return List(n) { i ->
+        val prevIdx = (i - 1 + n) % n
+        val nPrev = RoomGeometry.outwardNormal(verts, prevIdx)
+        val nCurr = RoomGeometry.outwardNormal(verts, i)
+        val tPrev = room.thicknessForWall(prevIdx).toDouble().coerceAtLeast(50.0)
+        val tCurr = room.thicknessForWall(i).toDouble().coerceAtLeast(50.0)
+
+        // Offset line 1 (wall prevIdx): passes through p1 with direction d1
+        val aPrev = verts[prevIdx]
+        val bPrev = verts[i]
+        val d1x = bPrev.xMm - aPrev.xMm
+        val d1y = bPrev.yMm - aPrev.yMm
+        val p1x = bPrev.xMm + nPrev.xMm * tPrev
+        val p1y = bPrev.yMm + nPrev.yMm * tPrev
+
+        // Offset line 2 (wall i): passes through p2 with direction d2
+        val aCurr = verts[i]
+        val bCurr = verts[(i + 1) % n]
+        val d2x = bCurr.xMm - aCurr.xMm
+        val d2y = bCurr.yMm - aCurr.yMm
+        val p2x = aCurr.xMm + nCurr.xMm * tCurr
+        val p2y = aCurr.yMm + nCurr.yMm * tCurr
+
+        val denom = d1x * d2y - d1y * d2x
+        if (abs(denom) > 1e-3) {
+            val s = ((p2x - p1x) * d2y - (p2y - p1y) * d2x) / denom
+            val ix = p1x + d1x * s
+            val iy = p1y + d1y * s
+            // Clamp miter extension for very acute corners
+            val dist = sqrt((ix - aCurr.xMm) * (ix - aCurr.xMm) + (iy - aCurr.yMm) * (iy - aCurr.yMm))
+            if (dist <= max(tPrev, tCurr) * 2.2) {
+                Point2D(ix, iy)
+            } else {
+                Point2D(aCurr.xMm + (nPrev.xMm * tPrev + nCurr.xMm * tCurr) * 0.5, aCurr.yMm + (nPrev.yMm * tPrev + nCurr.yMm * tCurr) * 0.5)
+            }
+        } else {
+            Point2D(aCurr.xMm + nCurr.xMm * tCurr, aCurr.yMm + nCurr.yMm * tCurr)
+        }
     }
 }
 
-private fun buildRoomFaces3D(
+private fun buildRoomScene3D(
     room: Room,
     useWorldTransform: Boolean,
-    drawnLinkedDoors: MutableSet<String>?
-): List<Face3D> {
+    drawnLinkedDoors: MutableSet<String>?,
+    backdrop: CanvasBackdropTheme,
+    sharedOuterIntervalsByWall: Map<Int, List<Pair<Double, Double>>> = emptyMap(),
+    otherRoomOuterPolys: List<List<Point2D>> = emptyList()
+): Scene3D {
     val verts = if (useWorldTransform) RoomGeometry.roomWorldVertices(room) else room.vertices
     val n = verts.size
-    if (n < 3) return emptyList()
+    if (n < 3) return Scene3D(emptyList())
 
+    val outerVerts = RoomGeometry.miteredOuterVertices(verts, room)
     val ceilH = room.ceilingHeightMm.toDouble()
     val faces = mutableListOf<Face3D>()
+    val topEdges = mutableListOf<EdgeLine3D>()
 
-    // 1. Floor polygon (slightly recessed depthBias so elements sitting on floor draw cleanly)
+    val floorColor = when (backdrop) {
+        CanvasBackdropTheme.GARDEN -> CanvasBackdropColors.GardenFloorGray
+        CanvasBackdropTheme.BLUEPRINT -> Color(0xFF1E3A5F)
+        CanvasBackdropTheme.ARCHITECT -> Color(0xFFE2E8F0)
+    }
+
+    // 1. Interior room floor slab (layer 1)
     faces.add(
         Face3D(
             points = verts.map { Vec3(it.xMm, 0.0, it.yMm) },
-            fillColor = Color(0xFFE2E8F0),
+            fillColor = floorColor,
             strokeColor = Color(0xFF64748B),
-            strokeWidth = 2.5f,
-            depthBias = -250.0
+            strokeWidth = 2f,
+            layer = 1
         )
     )
 
-    // 2. Walls + wall-mounted 3D elements
+    val wallFill = Color(0xB8CBD5E1)
+    val wallTopFill = Color(0xE094A3B8)
+    val wallStroke = Color(0xFF334155)
+
+    // 2. Extruded 3D walls with mitered corners & TRUE segmented openings for doors and windows!
     for (i in 0 until n) {
         val a = verts[i]
         val b = verts[(i + 1) % n]
+        val aOut = outerVerts[i]
+        val bOut = outerVerts[(i + 1) % n]
         val wallLen = RoomGeometry.distanceMm(a, b)
         if (wallLen < 1.0) continue
 
@@ -291,149 +573,235 @@ private fun buildRoomFaces3D(
         val uy = (b.yMm - a.yMm) / wallLen
         val outNormal = RoomGeometry.outwardNormal(verts, i)
         val inNormal = Point2D(-outNormal.xMm, -outNormal.yMm)
+        val thicknessMm = room.thicknessForWall(i).toDouble().coerceAtLeast(50.0)
 
-        // Semi-translucent architectural wall so interior & elements remain visible from any 360° angle
+        // Helper to interpolate along inner wall [0..wallLen] and outer mitered wall [0..wallLen]
+        fun innerAt(distMm: Double): Point2D {
+            val t = (distMm / wallLen).coerceIn(0.0, 1.0)
+            return Point2D(a.xMm + (b.xMm - a.xMm) * t, a.yMm + (b.yMm - a.yMm) * t)
+        }
+        fun outerAt(distMm: Double): Point2D {
+            // Keep opening jambs perpendicular to wall, while endpoints use mitered outerVerts
+            if (distMm <= 1.0) return aOut
+            if (distMm >= wallLen - 1.0) return bOut
+            val p = innerAt(distMm)
+            return Point2D(p.xMm + outNormal.xMm * thicknessMm, p.yMm + outNormal.yMm * thicknessMm)
+        }
+
+        val wallSharedIntervals = sharedOuterIntervalsByWall[i].orEmpty()
+        fun isOuterCovered(segStart: Double, segEnd: Double): Boolean {
+            val mid = (segStart + segEnd) * 0.5
+            return wallSharedIntervals.any { (s, e) -> mid >= s - 10.0 && mid <= e + 10.0 }
+        }
+        fun addSegmentedWall(segStart: Double, segEnd: Double, y0: Double, y1: Double, includeTopCap: Boolean = false) {
+            if (segEnd - segStart <= 10.0) return
+            // Split segment at shared-wall boundaries so exposed exterior stubs ARE drawn solidly!
+            val splits = mutableListOf(segStart, segEnd)
+            wallSharedIntervals.forEach { (s, e) ->
+                if (s > segStart + 10.0 && s < segEnd - 10.0) splits.add(s)
+                if (e > segStart + 10.0 && e < segEnd - 10.0) splits.add(e)
+            }
+            val ordered = splits.sorted()
+            for (k in 0 until ordered.lastIndex) {
+                val pStart = ordered[k]
+                val pEnd = ordered[k + 1]
+                if (pEnd - pStart <= 10.0) continue
+                addWallPrismSegment(
+                    faces,
+                    innerAt(pStart), innerAt(pEnd),
+                    outerAt(pStart), outerAt(pEnd),
+                    y0 = y0, y1 = y1,
+                    fillColor = wallFill, strokeColor = wallStroke,
+                    includeOuterFace = !isOuterCovered(pStart, pEnd),
+                    includeTopCap = includeTopCap
+                )
+            }
+        }
+
+        // Monolithic architectural wall top cap on layer 3 — draw for EVERY room with strokeWidth = 0f
+        // and uniform opaque color so unequal-width steps, alcoves, L-bends & T-junctions fuse into ONE seamless roof!
         faces.add(
             Face3D(
                 points = listOf(
-                    Vec3(a.xMm, 0.0, a.yMm),
-                    Vec3(b.xMm, 0.0, b.yMm),
+                    Vec3(a.xMm, ceilH, a.yMm),
                     Vec3(b.xMm, ceilH, b.yMm),
-                    Vec3(a.xMm, ceilH, a.yMm)
+                    Vec3(bOut.xMm, ceilH, bOut.yMm),
+                    Vec3(aOut.xMm, ceilH, aOut.yMm)
                 ),
-                fillColor = Color(0xCCCBD5E1),
-                strokeColor = Color(0xFF334155),
-                strokeWidth = 2.5f,
+                fillColor = Color(0xFF94A3B8),
+                strokeColor = Color.Transparent,
+                strokeWidth = 0f,
+                layer = 3,
                 depthBias = 0.0
             )
         )
-
-        // Generate simple 3D meshes for each element on this wall
-        room.wallElements.filter { it.wallIndex == i }.forEach { elem ->
-            if (drawnLinkedDoors != null && elem.type == WallElementType.DOOR && elem.linkedElementId != null) {
-                val pairKey = listOf(elem.id, elem.linkedElementId).sorted().joinToString(":")
-                if (!drawnLinkedDoors.add(pairKey)) return@forEach
+        // Always draw clean inner room top edge
+        topEdges.add(EdgeLine3D(Vec3(a.xMm, ceilH, a.yMm), Vec3(b.xMm, ceilH, b.yMm), Color(0xFF334155), 1.8f))
+        // Draw outer top edge ONLY along sub-segments outside any neighboring room's outer footprint (handles unequal-width steps!)
+        val steps = 12
+        for (k in 0 until steps) {
+            val t0 = k.toDouble() / steps
+            val t1 = (k + 1).toDouble() / steps
+            val tm = (t0 + t1) * 0.5
+            val midAlong = tm * wallLen
+            val midPt = Point2D(aOut.xMm + (bOut.xMm - aOut.xMm) * tm, aOut.yMm + (bOut.yMm - aOut.yMm) * tm)
+            val insideNeighbor = isOuterCovered(midAlong, midAlong) || otherRoomOuterPolys.any { poly -> pointInsidePoly2D(midPt, poly) }
+            if (!insideNeighbor) {
+                val p0 = Point2D(aOut.xMm + (bOut.xMm - aOut.xMm) * t0, aOut.yMm + (bOut.yMm - aOut.yMm) * t0)
+                val p1 = Point2D(aOut.xMm + (bOut.xMm - aOut.xMm) * t1, aOut.yMm + (bOut.yMm - aOut.yMm) * t1)
+                topEdges.add(EdgeLine3D(Vec3(p0.xMm, ceilH, p0.yMm), Vec3(p1.xMm, ceilH, p1.yMm), Color(0xFF1E293B), 2.0f))
             }
+        }
+
+        val wallElements = room.wallElements.filter { it.wallIndex == i }
+        val cutouts: List<WallElement> = wallElements
+            .filter { it.type == WallElementType.DOOR || it.type == WallElementType.WINDOW }
+            .sortedBy { it.offsetFromStartMm }
+
+        var cursor = 0.0
+        for (opening in cutouts) {
+            val start = opening.offsetFromStartMm.toDouble().coerceIn(cursor, wallLen)
+            val end = (opening.offsetFromStartMm + opening.widthMm).toDouble().coerceIn(start, wallLen)
+
+            // Solid full-height wall segment before this opening
+            addSegmentedWall(cursor, start, y0 = 0.0, y1 = ceilH)
+
+            val y0 = opening.elevationMm.toDouble().coerceIn(0.0, ceilH)
+            val y1 = (opening.elevationMm + opening.heightMm).toDouble().coerceIn(y0, ceilH)
+            val p0In = innerAt(start)
+            val p1In = innerAt(end)
+            val p0Out = outerAt(start)
+            val p1Out = outerAt(end)
+
+            // Sill wall (parapet) below opening (e.g., under windows)
+            if (y0 > 20.0) {
+                addSegmentedWall(start, end, y0 = 0.0, y1 = y0, includeTopCap = true)
+            }
+            // Lintel wall (nadpraží) above opening
+            if (ceilH - y1 > 20.0) {
+                addSegmentedWall(start, end, y0 = y1, y1 = ceilH)
+            }
+
+            // Left & right opening reveal jambs (so the cutout thickness is visible from any angle!)
+            val jambFill = if (opening.type == WallElementType.DOOR) Color(0xFF92400E) else Color(0xFFE2E8F0)
+            val jambStroke = if (opening.type == WallElementType.DOOR) Color(0xFF451A03) else Color(0xFF0369A1)
+            faces.add(
+                Face3D(
+                    points = listOf(
+                        Vec3(p0In.xMm, y0, p0In.yMm),
+                        Vec3(p0Out.xMm, y0, p0Out.yMm),
+                        Vec3(p0Out.xMm, y1, p0Out.yMm),
+                        Vec3(p0In.xMm, y1, p0In.yMm)
+                    ),
+                    fillColor = jambFill,
+                    strokeColor = jambStroke,
+                    strokeWidth = 2f,
+                    depthBias = 10.0
+                )
+            )
+            faces.add(
+                Face3D(
+                    points = listOf(
+                        Vec3(p1In.xMm, y0, p1In.yMm),
+                        Vec3(p1Out.xMm, y0, p1Out.yMm),
+                        Vec3(p1Out.xMm, y1, p1Out.yMm),
+                        Vec3(p1In.xMm, y1, p1In.yMm)
+                    ),
+                    fillColor = jambFill,
+                    strokeColor = jambStroke,
+                    strokeWidth = 2f,
+                    depthBias = 10.0
+                )
+            )
+
+            // Draw the door leaf OR clean window glass pane inside the true cutout!
+            if (opening.type == WallElementType.DOOR) {
+                val shouldDrawLeaf = if (drawnLinkedDoors != null && opening.linkedElementId != null) {
+                    val pairKey = listOf(opening.id, opening.linkedElementId).sorted().joinToString(":")
+                    drawnLinkedDoors.add(pairKey)
+                } else true
+
+                if (shouldDrawLeaf && opening.doorSwing != DoorSwing.SLIDING) {
+                    val isRightHinge = opening.doorSwing == DoorSwing.INWARD_RIGHT || opening.doorSwing == DoorSwing.OUTWARD_RIGHT
+                    val inward = opening.doorSwing == DoorSwing.INWARD_LEFT || opening.doorSwing == DoorSwing.INWARD_RIGHT
+                    val swingSign = if (inward) 1.0 else -1.0
+                    val hingePt = if (inward) {
+                        if (isRightHinge) p1In else p0In
+                    } else {
+                        if (isRightHinge) p1Out else p0Out
+                    }
+                    val dirAlongX = if (isRightHinge) -ux else ux
+                    val dirAlongZ = if (isRightHinge) -uy else uy
+                    val leafAngle = Math.toRadians(38.0)
+                    val leafDx = dirAlongX * cos(leafAngle) + inNormal.xMm * swingSign * sin(leafAngle)
+                    val leafDz = dirAlongZ * cos(leafAngle) + inNormal.yMm * swingSign * sin(leafAngle)
+                    val lx = hingePt.xMm + leafDx * opening.widthMm
+                    val lz = hingePt.yMm + leafDz * opening.widthMm
+                    faces.add(
+                        Face3D(
+                            points = listOf(
+                                Vec3(hingePt.xMm, y0, hingePt.yMm),
+                                Vec3(lx, y0, lz),
+                                Vec3(lx, y1, lz),
+                                Vec3(hingePt.xMm, y1, hingePt.yMm)
+                            ),
+                            fillColor = Color(0xFFD97706),
+                            strokeColor = Color(0xFF78350F),
+                            strokeWidth = 2.2f,
+                            depthBias = 35.0
+                        )
+                    )
+                }
+            } else if (opening.type == WallElementType.WINDOW) {
+                // Single crisp translucent glass pane centered inside the wall cutout
+                val mid0 = Point2D((p0In.xMm + p0Out.xMm) * 0.5, (p0In.yMm + p0Out.yMm) * 0.5)
+                val mid1 = Point2D((p1In.xMm + p1Out.xMm) * 0.5, (p1In.yMm + p1Out.yMm) * 0.5)
+                faces.add(
+                    Face3D(
+                        points = listOf(
+                            Vec3(mid0.xMm, y0, mid0.yMm),
+                            Vec3(mid1.xMm, y0, mid1.yMm),
+                            Vec3(mid1.xMm, y1, mid1.yMm),
+                            Vec3(mid0.xMm, y1, mid0.yMm)
+                        ),
+                        fillColor = Color(0x9938BDF8),
+                        strokeColor = Color(0xFF0284C7),
+                        strokeWidth = 2.5f,
+                        depthBias = 15.0
+                    )
+                )
+            }
+
+            cursor = end
+        }
+
+        // Remaining solid wall segment after the last opening
+        addSegmentedWall(cursor, wallLen, y0 = 0.0, y1 = ceilH)
+
+        // Non-cutout wall elements (radiators, niches, custom)
+        wallElements.filter { it.type != WallElementType.DOOR && it.type != WallElementType.WINDOW }.forEach { elem ->
             val off0 = elem.offsetFromStartMm.toDouble().coerceIn(0.0, wallLen)
             val off1 = (elem.offsetFromStartMm + elem.widthMm).toDouble().coerceIn(off0, wallLen)
             val y0 = elem.elevationMm.toDouble().coerceIn(0.0, ceilH)
             val y1 = (elem.elevationMm + elem.heightMm).toDouble().coerceIn(y0, ceilH)
-
-            val p0x = a.xMm + ux * off0
-            val p0z = a.yMm + uy * off0
-            val p1x = a.xMm + ux * off1
-            val p1z = a.yMm + uy * off1
-
-            // Slight inward offset (18 mm) so flat wall elements don't z-fight with the wall plane
-            val inset = 18.0
-            val ix = inNormal.xMm * inset
-            val iz = inNormal.yMm * inset
-
+            val p0 = innerAt(off0)
+            val p1 = innerAt(off1)
             when (elem.type) {
-                WallElementType.DOOR -> {
-                    // Door opening frame on wall
-                    faces.add(
-                        Face3D(
-                            points = listOf(
-                                Vec3(p0x + ix, y0, p0z + iz),
-                                Vec3(p1x + ix, y0, p1z + iz),
-                                Vec3(p1x + ix, y1, p1z + iz),
-                                Vec3(p0x + ix, y1, p0z + iz)
-                            ),
-                            fillColor = Color(0xFF92400E),
-                            strokeColor = Color(0xFF451A03),
-                            strokeWidth = 2.5f,
-                            depthBias = 40.0
-                        )
-                    )
-                    // Slightly open 3D door leaf panel (35° open) respecting left/right hinge
-                    if (elem.doorSwing != DoorSwing.SLIDING) {
-                        val isRightHinge = elem.doorSwing == DoorSwing.INWARD_RIGHT || elem.doorSwing == DoorSwing.OUTWARD_RIGHT
-                        val swingSign = if (elem.doorSwing == DoorSwing.INWARD_LEFT || elem.doorSwing == DoorSwing.INWARD_RIGHT) 1.0 else -1.0
-                        val hingeX = if (isRightHinge) p1x else p0x
-                        val hingeZ = if (isRightHinge) p1z else p0z
-                        val dirAlongX = if (isRightHinge) -ux else ux
-                        val dirAlongZ = if (isRightHinge) -uy else uy
-                        val leafAngle = Math.toRadians(35.0)
-                        val leafDx = dirAlongX * cos(leafAngle) + inNormal.xMm * swingSign * sin(leafAngle)
-                        val leafDz = dirAlongZ * cos(leafAngle) + inNormal.yMm * swingSign * sin(leafAngle)
-                        val lx = hingeX + leafDx * elem.widthMm
-                        val lz = hingeZ + leafDz * elem.widthMm
-                        faces.add(
-                            Face3D(
-                                points = listOf(
-                                    Vec3(hingeX + ix, y0, hingeZ + iz),
-                                    Vec3(lx, y0, lz),
-                                    Vec3(lx, y1, lz),
-                                    Vec3(hingeX + ix, y1, hingeZ + iz)
-                                ),
-                                fillColor = Color(0xFFD97706),
-                                strokeColor = Color(0xFF78350F),
-                                strokeWidth = 2.5f,
-                                depthBias = 60.0
-                            )
-                        )
-                    }
-                }
-
-                WallElementType.WINDOW -> {
-                    faces.add(
-                        Face3D(
-                            points = listOf(
-                                Vec3(p0x + ix, y0, p0z + iz),
-                                Vec3(p1x + ix, y0, p1z + iz),
-                                Vec3(p1x + ix, y1, p1z + iz),
-                                Vec3(p0x + ix, y1, p0z + iz)
-                            ),
-                            fillColor = Color(0xCC38BDF8),
-                            strokeColor = Color(0xFF0369A1),
-                            strokeWidth = 3f,
-                            depthBias = 45.0
-                        )
-                    )
-                }
-
-                WallElementType.RADIATOR -> {
-                    val depth = max(100, elem.depthMm).toDouble()
-                    addBoxFaces(
-                        faces = faces,
-                        p0x = p0x, p0z = p0z,
-                        p1x = p1x, p1z = p1z,
-                        normalX = inNormal.xMm, normalZ = inNormal.yMm,
-                        depth = depth,
-                        y0 = y0, y1 = y1,
-                        fillColor = Color(0xFFF59E0B),
-                        strokeColor = Color(0xFF92400E)
-                    )
-                }
-
-                WallElementType.NICHE -> {
-                    val depth = max(150, elem.depthMm).toDouble()
-                    addBoxFaces(
-                        faces = faces,
-                        p0x = p0x, p0z = p0z,
-                        p1x = p1x, p1z = p1z,
-                        normalX = outNormal.xMm, normalZ = outNormal.yMm,
-                        depth = depth,
-                        y0 = y0, y1 = y1,
-                        fillColor = Color(0xBB8B5CF6),
-                        strokeColor = Color(0xFF4C1D95)
-                    )
-                }
-
-                WallElementType.CUSTOM -> {
-                    val depth = max(80, elem.depthMm).toDouble()
-                    addBoxFaces(
-                        faces = faces,
-                        p0x = p0x, p0z = p0z,
-                        p1x = p1x, p1z = p1z,
-                        normalX = inNormal.xMm, normalZ = inNormal.yMm,
-                        depth = depth,
-                        y0 = y0, y1 = y1,
-                        fillColor = Color(0xFFA855F7),
-                        strokeColor = Color(0xFF581C87)
-                    )
-                }
+                WallElementType.RADIATOR -> addBoxFaces(
+                    faces, p0.xMm, p0.yMm, p1.xMm, p1.yMm,
+                    inNormal.xMm, inNormal.yMm, max(100, elem.depthMm).toDouble(),
+                    y0, y1, Color(0xFFF59E0B), Color(0xFF92400E)
+                )
+                WallElementType.NICHE -> addBoxFaces(
+                    faces, p0.xMm, p0.yMm, p1.xMm, p1.yMm,
+                    outNormal.xMm, outNormal.yMm, max(150, elem.depthMm).toDouble(),
+                    y0, y1, Color(0xBB8B5CF6), Color(0xFF4C1D95)
+                )
+                else -> addBoxFaces(
+                    faces, p0.xMm, p0.yMm, p1.xMm, p1.yMm,
+                    inNormal.xMm, inNormal.yMm, max(80, elem.depthMm).toDouble(),
+                    y0, y1, Color(0xFFA855F7), Color(0xFF581C87)
+                )
             }
         }
     }
@@ -484,23 +852,100 @@ private fun buildRoomFaces3D(
                     fillColor = Color(0xFF64748B),
                     strokeColor = Color(0xFF1E293B),
                     strokeWidth = 2f,
-                    depthBias = 50.0
+                    depthBias = 25.0
                 )
             )
         }
-        // Top cap of pillar
         faces.add(
             Face3D(
                 points = footprint.map { Vec3(it.xMm, ceilH, it.yMm) },
                 fillColor = Color(0xFF94A3B8),
                 strokeColor = Color(0xFF1E293B),
                 strokeWidth = 2f,
-                depthBias = 55.0
+                depthBias = 30.0
             )
         )
     }
 
-    return faces
+    return Scene3D(faces, topEdges)
+}
+
+private fun pointInsidePoly2D(pt: Point2D, poly: List<Point2D>): Boolean {
+    if (poly.size < 3) return false
+    var inside = false
+    var j = poly.lastIndex
+    for (i in poly.indices) {
+        val xi = poly[i].xMm
+        val yi = poly[i].yMm
+        val xj = poly[j].xMm
+        val yj = poly[j].yMm
+        val intersect = ((yi > pt.yMm) != (yj > pt.yMm)) &&
+            (pt.xMm < (xj - xi) * (pt.yMm - yi) / ((yj - yi).takeIf { abs(it) > 1e-9 } ?: 1e-9) + xi)
+        if (intersect) inside = !inside
+        j = i
+    }
+    return inside
+}
+
+private fun addWallPrismSegment(
+    faces: MutableList<Face3D>,
+    p0In: Point2D,
+    p1In: Point2D,
+    p0Out: Point2D,
+    p1Out: Point2D,
+    y0: Double,
+    y1: Double,
+    fillColor: Color,
+    strokeColor: Color,
+    includeOuterFace: Boolean = true,
+    includeTopCap: Boolean = false
+) {
+    // Inner face
+    faces.add(
+        Face3D(
+            points = listOf(
+                Vec3(p0In.xMm, y0, p0In.yMm),
+                Vec3(p1In.xMm, y0, p1In.yMm),
+                Vec3(p1In.xMm, y1, p1In.yMm),
+                Vec3(p0In.xMm, y1, p0In.yMm)
+            ),
+            fillColor = fillColor,
+            strokeColor = strokeColor,
+            strokeWidth = 1.6f
+        )
+    )
+    // Outer face (skipped on shared partition walls where neighbor's inner face already forms that side!)
+    if (includeOuterFace) {
+        faces.add(
+            Face3D(
+                points = listOf(
+                    Vec3(p0Out.xMm, y0, p0Out.yMm),
+                    Vec3(p1Out.xMm, y0, p1Out.yMm),
+                    Vec3(p1Out.xMm, y1, p1Out.yMm),
+                    Vec3(p0Out.xMm, y1, p0Out.yMm)
+                ),
+                fillColor = fillColor,
+                strokeColor = strokeColor,
+                strokeWidth = 1.6f
+            )
+        )
+    }
+    if (includeTopCap) {
+        faces.add(
+            Face3D(
+                points = listOf(
+                    Vec3(p0In.xMm, y1, p0In.yMm),
+                    Vec3(p1In.xMm, y1, p1In.yMm),
+                    Vec3(p1Out.xMm, y1, p1Out.yMm),
+                    Vec3(p0Out.xMm, y1, p0Out.yMm)
+                ),
+                fillColor = Color(0xFFDCE3EC),
+                strokeColor = strokeColor,
+                strokeWidth = 1.6f,
+                depthBias = 10.0
+            )
+        )
+    }
 }
 
 private fun addBoxFaces(
@@ -528,9 +973,8 @@ private fun addBoxFaces(
     val t2 = Vec3(q1x, y1, q1z)
     val t3 = Vec3(q0x, y1, q0z)
 
-    // Front, sides, top
-    faces.add(Face3D(listOf(b3, b2, t2, t3), fillColor, strokeColor, 2f, 55.0))
-    faces.add(Face3D(listOf(b0, b3, t3, t0), fillColor, strokeColor, 2f, 50.0))
-    faces.add(Face3D(listOf(b1, b2, t2, t1), fillColor, strokeColor, 2f, 50.0))
-    faces.add(Face3D(listOf(t0, t1, t2, t3), fillColor, strokeColor, 2f, 60.0))
+    faces.add(Face3D(listOf(b3, b2, t2, t3), fillColor, strokeColor, 1.8f, depthBias = 30.0))
+    faces.add(Face3D(listOf(b0, b3, t3, t0), fillColor, strokeColor, 1.8f, depthBias = 25.0))
+    faces.add(Face3D(listOf(b1, b2, t2, t1), fillColor, strokeColor, 1.8f, depthBias = 25.0))
+    faces.add(Face3D(listOf(t0, t1, t2, t3), fillColor, strokeColor, 1.8f, depthBias = 35.0))
 }

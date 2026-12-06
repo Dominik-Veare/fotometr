@@ -322,6 +322,54 @@ object RoomGeometry {
     fun roomWorldVertices(room: Room): List<Point2D> =
         room.vertices.map { roomLocalToWorld(it, room) }
 
+    /**
+     * Computes watertight mitered outer wall vertices for a room polygon (in local or world space),
+     * eliminating corner notches in both 2D and 3D rendering.
+     */
+    fun miteredOuterVertices(verts: List<Point2D>, room: Room): List<Point2D> {
+        val n = verts.size
+        if (n < 3) return verts
+        return List(n) { i ->
+            val prevIdx = (i - 1 + n) % n
+            val nPrev = outwardNormal(verts, prevIdx)
+            val nCurr = outwardNormal(verts, i)
+            val tPrev = room.thicknessForWall(prevIdx).toDouble().coerceAtLeast(50.0)
+            val tCurr = room.thicknessForWall(i).toDouble().coerceAtLeast(50.0)
+
+            val aPrev = verts[prevIdx]
+            val bPrev = verts[i]
+            val d1x = bPrev.xMm - aPrev.xMm
+            val d1y = bPrev.yMm - aPrev.yMm
+            val p1x = bPrev.xMm + nPrev.xMm * tPrev
+            val p1y = bPrev.yMm + nPrev.yMm * tPrev
+
+            val aCurr = verts[i]
+            val bCurr = verts[(i + 1) % n]
+            val d2x = bCurr.xMm - aCurr.xMm
+            val d2y = bCurr.yMm - aCurr.yMm
+            val p2x = aCurr.xMm + nCurr.xMm * tCurr
+            val p2y = aCurr.yMm + nCurr.yMm * tCurr
+
+            val denom = d1x * d2y - d1y * d2x
+            if (abs(denom) > 1e-3) {
+                val s = ((p2x - p1x) * d2y - (p2y - p1y) * d2x) / denom
+                val ix = p1x + d1x * s
+                val iy = p1y + d1y * s
+                val dist = hypot(ix - aCurr.xMm, iy - aCurr.yMm)
+                if (dist <= max(tPrev, tCurr) * 2.2) {
+                    Point2D(ix, iy)
+                } else {
+                    Point2D(
+                        aCurr.xMm + (nPrev.xMm * tPrev + nCurr.xMm * tCurr) * 0.5,
+                        aCurr.yMm + (nPrev.yMm * tPrev + nCurr.yMm * tCurr) * 0.5
+                    )
+                }
+            } else {
+                Point2D(aCurr.xMm + nCurr.xMm * tCurr, aCurr.yMm + nCurr.yMm * tCurr)
+            }
+        }
+    }
+
     fun boundingBox(points: List<Point2D>): BoundingBox {
         if (points.isEmpty()) return BoundingBox(0.0, 0.0, 0.0, 0.0)
         var minX = Double.POSITIVE_INFINITY
@@ -390,6 +438,9 @@ object RoomGeometry {
                         it.type == WallElementType.DOOR && it.wallIndex in otherVerts.indices
                     }
                     for (oDoor in otherDoors) {
+                        // Never snap to a door that is already linked to a different room/door!
+                        if (oDoor.linkedElementId != null && oDoor.linkedElementId != mDoor.id) continue
+                        if (mDoor.linkedElementId != null && mDoor.linkedElementId != oDoor.id) continue
                         val j = oDoor.wallIndex
                         val b1 = otherVerts[j]
                         val b2 = otherVerts[(j + 1) % otherVerts.size]
@@ -559,6 +610,89 @@ object RoomGeometry {
         if (a > 180.0) a -= 360.0
         if (a <= -180.0) a += 360.0
         return a
+    }
+
+    /**
+     * Returns `true` if the interior polygons of [roomA] and [roomB] overlap in world space
+     * (prevents dragging one room inside another room). Rooms merely touching across a shared wall
+     * return `false`.
+     */
+    fun roomsOverlap(roomA: Room, roomB: Room): Boolean {
+        val polyA = roomWorldVertices(roomA)
+        val polyB = roomWorldVertices(roomB)
+        if (polyA.size < 3 || polyB.size < 3) return false
+
+        // Quick bounding-box reject (shrink by 20 mm so touching faces don't trigger)
+        val boxA = boundingBox(polyA)
+        val boxB = boundingBox(polyB)
+        val tol = 20.0
+        if (boxA.maxX - tol <= boxB.minX || boxB.maxX - tol <= boxA.minX ||
+            boxA.maxY - tol <= boxB.minY || boxB.maxY - tol <= boxA.minY
+        ) {
+            return false
+        }
+
+        // Check centroid & shrunken vertices of A inside B and vice versa
+        val shrunkA = shrinkPolygonTowardCentroid(polyA, 25.0)
+        val shrunkB = shrinkPolygonTowardCentroid(polyB, 25.0)
+        if (shrunkA.any { isPointInPolygon(it, polyB) }) return true
+        if (shrunkB.any { isPointInPolygon(it, polyA) }) return true
+        if (isPointInPolygon(Point2D(boxA.centerX, boxA.centerY), polyB)) return true
+        if (isPointInPolygon(Point2D(boxB.centerX, boxB.centerY), polyA)) return true
+
+        // Check strict edge intersections of shrunken polygons (handles cross-shaped overlaps)
+        for (i in shrunkA.indices) {
+            val a1 = shrunkA[i]
+            val a2 = shrunkA[(i + 1) % shrunkA.size]
+            for (j in shrunkB.indices) {
+                val b1 = shrunkB[j]
+                val b2 = shrunkB[(j + 1) % shrunkB.size]
+                if (segmentsProperlyIntersect(a1, a2, b1, b2)) return true
+            }
+        }
+        return false
+    }
+
+    private fun shrinkPolygonTowardCentroid(poly: List<Point2D>, insetMm: Double): List<Point2D> {
+        val cx = poly.sumOf { it.xMm } / poly.size
+        val cy = poly.sumOf { it.yMm } / poly.size
+        return poly.map { p ->
+            val dx = cx - p.xMm
+            val dy = cy - p.yMm
+            val len = hypot(dx, dy)
+            if (len > insetMm * 2.0) {
+                Point2D(p.xMm + dx / len * insetMm, p.yMm + dy / len * insetMm)
+            } else {
+                p
+            }
+        }
+    }
+
+    private fun isPointInPolygon(pt: Point2D, poly: List<Point2D>): Boolean {
+        var inside = false
+        var j = poly.lastIndex
+        for (i in poly.indices) {
+            val xi = poly[i].xMm
+            val yi = poly[i].yMm
+            val xj = poly[j].xMm
+            val yj = poly[j].yMm
+            val intersect = ((yi > pt.yMm) != (yj > pt.yMm)) &&
+                (pt.xMm < (xj - xi) * (pt.yMm - yi) / ((yj - yi).takeIf { abs(it) > 1e-9 } ?: 1e-9) + xi)
+            if (intersect) inside = !inside
+            j = i
+        }
+        return inside
+    }
+
+    private fun segmentsProperlyIntersect(a1: Point2D, a2: Point2D, b1: Point2D, b2: Point2D): Boolean {
+        fun cross(o: Point2D, p: Point2D, q: Point2D) =
+            (p.xMm - o.xMm) * (q.yMm - o.yMm) - (p.yMm - o.yMm) * (q.xMm - o.xMm)
+        val d1 = cross(a1, a2, b1)
+        val d2 = cross(a1, a2, b2)
+        val d3 = cross(b1, b2, a1)
+        val d4 = cross(b1, b2, a2)
+        return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) &&
+            ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))
     }
 
     /**

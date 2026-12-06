@@ -9,25 +9,66 @@ import cz.fotometr.app.domain.model.DoorSwing
 import cz.fotometr.app.domain.model.Room
 import cz.fotometr.app.domain.model.WallElement
 import cz.fotometr.app.domain.model.WallElementType
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 class ApartmentRepository(
     internal val database: FotometrDatabase
 ) {
 
-    private val _apartments = MutableStateFlow(database.getAllApartments())
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+
+    private val _isLoaded = MutableStateFlow(false)
+    val isLoaded: StateFlow<Boolean> = _isLoaded.asStateFlow()
+
+    private val _apartments = MutableStateFlow<List<Apartment>>(emptyList())
     val apartments: StateFlow<List<Apartment>> = _apartments.asStateFlow()
 
+    private val _displayUnit = MutableStateFlow(DisplayUnit.METERS)
+    val displayUnit: StateFlow<DisplayUnit> = _displayUnit.asStateFlow()
+
+    private val _hasSeenWelcome = MutableStateFlow(false)
+    val hasSeenWelcome: StateFlow<Boolean> = _hasSeenWelcome.asStateFlow()
+
+    private val _corruptedApartmentsCount = MutableStateFlow(0)
+    val corruptedApartmentsCount: StateFlow<Int> = _corruptedApartmentsCount.asStateFlow()
+
     init {
-        if (_apartments.value.isEmpty()) {
-            createTestProject()
+        ioScope.launch {
+            val loaded = database.loadAllApartments()
+            val unit = database.getDisplayUnit()
+            val seenWelcome = database.getHasSeenWelcome()
+            synchronized(this@ApartmentRepository) {
+                _displayUnit.value = unit
+                _hasSeenWelcome.value = seenWelcome
+                _corruptedApartmentsCount.value = loaded.corruptedCount
+                if (loaded.apartments.isEmpty() && loaded.corruptedCount == 0 && _apartments.value.isEmpty()) {
+                    val seeded = buildTestProject()
+                    database.upsertApartment(seeded)
+                    _apartments.value = listOf(seeded)
+                } else if (_apartments.value.isEmpty()) {
+                    _apartments.value = loaded.apartments
+                }
+                _isLoaded.value = true
+            }
         }
     }
 
-    private val _displayUnit = MutableStateFlow(database.getDisplayUnit())
-    val displayUnit: StateFlow<DisplayUnit> = _displayUnit.asStateFlow()
+    fun dismissCorruptedWarning() {
+        _corruptedApartmentsCount.value = 0
+    }
+
+    fun markWelcomeSeen() {
+        _hasSeenWelcome.value = true
+        ioScope.launch { database.setHasSeenWelcome(true) }
+    }
 
     fun getApartment(apartmentId: String): Apartment? =
         _apartments.value.firstOrNull { it.id == apartmentId }
@@ -41,8 +82,8 @@ class ApartmentRepository(
             createdAtEpochMs = now,
             updatedAtEpochMs = now
         )
-        database.upsertApartment(apartment)
-        refreshApartments()
+        _apartments.value = listOf(apartment) + _apartments.value
+        ioScope.launch { database.upsertApartment(apartment) }
         return apartment
     }
 
@@ -52,6 +93,13 @@ class ApartmentRepository(
      */
     @Synchronized
     fun createTestProject(): Apartment {
+        val testProject = buildTestProject()
+        _apartments.value = listOf(testProject) + _apartments.value
+        ioScope.launch { database.upsertApartment(testProject) }
+        return testProject
+    }
+
+    private fun buildTestProject(): Apartment {
         val now = System.currentTimeMillis()
 
         val livingRoom = RoomGeometry.createRectangleRoom("Obývák", widthMm = 4500, heightMm = 3800, ceilingHeightMm = 2500)
@@ -136,15 +184,12 @@ class ApartmentRepository(
                 )
             )
 
-        val testProject = Apartment(
+        return Apartment(
             name = "Zkušební projekt",
             rooms = listOf(livingRoom, hallway, bedroom),
             createdAtEpochMs = now,
             updatedAtEpochMs = now
         )
-        database.upsertApartment(testProject)
-        refreshApartments()
-        return testProject
     }
 
     @Synchronized
@@ -158,8 +203,8 @@ class ApartmentRepository(
 
     @Synchronized
     fun deleteApartment(apartmentId: String) {
-        database.deleteApartment(apartmentId)
-        refreshApartments()
+        _apartments.value = _apartments.value.filterNot { it.id == apartmentId }
+        ioScope.launch { database.deleteApartment(apartmentId) }
     }
 
     @Synchronized
@@ -287,19 +332,18 @@ class ApartmentRepository(
 
     @Synchronized
     fun setDisplayUnit(unit: DisplayUnit) {
-        database.setDisplayUnit(unit)
         _displayUnit.value = unit
+        ioScope.launch { database.setDisplayUnit(unit) }
     }
 
     private fun updateApartment(apartmentId: String, transform: (Apartment) -> Apartment) {
-        val current = database.getApartment(apartmentId) ?: return
+        val currentList = _apartments.value
+        val current = currentList.firstOrNull { it.id == apartmentId } ?: return
         val updated = transform(current)
-        database.upsertApartment(updated)
-        refreshApartments()
-    }
-
-    private fun refreshApartments() {
-        _apartments.value = database.getAllApartments()
+        _apartments.value = currentList
+            .map { if (it.id == apartmentId) updated else it }
+            .sortedByDescending { it.updatedAtEpochMs }
+        ioScope.launch { database.upsertApartment(updated) }
     }
 
     companion object {

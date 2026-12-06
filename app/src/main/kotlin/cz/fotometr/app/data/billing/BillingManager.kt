@@ -116,9 +116,9 @@ class BillingManager(
             .setProductList(listOf(product))
             .build()
 
-        billingClient.queryProductDetailsAsync(params) { billingResult, productDetailsList ->
+        billingClient.queryProductDetailsAsync(params) { billingResult, queryProductDetailsResult ->
             if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
-                val details = productDetailsList.firstOrNull {
+                val details = queryProductDetailsResult.productDetailsList.firstOrNull {
                     it.productId == FreeTierPolicy.PRODUCT_ID_PRO_UNLOCK
                 }
                 proProductDetails = details

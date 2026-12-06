@@ -98,7 +98,7 @@ data class Room(
     val vertices: List<Point2D>,
     /** Ceiling height in mm (default 2500 mm = 2.50 m). */
     val ceilingHeightMm: Int = 2500,
-    /** Per-wall thickness in mm (indexed by wallIndex; defaults to 150 mm if absent). */
+    /** Per-wall thickness in mm (indexed by wallIndex; defaults to 400 mm nosná zeď if absent). */
     val wallThicknessMm: Map<Int, Int> = emptyMap(),
     val wallElements: List<WallElement> = emptyList(),
     val interiorElements: List<InteriorElement> = emptyList(),
@@ -110,7 +110,7 @@ data class Room(
     fun thicknessForWall(wallIndex: Int): Int = wallThicknessMm[wallIndex] ?: DEFAULT_WALL_THICKNESS_MM
 
     companion object {
-        const val DEFAULT_WALL_THICKNESS_MM = 150
+        const val DEFAULT_WALL_THICKNESS_MM = 400
     }
 }
 
