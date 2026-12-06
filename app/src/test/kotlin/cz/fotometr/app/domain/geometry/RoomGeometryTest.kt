@@ -211,17 +211,19 @@ class RoomGeometryTest {
             widthMm = 800,
             heightMm = 1970
         )
-        // Placed ~200 mm to the right of Room A and 250 mm off in Y relative to door A
+        // Placed ~200 mm to the right of Room A, slightly crooked (11°), and off in Y
         val roomB = RoomGeometry.createRectangleRoom("Chodba", widthMm = 2000, heightMm = 3000)
-            .copy(wallElements = listOf(doorB), offsetXMm = 4200.0, offsetYMm = 300.0)
+            .copy(wallElements = listOf(doorB), offsetXMm = 4200.0, offsetYMm = 300.0, rotationDeg = 11.0)
 
         val snap = RoomGeometry.snapRoomToApartment(roomB, listOf(roomA))
         assertTrue(snap.snapped)
-        assertTrue(snap.doorMatch != null)
-        assertEquals("door-b", snap.doorMatch!!.movingElementId)
-        assertEquals("door-a", snap.doorMatch!!.targetElementId)
-        assertEquals(4150.0, snap.offsetXMm, 1e-6) // exact 150 mm shared wall
-        assertEquals(500.0, snap.offsetYMm, 1e-6)  // door B center (1000 + 500 = 1500) aligns with door A (1500)
+        val match = snap.doorMatch
+        assertTrue(match != null)
+        assertEquals("door-b", match!!.movingElementId)
+        assertEquals("door-a", match.targetElementId)
+        assertEquals(0.0, snap.rotationDeg!!, 1e-4)  // crooked 11° room snapped rigidly straight to 0°
+        assertEquals(4150.0, snap.offsetXMm, 1e-4)   // exact 150 mm shared wall
+        assertEquals(500.0, snap.offsetYMm, 1e-4)    // door B center aligns dead-on with door A center
     }
 
     @Test

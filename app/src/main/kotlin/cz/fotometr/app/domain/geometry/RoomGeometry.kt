@@ -41,7 +41,8 @@ data class SnapResult(
     val offsetXMm: Double,
     val offsetYMm: Double,
     val snapped: Boolean,
-    val doorMatch: DoorSnapMatch? = null
+    val doorMatch: DoorSnapMatch? = null,
+    val rotationDeg: Double? = null
 )
 
 data class VertexSnapResult(
@@ -336,12 +337,15 @@ object RoomGeometry {
             return SnapResult(movingRoom.offsetXMm, movingRoom.offsetYMm, snapped = false)
         }
 
-        // Priority 1: Door-to-door magnetic snap (generous 450 mm tangential tolerance, 330 mm gap tolerance)
-        val doorGapTol = snapThresholdMm * 1.5
-        val doorTanTol = 450.0
+        // Priority 1: Door-to-door magnetic snap with rigid angle alignment (±25°)
+        // Never bends any wall — rigidly rotates the moving room so the two door walls become 100% parallel.
+        val doorGapTol = snapThresholdMm * 1.7
+        val doorTanTol = 500.0
+        val doorAngleTolDeg = 25.0
         var bestDoorScore = Double.POSITIVE_INFINITY
         var bestDoorShiftX = 0.0
         var bestDoorShiftY = 0.0
+        var bestDoorRotDeg = movingRoom.rotationDeg
         var bestDoorMatch: DoorSnapMatch? = null
 
         val movingDoors = movingRoom.wallElements.filter {
@@ -350,17 +354,13 @@ object RoomGeometry {
         if (movingDoors.isNotEmpty()) {
             for (mDoor in movingDoors) {
                 val i = mDoor.wallIndex
-                val a1 = movingVerts[i]
-                val a2 = movingVerts[(i + 1) % movingVerts.size]
-                val len1 = distanceMm(a1, a2)
-                if (len1 < EPS) continue
+                val a1Raw = movingVerts[i]
+                val a2Raw = movingVerts[(i + 1) % movingVerts.size]
+                if (distanceMm(a1Raw, a2Raw) < EPS) continue
 
-                val n1 = outwardNormal(movingVerts, i)
-                val t1x = (a2.xMm - a1.xMm) / len1
-                val t1y = (a2.yMm - a1.yMm) / len1
+                val n1Raw = outwardNormal(movingVerts, i)
+                val ang1Deg = Math.toDegrees(atan2(n1Raw.yMm, n1Raw.xMm))
                 val thick1 = movingRoom.thicknessForWall(i)
-                val mCenterDist = mDoor.offsetFromStartMm + mDoor.widthMm / 2.0
-                val mCenter = Point2D(a1.xMm + t1x * mCenterDist, a1.yMm + t1y * mCenterDist)
 
                 for (other in otherRooms) {
                     val otherVerts = roomWorldVertices(other)
@@ -376,8 +376,24 @@ object RoomGeometry {
                         if (len2 < EPS) continue
 
                         val n2 = outwardNormal(otherVerts, j)
-                        val normalDot = n1.xMm * n2.xMm + n1.yMm * n2.yMm
-                        if (normalDot > -0.95) continue
+                        val ang2Deg = Math.toDegrees(atan2(n2.yMm, n2.xMm))
+                        // Moving wall's outward normal must oppose other wall's outward normal (ang2 + 180°)
+                        val rotDelta = normalizeSignedDegrees((ang2Deg + 180.0) - ang1Deg)
+                        if (abs(rotDelta) > doorAngleTolDeg) continue
+
+                        val candidateRotDeg = ((movingRoom.rotationDeg + rotDelta) % 360.0 + 360.0) % 360.0
+                        val rotatedRoom = movingRoom.copy(rotationDeg = candidateRotDeg)
+                        val rotVerts = roomWorldVertices(rotatedRoom)
+                        val a1 = rotVerts[i]
+                        val a2 = rotVerts[(i + 1) % rotVerts.size]
+                        val len1 = distanceMm(a1, a2)
+                        if (len1 < EPS) continue
+
+                        val n1 = outwardNormal(rotVerts, i)
+                        val t1x = (a2.xMm - a1.xMm) / len1
+                        val t1y = (a2.yMm - a1.yMm) / len1
+                        val mCenterDist = mDoor.offsetFromStartMm + mDoor.widthMm / 2.0
+                        val mCenter = Point2D(a1.xMm + t1x * mCenterDist, a1.yMm + t1y * mCenterDist)
 
                         val t2x = (b2.xMm - b1.xMm) / len2
                         val t2y = (b2.yMm - b1.yMm) / len2
@@ -390,11 +406,12 @@ object RoomGeometry {
                         val tanDelta = (oCenter.xMm - mCenter.xMm) * t1x + (oCenter.yMm - mCenter.yMm) * t1y
 
                         if (abs(gapDelta) <= doorGapTol && abs(tanDelta) <= doorTanTol) {
-                            val score = hypot(gapDelta, tanDelta)
+                            val score = hypot(gapDelta, tanDelta) + abs(rotDelta) * 2.0
                             if (score < bestDoorScore) {
                                 bestDoorScore = score
                                 bestDoorShiftX = n1.xMm * gapDelta + t1x * tanDelta
                                 bestDoorShiftY = n1.yMm * gapDelta + t1y * tanDelta
+                                bestDoorRotDeg = candidateRotDeg
                                 bestDoorMatch = DoorSnapMatch(
                                     movingElementId = mDoor.id,
                                     targetRoomId = other.id,
@@ -412,7 +429,8 @@ object RoomGeometry {
                 offsetXMm = movingRoom.offsetXMm + bestDoorShiftX,
                 offsetYMm = movingRoom.offsetYMm + bestDoorShiftY,
                 snapped = true,
-                doorMatch = bestDoorMatch
+                doorMatch = bestDoorMatch,
+                rotationDeg = bestDoorRotDeg
             )
         }
 
@@ -502,11 +520,24 @@ object RoomGeometry {
             SnapResult(
                 offsetXMm = movingRoom.offsetXMm + bestShiftX,
                 offsetYMm = movingRoom.offsetYMm + bestShiftY,
-                snapped = true
+                snapped = true,
+                rotationDeg = movingRoom.rotationDeg
             )
         } else {
-            SnapResult(movingRoom.offsetXMm, movingRoom.offsetYMm, snapped = false)
+            SnapResult(
+                movingRoom.offsetXMm,
+                movingRoom.offsetYMm,
+                snapped = false,
+                rotationDeg = movingRoom.rotationDeg
+            )
         }
+    }
+
+    private fun normalizeSignedDegrees(deg: Double): Double {
+        var a = deg % 360.0
+        if (a > 180.0) a -= 360.0
+        if (a <= -180.0) a += 360.0
+        return a
     }
 
     /**

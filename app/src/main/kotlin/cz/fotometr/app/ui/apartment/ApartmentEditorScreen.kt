@@ -108,10 +108,11 @@ fun ApartmentEditorScreen(
     var showSharedDoorsSheet by remember { mutableStateOf(false) }
     var snapStatusBanner by remember { mutableStateOf<String?>(null) }
 
-    // Camera pan/zoom state (mm -> px)
+    // Camera pan/zoom/rotation state (mm -> px)
     var userZoom by remember { mutableFloatStateOf(1f) }
     var userPanX by remember { mutableFloatStateOf(0f) }
     var userPanY by remember { mutableFloatStateOf(0f) }
+    var apartmentViewRotationDeg by remember { mutableFloatStateOf(0f) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
 
     val selectedRoom = apartment.rooms.firstOrNull { it.id == selectedRoomId }
@@ -119,19 +120,31 @@ fun ApartmentEditorScreen(
         apartment.rooms.sumOf { RoomGeometry.netFloorAreaSqM(it) }
     }
 
-    fun computeBaseTransform(size: IntSize): Triple<Float, Float, Float> {
-        if (size.width == 0 || size.height == 0 || apartment.rooms.isEmpty()) {
-            return Triple(0.05f * userZoom, size.width / 2f + userPanX, size.height / 2f + userPanY)
+    fun computeViewTransform(size: IntSize, apt: Apartment): ApartmentViewTransform {
+        if (size.width == 0 || size.height == 0 || apt.rooms.isEmpty()) {
+            return ApartmentViewTransform(
+                scale = 0.05f * userZoom,
+                centerWorldX = 0f,
+                centerWorldY = 0f,
+                screenCenterX = size.width / 2f + userPanX,
+                screenCenterY = size.height / 2f + userPanY,
+                rotationDeg = apartmentViewRotationDeg
+            )
         }
-        val box = RoomGeometry.apartmentBoundingBox(apartment)
-        val pad = 120f
+        val box = RoomGeometry.apartmentBoundingBox(apt)
+        val pad = 160f
         val availW = max(1f, size.width - pad * 2f)
         val availH = max(1f, size.height - pad * 2f)
         val baseScale = min(availW / max(1000.0, box.width).toFloat(), availH / max(1000.0, box.height).toFloat())
         val scale = (baseScale * userZoom).coerceIn(0.01f, 0.5f)
-        val ox = size.width / 2f - box.centerX.toFloat() * scale + userPanX
-        val oy = size.height / 2f - box.centerY.toFloat() * scale + userPanY
-        return Triple(scale, ox, oy)
+        return ApartmentViewTransform(
+            scale = scale,
+            centerWorldX = box.centerX.toFloat(),
+            centerWorldY = box.centerY.toFloat(),
+            screenCenterX = size.width / 2f + userPanX,
+            screenCenterY = size.height / 2f + userPanY,
+            rotationDeg = apartmentViewRotationDeg
+        )
     }
 
     Scaffold(
@@ -169,6 +182,7 @@ fun ApartmentEditorScreen(
                             userZoom = 1f
                             userPanX = 0f
                             userPanY = 0f
+                            apartmentViewRotationDeg = 0f
                         },
                         modifier = Modifier.size(48.dp)
                     ) {
@@ -322,20 +336,18 @@ fun ApartmentEditorScreen(
                         .pointerInput(Unit) {
                             detectTapGestures(
                                 onTap = { tapOffset ->
-                                    val (scale, ox, oy) = computeBaseTransform(size)
-                                    val worldX = (tapOffset.x - ox) / scale
-                                    val worldY = (tapOffset.y - oy) / scale
+                                    val transform = computeViewTransform(size, latestApartment)
+                                    val worldPt = transform.screenToWorld(tapOffset)
                                     val tapped = latestApartment.rooms.lastOrNull { room ->
-                                        pointInPolygon(Point2D(worldX.toDouble(), worldY.toDouble()), RoomGeometry.roomWorldVertices(room))
+                                        pointInPolygon(worldPt, RoomGeometry.roomWorldVertices(room))
                                     }
                                     selectedRoomId = tapped?.id
                                 },
                                 onDoubleTap = { tapOffset ->
-                                    val (scale, ox, oy) = computeBaseTransform(size)
-                                    val worldX = (tapOffset.x - ox) / scale
-                                    val worldY = (tapOffset.y - oy) / scale
+                                    val transform = computeViewTransform(size, latestApartment)
+                                    val worldPt = transform.screenToWorld(tapOffset)
                                     val tapped = latestApartment.rooms.lastOrNull { room ->
-                                        pointInPolygon(Point2D(worldX.toDouble(), worldY.toDouble()), RoomGeometry.roomWorldVertices(room))
+                                        pointInPolygon(worldPt, RoomGeometry.roomWorldVertices(room))
                                     }
                                     if (tapped != null) {
                                         latestOnOpenRoom(tapped.id)
@@ -344,40 +356,73 @@ fun ApartmentEditorScreen(
                             )
                         }
                         .pointerInput(Unit) {
-                            detectTransformGestures { _, pan, zoom, rotation ->
-                                if (latestSelectedRoomId != null && kotlin.math.abs(rotation) > 0.25f) {
-                                    val moving = latestApartment.rooms.firstOrNull { it.id == latestSelectedRoomId } ?: return@detectTransformGestures
-                                    val newRot = ((moving.rotationDeg + rotation) % 360.0 + 360.0) % 360.0
-                                    latestOnUpdateTransform(
-                                        moving.id,
-                                        moving.offsetXMm,
-                                        moving.offsetYMm,
-                                        newRot
+                            detectTransformGestures { centroid, pan, zoom, rotation ->
+                                val apt = latestApartment
+                                val transform = computeViewTransform(size, apt)
+                                val selected = apt.rooms.firstOrNull { it.id == latestSelectedRoomId }
+                                val isMultiTouchTransform = zoom != 1f || kotlin.math.abs(rotation) > 0.1f
+
+                                val centroidWorld = transform.screenToWorld(centroid)
+                                val centroidOnSelected = selected != null && run {
+                                    val verts = RoomGeometry.roomWorldVertices(selected)
+                                    if (pointInPolygon(centroidWorld, verts)) {
+                                        true
+                                    } else {
+                                        val b = RoomGeometry.boundingBox(verts)
+                                        val marginMm = 450.0
+                                        centroidWorld.xMm in (b.minX - marginMm)..(b.maxX + marginMm) &&
+                                            centroidWorld.yMm in (b.minY - marginMm)..(b.maxY + marginMm)
+                                    }
+                                }
+
+                                if (isMultiTouchTransform) {
+                                    if (selected != null && centroidOnSelected) {
+                                        // 2 fingers ON selected room: zoom view + rotate selected room
+                                        if (zoom != 1f) {
+                                            userZoom = (userZoom * zoom).coerceIn(0.35f, 4f)
+                                        }
+                                        if (kotlin.math.abs(rotation) > 0.1f) {
+                                            val newRot = ((selected.rotationDeg + rotation) % 360.0 + 360.0) % 360.0
+                                            latestOnUpdateTransform(
+                                                selected.id,
+                                                selected.offsetXMm,
+                                                selected.offsetYMm,
+                                                newRot
+                                            )
+                                        }
+                                    } else {
+                                        // 2 fingers OUTSIDE selected room (or no selection): zoom, pan & rotate ALL rooms together
+                                        if (zoom != 1f) {
+                                            userZoom = (userZoom * zoom).coerceIn(0.35f, 4f)
+                                        }
+                                        if (kotlin.math.abs(rotation) > 0.1f) {
+                                            apartmentViewRotationDeg = (apartmentViewRotationDeg + rotation) % 360f
+                                        }
+                                        userPanX += pan.x
+                                        userPanY += pan.y
+                                    }
+                                } else if (selected != null) {
+                                    // 1-finger drag: move selected room with rigid door-to-door / wall-to-wall snap
+                                    val worldDelta = transform.screenDeltaToWorld(pan)
+                                    val candidate = selected.copy(
+                                        offsetXMm = selected.offsetXMm + worldDelta.xMm,
+                                        offsetYMm = selected.offsetYMm + worldDelta.yMm
                                     )
-                                } else if (zoom != 1f) {
-                                    userZoom = (userZoom * zoom).coerceIn(0.4f, 4f)
-                                } else if (latestSelectedRoomId != null) {
-                                    val moving = latestApartment.rooms.firstOrNull { it.id == latestSelectedRoomId } ?: return@detectTransformGestures
-                                    val (scale, _, _) = computeBaseTransform(size)
-                                    val candidate = moving.copy(
-                                        offsetXMm = moving.offsetXMm + pan.x / scale,
-                                        offsetYMm = moving.offsetYMm + pan.y / scale
-                                    )
-                                    val others = latestApartment.rooms.filterNot { it.id == moving.id }
+                                    val others = apt.rooms.filterNot { it.id == selected.id }
                                     val snapped = RoomGeometry.snapRoomToApartment(candidate, others)
                                     latestOnUpdateTransform(
-                                        moving.id,
+                                        selected.id,
                                         snapped.offsetXMm,
                                         snapped.offsetYMm,
-                                        moving.rotationDeg
+                                        snapped.rotationDeg ?: selected.rotationDeg
                                     )
                                     val dm = snapped.doorMatch
                                     if (dm != null) {
-                                        val alreadyLinked = moving.wallElements.any {
+                                        val alreadyLinked = selected.wallElements.any {
                                             it.id == dm.movingElementId && it.linkedElementId == dm.targetElementId
                                         }
                                         if (!alreadyLinked) {
-                                            latestOnLinkDoors(moving.id, dm.movingElementId, dm.targetRoomId, dm.targetElementId)
+                                            latestOnLinkDoors(selected.id, dm.movingElementId, dm.targetRoomId, dm.targetElementId)
                                         }
                                         snapStatusBanner = "Dveře napojeny • Společná zeď"
                                     } else {
@@ -391,8 +436,10 @@ fun ApartmentEditorScreen(
                         }
                 ) {
                     canvasSize = IntSize(size.width.toInt(), size.height.toInt())
-                    val (scale, ox, oy) = computeBaseTransform(canvasSize)
-                    fun toScreen(p: Point2D) = Offset(p.xMm.toFloat() * scale + ox, p.yMm.toFloat() * scale + oy)
+                    val transform = computeViewTransform(canvasSize, apartment)
+                    val scale = transform.scale
+                    fun toScreen(p: Point2D) = transform.worldToScreen(p)
+                    fun screenDir(dx: Double, dy: Double) = transform.worldDirToScreen(dx, dy)
 
                     val roomNamePaint = Paint().apply {
                         isAntiAlias = true
@@ -479,8 +526,9 @@ fun ApartmentEditorScreen(
                                         )
                                         drawLine(color = doorColor, start = sp1, end = toScreen(leafEnd), strokeWidth = 3f)
                                         val rPx = elem.widthMm * scale
-                                        val startDeg = Math.toDegrees(atan2(p2.yMm - p1.yMm, p2.xMm - p1.xMm)).toFloat()
-                                        val leafDeg = Math.toDegrees(atan2(leafEnd.yMm - p1.yMm, leafEnd.xMm - p1.xMm)).toFloat()
+                                        val sLeaf = toScreen(leafEnd)
+                                        val startDeg = Math.toDegrees(atan2((sp2.y - sp1.y).toDouble(), (sp2.x - sp1.x).toDouble())).toFloat()
+                                        val leafDeg = Math.toDegrees(atan2((sLeaf.y - sp1.y).toDouble(), (sLeaf.x - sp1.x).toDouble())).toFloat()
                                         var sweep = leafDeg - startDeg
                                         while (sweep > 180f) sweep -= 360f
                                         while (sweep < -180f) sweep += 360f
@@ -507,27 +555,22 @@ fun ApartmentEditorScreen(
                                 }
                             }
 
-                            if (showDimensions) {
-                                val midX = (sa.x + sb.x) / 2f + normal.xMm.toFloat() * 18.dp.toPx()
-                                val midY = (sa.y + sb.y) / 2f + normal.yMm.toFloat() * 18.dp.toPx()
+                            // Show individual wall dimensions ONLY for the selected (blue) room to keep apartment view clean
+                            if (showDimensions && isSelected) {
+                                val sn = screenDir(normal.xMm, normal.yMm)
+                                val midX = (sa.x + sb.x) / 2f + sn.x * 20.dp.toPx()
+                                val midY = (sa.y + sb.y) / 2f + sn.y * 20.dp.toPx()
                                 val label = RoomGeometry.formatLength(wallLen, displayUnit)
                                 val tw = dimPaint.measureText(label)
                                 val pillW = tw + 12.dp.toPx()
                                 val pillH = 22.dp.toPx()
                                 drawRoundRect(
-                                    color = surfaceColor.copy(alpha = 0.95f),
+                                    color = primaryColor,
                                     topLeft = Offset(midX - pillW / 2f, midY - pillH / 2f),
                                     size = Size(pillW, pillH),
                                     cornerRadius = androidx.compose.ui.geometry.CornerRadius(pillH / 2f, pillH / 2f)
                                 )
-                                drawRoundRect(
-                                    color = outlineColor,
-                                    topLeft = Offset(midX - pillW / 2f, midY - pillH / 2f),
-                                    size = Size(pillW, pillH),
-                                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(pillH / 2f, pillH / 2f),
-                                    style = Stroke(width = 1.2.dp.toPx())
-                                )
-                                dimPaint.color = onSurfaceColor.toArgb()
+                                dimPaint.color = android.graphics.Color.WHITE
                                 val baseline = midY - (dimPaint.descent() + dimPaint.ascent()) / 2f
                                 drawContext.canvas.nativeCanvas.drawText(label, midX, baseline, dimPaint)
                             }
@@ -574,6 +617,65 @@ fun ApartmentEditorScreen(
                         val ceilStr = "v = ${RoomGeometry.formatLength(room.ceilingHeightMm.toDouble(), displayUnit)}"
                         drawContext.canvas.nativeCanvas.drawText(room.name, center.x, center.y - 6f, roomNamePaint)
                         drawContext.canvas.nativeCanvas.drawText("$areaStr • $ceilStr", center.x, center.y + 22f, roomMetaPaint)
+                    }
+
+                    // Overall apartment bounding dimensions (total width & total length)
+                    if (showDimensions && apartment.rooms.isNotEmpty()) {
+                        val aptBox = RoomGeometry.apartmentBoundingBox(apartment)
+                        if (aptBox.width > 10.0 && aptBox.height > 10.0) {
+                            val topLeftW = Point2D(aptBox.minX, aptBox.minY)
+                            val topRightW = Point2D(aptBox.maxX, aptBox.minY)
+                            val bottomLeftW = Point2D(aptBox.minX, aptBox.maxY)
+
+                            val sTL = toScreen(topLeftW)
+                            val sTR = toScreen(topRightW)
+                            val sBL = toScreen(bottomLeftW)
+
+                            val upDir = screenDir(0.0, -1.0)
+                            val leftDir = screenDir(-1.0, 0.0)
+                            val dimOffset = 34.dp.toPx()
+                            val extStart = 10.dp.toPx()
+                            val extOver = 6.dp.toPx()
+                            val tick = 4.dp.toPx()
+
+                            // 1) Top overall width dimension
+                            val wA = Offset(sTL.x + upDir.x * dimOffset, sTL.y + upDir.y * dimOffset)
+                            val wB = Offset(sTR.x + upDir.x * dimOffset, sTR.y + upDir.y * dimOffset)
+                            drawLine(outlineColor.copy(alpha = 0.6f), Offset(sTL.x + upDir.x * extStart, sTL.y + upDir.y * extStart), Offset(wA.x + upDir.x * extOver, wA.y + upDir.y * extOver), strokeWidth = 1.dp.toPx())
+                            drawLine(outlineColor.copy(alpha = 0.6f), Offset(sTR.x + upDir.x * extStart, sTR.y + upDir.y * extStart), Offset(wB.x + upDir.x * extOver, wB.y + upDir.y * extOver), strokeWidth = 1.dp.toPx())
+                            drawLine(outlineColor, wA, wB, strokeWidth = 1.6.dp.toPx())
+                            drawLine(outlineColor, Offset(wA.x - tick, wA.y - tick), Offset(wA.x + tick, wA.y + tick), strokeWidth = 2.dp.toPx())
+                            drawLine(outlineColor, Offset(wB.x - tick, wB.y - tick), Offset(wB.x + tick, wB.y + tick), strokeWidth = 2.dp.toPx())
+
+                            val wLabel = RoomGeometry.formatLength(aptBox.width, displayUnit)
+                            val wPillW = dimPaint.measureText(wLabel) + 16.dp.toPx()
+                            val wPillH = 24.dp.toPx()
+                            val wMidX = (wA.x + wB.x) / 2f
+                            val wMidY = (wA.y + wB.y) / 2f
+                            drawRoundRect(surfaceColor, Offset(wMidX - wPillW / 2f, wMidY - wPillH / 2f), Size(wPillW, wPillH), androidx.compose.ui.geometry.CornerRadius(wPillH / 2f, wPillH / 2f))
+                            drawRoundRect(outlineColor, Offset(wMidX - wPillW / 2f, wMidY - wPillH / 2f), Size(wPillW, wPillH), androidx.compose.ui.geometry.CornerRadius(wPillH / 2f, wPillH / 2f), style = Stroke(1.3.dp.toPx()))
+                            dimPaint.color = onSurfaceColor.toArgb()
+                            drawContext.canvas.nativeCanvas.drawText(wLabel, wMidX, wMidY - (dimPaint.descent() + dimPaint.ascent()) / 2f, dimPaint)
+
+                            // 2) Left overall length dimension
+                            val hA = Offset(sTL.x + leftDir.x * dimOffset, sTL.y + leftDir.y * dimOffset)
+                            val hB = Offset(sBL.x + leftDir.x * dimOffset, sBL.y + leftDir.y * dimOffset)
+                            drawLine(outlineColor.copy(alpha = 0.6f), Offset(sTL.x + leftDir.x * extStart, sTL.y + leftDir.y * extStart), Offset(hA.x + leftDir.x * extOver, hA.y + leftDir.y * extOver), strokeWidth = 1.dp.toPx())
+                            drawLine(outlineColor.copy(alpha = 0.6f), Offset(sBL.x + leftDir.x * extStart, sBL.y + leftDir.y * extStart), Offset(hB.x + leftDir.x * extOver, hB.y + leftDir.y * extOver), strokeWidth = 1.dp.toPx())
+                            drawLine(outlineColor, hA, hB, strokeWidth = 1.6.dp.toPx())
+                            drawLine(outlineColor, Offset(hA.x - tick, hA.y - tick), Offset(hA.x + tick, hA.y + tick), strokeWidth = 2.dp.toPx())
+                            drawLine(outlineColor, Offset(hB.x - tick, hB.y - tick), Offset(hB.x + tick, hB.y + tick), strokeWidth = 2.dp.toPx())
+
+                            val hLabel = RoomGeometry.formatLength(aptBox.height, displayUnit)
+                            val hPillW = dimPaint.measureText(hLabel) + 16.dp.toPx()
+                            val hPillH = 24.dp.toPx()
+                            val hMidX = (hA.x + hB.x) / 2f
+                            val hMidY = (hA.y + hB.y) / 2f
+                            drawRoundRect(surfaceColor, Offset(hMidX - hPillW / 2f, hMidY - hPillH / 2f), Size(hPillW, hPillH), androidx.compose.ui.geometry.CornerRadius(hPillH / 2f, hPillH / 2f))
+                            drawRoundRect(outlineColor, Offset(hMidX - hPillW / 2f, hMidY - hPillH / 2f), Size(hPillW, hPillH), androidx.compose.ui.geometry.CornerRadius(hPillH / 2f, hPillH / 2f), style = Stroke(1.3.dp.toPx()))
+                            dimPaint.color = onSurfaceColor.toArgb()
+                            drawContext.canvas.nativeCanvas.drawText(hLabel, hMidX, hMidY - (dimPaint.descent() + dimPaint.ascent()) / 2f, dimPaint)
+                        }
                     }
                 }
 
@@ -829,6 +931,47 @@ private fun SharedDoorsBottomSheet(
             }
             Spacer(Modifier.height(12.dp))
         }
+    }
+}
+
+private data class ApartmentViewTransform(
+    val scale: Float,
+    val centerWorldX: Float,
+    val centerWorldY: Float,
+    val screenCenterX: Float,
+    val screenCenterY: Float,
+    val rotationDeg: Float
+) {
+    private val rad = Math.toRadians(rotationDeg.toDouble())
+    private val cosR = kotlin.math.cos(rad).toFloat()
+    private val sinR = kotlin.math.sin(rad).toFloat()
+
+    fun worldToScreen(p: Point2D): Offset {
+        val dx = (p.xMm.toFloat() - centerWorldX) * scale
+        val dy = (p.yMm.toFloat() - centerWorldY) * scale
+        val rx = dx * cosR - dy * sinR
+        val ry = dx * sinR + dy * cosR
+        return Offset(screenCenterX + rx, screenCenterY + ry)
+    }
+
+    fun screenToWorld(s: Offset): Point2D {
+        val sx = s.x - screenCenterX
+        val sy = s.y - screenCenterY
+        val wx = (sx * cosR + sy * sinR) / scale + centerWorldX
+        val wy = (-sx * sinR + sy * cosR) / scale + centerWorldY
+        return Point2D(wx.toDouble(), wy.toDouble())
+    }
+
+    fun screenDeltaToWorld(delta: Offset): Point2D {
+        val wx = (delta.x * cosR + delta.y * sinR) / scale
+        val wy = (-delta.x * sinR + delta.y * cosR) / scale
+        return Point2D(wx.toDouble(), wy.toDouble())
+    }
+
+    fun worldDirToScreen(ux: Double, uy: Double): Offset {
+        val rx = (ux * cosR - uy * sinR).toFloat()
+        val ry = (ux * sinR + uy * cosR).toFloat()
+        return Offset(rx, ry)
     }
 }
 
