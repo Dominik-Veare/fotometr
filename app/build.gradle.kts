@@ -18,7 +18,7 @@ fun secretProp(key: String, envKey: String = key): String =
 
 val playBillingPublicKey = secretProp("PLAY_BILLING_PUBLIC_KEY", "FOTOMETR_PLAY_BILLING_PUBLIC_KEY")
 val privacyPolicyUrl = secretProp("PRIVACY_POLICY_URL", "FOTOMETR_PRIVACY_POLICY_URL")
-  .ifBlank { "https://dominik-veare.github.io/fotometr/privacy-policy.html" }
+  .ifBlank { "https://dominik-veare.github.io/fotometr-web/privacy-policy.html" }
 
 val keystorePath = secretProp("FOTOMETR_KEYSTORE_FILE")
 val keystorePassword = secretProp("FOTOMETR_KEYSTORE_PASSWORD")
