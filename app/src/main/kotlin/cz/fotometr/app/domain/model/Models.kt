@@ -1,0 +1,127 @@
+package cz.fotometr.app.domain.model
+
+import kotlinx.serialization.Serializable
+import java.util.UUID
+
+@Serializable
+enum class DisplayUnit(val suffix: String, val labelCs: String) {
+    METERS("m", "Metry (m)"),
+    CENTIMETERS("cm", "Centimetry (cm)"),
+    MILLIMETERS("mm", "Milimetry (mm)")
+}
+
+@Serializable
+enum class WallElementType(val labelCs: String) {
+    DOOR("Dveře"),
+    WINDOW("Okno"),
+    RADIATOR("Radiátor"),
+    NICHE("Výklenek"),
+    CUSTOM("Jiný prvek")
+}
+
+@Serializable
+enum class DoorSwing(val labelCs: String) {
+    INWARD_LEFT("Dovnitř vlevo"),
+    INWARD_RIGHT("Dovnitř vpravo"),
+    OUTWARD_LEFT("Ven vlevo"),
+    OUTWARD_RIGHT("Ven vpravo"),
+    SLIDING("Posuvné")
+}
+
+@Serializable
+enum class PillarShape(val labelCs: String) {
+    RECTANGULAR("Obdélníkový"),
+    CIRCULAR("Kruhový")
+}
+
+/**
+ * 2D point in millimeters (mm).
+ * Coordinate system: +X right, +Y down (standard 2D screen/plan convention; DXF flips Y automatically).
+ */
+@Serializable
+data class Point2D(
+    val xMm: Double,
+    val yMm: Double
+)
+
+/**
+ * Element anchored to a specific wall (referenced by [wallIndex] in [Room.vertices]).
+ * Wall i connects vertices[i] -> vertices[(i + 1) % vertices.size].
+ */
+@Serializable
+data class WallElement(
+    val id: String = UUID.randomUUID().toString(),
+    val wallIndex: Int,
+    val type: WallElementType,
+    val label: String = "",
+    /** Distance from wall start vertex to element start, in mm. */
+    val offsetFromStartMm: Int,
+    /** Width along the wall, in mm. */
+    val widthMm: Int,
+    /** Height of the element, in mm. */
+    val heightMm: Int,
+    /** Distance from floor to bottom of element (sill height for windows, 0 for doors/floor niches), in mm. */
+    val elevationMm: Int = 0,
+    /** Depth into wall (used for NICHE) or protrusion (used for RADIATOR), in mm. */
+    val depthMm: Int = 0,
+    /** Swing direction when [type] == [WallElementType.DOOR]. */
+    val doorSwing: DoorSwing = DoorSwing.INWARD_LEFT,
+    /** Optional ID of a paired door in another room (shared door between two snapped rooms). */
+    val linkedElementId: String? = null
+)
+
+/**
+ * Freestanding interior element inside a room (e.g. structural pillar/column).
+ */
+@Serializable
+data class InteriorElement(
+    val id: String = UUID.randomUUID().toString(),
+    val label: String = "Sloup",
+    val shape: PillarShape = PillarShape.RECTANGULAR,
+    /** Center position in room-local coordinates, in mm. */
+    val center: Point2D,
+    /** Width (or diameter for CIRCULAR), in mm. */
+    val widthMm: Int = 300,
+    /** Depth (ignored for CIRCULAR), in mm. */
+    val depthMm: Int = 300,
+    val rotationDeg: Double = 0.0
+)
+
+/**
+ * A single measured room. Vertices represent the inner face of walls (světlé rozměry) in mm.
+ */
+@Serializable
+data class Room(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    /** Closed polygon vertices in room-local coordinates (mm), ordered clockwise or counter-clockwise. */
+    val vertices: List<Point2D>,
+    /** Ceiling height in mm (default 2500 mm = 2.50 m). */
+    val ceilingHeightMm: Int = 2500,
+    /** Per-wall thickness in mm (indexed by wallIndex; defaults to 150 mm if absent). */
+    val wallThicknessMm: Map<Int, Int> = emptyMap(),
+    val wallElements: List<WallElement> = emptyList(),
+    val interiorElements: List<InteriorElement> = emptyList(),
+    /** Position & rotation of this room inside the apartment 2D canvas (mm / degrees). */
+    val offsetXMm: Double = 0.0,
+    val offsetYMm: Double = 0.0,
+    val rotationDeg: Double = 0.0
+) {
+    fun thicknessForWall(wallIndex: Int): Int = wallThicknessMm[wallIndex] ?: DEFAULT_WALL_THICKNESS_MM
+
+    companion object {
+        const val DEFAULT_WALL_THICKNESS_MM = 150
+    }
+}
+
+/**
+ * An apartment / building project containing multiple rooms.
+ */
+@Serializable
+data class Apartment(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val rooms: List<Room> = emptyList(),
+    val createdAtEpochMs: Long = System.currentTimeMillis(),
+    val updatedAtEpochMs: Long = System.currentTimeMillis()
+)

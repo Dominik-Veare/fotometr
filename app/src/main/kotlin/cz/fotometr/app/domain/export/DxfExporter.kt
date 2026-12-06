@@ -1,0 +1,623 @@
+package cz.fotometr.app.domain.export
+
+import cz.fotometr.app.domain.model.Apartment
+import cz.fotometr.app.domain.model.DoorSwing
+import cz.fotometr.app.domain.model.InteriorElement
+import cz.fotometr.app.domain.model.PillarShape
+import cz.fotometr.app.domain.model.Point2D
+import cz.fotometr.app.domain.model.Room
+import cz.fotometr.app.domain.model.WallElement
+import cz.fotometr.app.domain.model.WallElementType
+import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+
+enum class DxfUnit(
+    val labelCs: String,
+    val scaleFromMm: Double,
+    val insUnitsCode: Int
+) {
+    MILLIMETERS("Milimetry (mm)", 1.0, 4),
+    METERS("Metry (m)", 0.001, 6)
+}
+
+/**
+ * Pure-Kotlin ASCII DXF (AC1009 / R12-compatible) exporter for Fotometr floor plans.
+ * Self-contained math helpers; flips Y axis (dxfY = -worldY) so plans are upright in CAD software.
+ */
+object DxfExporter {
+
+    const val LAYER_WALLS = "WALLS"
+    const val LAYER_DOORS = "DOORS"
+    const val LAYER_WINDOWS = "WINDOWS"
+    const val LAYER_ELEMENTS = "ELEMENTS"
+    const val LAYER_DIMENSIONS = "DIMENSIONS"
+    const val LAYER_TEXT = "TEXT"
+
+    private data class LayerDef(val name: String, val colorIndex: Int)
+
+    private val LAYERS = listOf(
+        LayerDef(LAYER_WALLS, 7),       // White
+        LayerDef(LAYER_DOORS, 3),       // Green
+        LayerDef(LAYER_WINDOWS, 5),     // Blue
+        LayerDef(LAYER_ELEMENTS, 6),    // Magenta
+        LayerDef(LAYER_DIMENSIONS, 1),  // Red
+        LayerDef(LAYER_TEXT, 2)         // Yellow
+    )
+
+    fun export(
+        apartment: Apartment,
+        unit: DxfUnit = DxfUnit.MILLIMETERS
+    ): String {
+        val w = DxfWriter(unit)
+
+        // HEADER
+        w.sectionStart("HEADER")
+        w.pair(9, "\$ACADVER")
+        w.pair(1, "AC1009")
+        w.pair(9, "\$INSUNITS")
+        w.pair(70, unit.insUnitsCode)
+        w.sectionEnd()
+
+        // TABLES
+        w.sectionStart("TABLES")
+        w.ltypeTable()
+        w.layerTable(LAYERS)
+        w.sectionEnd()
+
+        // ENTITIES
+        w.sectionStart("ENTITIES")
+        for (room in apartment.rooms) {
+            emitRoom(w, room, unit)
+        }
+        w.sectionEnd()
+
+        w.pair(0, "EOF")
+        return w.toString()
+    }
+
+    private fun emitRoom(w: DxfWriter, room: Room, unit: DxfUnit) {
+        if (room.vertices.size < 3) return
+
+        val worldVerts = room.vertices.map { toWorld(it, room) }
+        val signedArea2 = polygonSignedArea2(worldVerts)
+        // In screen coords (+X right, +Y down), CW has signedArea2 > 0
+        val cwSign = if (signedArea2 >= 0.0) 1.0 else -1.0
+        val areaM2 = abs(signedArea2) / 2.0 / 1_000_000.0
+
+        val n = worldVerts.size
+        for (i in 0 until n) {
+            val a = worldVerts[i]
+            val b = worldVerts[(i + 1) % n]
+            val dx = b.xMm - a.xMm
+            val dy = b.yMm - a.yMm
+            val len = hypot(dx, dy)
+            if (len < 1.0) continue
+
+            val tx = dx / len
+            val ty = dy / len
+            // Inward & outward unit normals in world coords (+X right, +Y down)
+            val inX = -ty * cwSign
+            val inY = tx * cwSign
+            val outX = ty * cwSign
+            val outY = -tx * cwSign
+
+            val thickness = room.thicknessForWall(i).toDouble()
+
+            // Inner wall face
+            w.line(LAYER_WALLS, a.xMm, a.yMm, b.xMm, b.yMm)
+
+            // Outer offset wall face
+            val oaX = a.xMm + outX * thickness
+            val oaY = a.yMm + outY * thickness
+            val obX = b.xMm + outX * thickness
+            val obY = b.yMm + outY * thickness
+            w.line(LAYER_WALLS, oaX, oaY, obX, obY)
+
+            // Wall elements anchored to wall i
+            val elementsOnWall = room.wallElements.filter { it.wallIndex == i }
+            for (elem in elementsOnWall) {
+                emitWallElement(
+                    w = w,
+                    elem = elem,
+                    wallStart = a,
+                    wallLen = len,
+                    tx = tx,
+                    ty = ty,
+                    inX = inX,
+                    inY = inY,
+                    outX = outX,
+                    outY = outY,
+                    thickness = thickness
+                )
+            }
+
+            // Wall dimension line + ticks + length label
+            emitWallDimension(
+                w = w,
+                unit = unit,
+                a = a,
+                b = b,
+                len = len,
+                tx = tx,
+                ty = ty,
+                outX = outX,
+                outY = outY,
+                thickness = thickness
+            )
+        }
+
+        // Interior freestanding elements (pillars)
+        for (pillar in room.interiorElements) {
+            emitInteriorElement(w, room, pillar)
+        }
+
+        // Room labels centered at polygon centroid
+        val centroid = polygonCentroid(worldVerts, signedArea2)
+        val textHeightMm = 140.0
+        val lineSpacingMm = 210.0
+
+        val areaText = "${formatCzech(areaM2, 2)} m²"
+        val heightText = "v = ${formatCzech(room.ceilingHeightMm / 1000.0, 2)} m"
+
+        w.centeredText(
+            layer = LAYER_TEXT,
+            xMm = centroid.xMm,
+            yMm = centroid.yMm - lineSpacingMm,
+            heightMm = textHeightMm * 1.15,
+            rotationDeg = 0.0,
+            text = room.name
+        )
+        w.centeredText(
+            layer = LAYER_TEXT,
+            xMm = centroid.xMm,
+            yMm = centroid.yMm,
+            heightMm = textHeightMm,
+            rotationDeg = 0.0,
+            text = areaText
+        )
+        w.centeredText(
+            layer = LAYER_TEXT,
+            xMm = centroid.xMm,
+            yMm = centroid.yMm + lineSpacingMm,
+            heightMm = textHeightMm * 0.9,
+            rotationDeg = 0.0,
+            text = heightText
+        )
+    }
+
+    private fun emitWallElement(
+        w: DxfWriter,
+        elem: WallElement,
+        wallStart: Point2D,
+        wallLen: Double,
+        tx: Double,
+        ty: Double,
+        inX: Double,
+        inY: Double,
+        outX: Double,
+        outY: Double,
+        thickness: Double
+    ) {
+        val start = elem.offsetFromStartMm.toDouble().coerceIn(0.0, wallLen)
+        val end = (start + elem.widthMm.toDouble()).coerceIn(start, wallLen)
+        val width = end - start
+        if (width < 1.0) return
+
+        val sx = wallStart.xMm + tx * start
+        val sy = wallStart.yMm + ty * start
+        val ex = wallStart.xMm + tx * end
+        val ey = wallStart.yMm + ty * end
+
+        when (elem.type) {
+            WallElementType.DOOR -> {
+                // Deduplicate linked shared doors deterministically
+                val linkedId = elem.linkedElementId
+                if (linkedId != null && elem.id >= linkedId) {
+                    return
+                }
+
+                // Jamb lines across wall thickness
+                w.line(LAYER_DOORS, sx, sy, sx + outX * thickness, sy + outY * thickness)
+                w.line(LAYER_DOORS, ex, ey, ex + outX * thickness, ey + outY * thickness)
+
+                if (elem.doorSwing == DoorSwing.SLIDING) {
+                    val midOff = thickness * 0.5
+                    val gap = thickness * 0.15
+                    w.line(
+                        LAYER_DOORS,
+                        sx + outX * (midOff - gap), sy + outY * (midOff - gap),
+                        ex + outX * (midOff - gap), ey + outY * (midOff - gap)
+                    )
+                    w.line(
+                        LAYER_DOORS,
+                        sx + outX * (midOff + gap), sy + outY * (midOff + gap),
+                        ex + outX * (midOff + gap), ey + outY * (midOff + gap)
+                    )
+                } else {
+                    val isInward = elem.doorSwing == DoorSwing.INWARD_LEFT ||
+                        elem.doorSwing == DoorSwing.INWARD_RIGHT
+                    val isLeftHinge = elem.doorSwing == DoorSwing.INWARD_LEFT ||
+                        elem.doorSwing == DoorSwing.OUTWARD_LEFT
+
+                    val swingX = if (isInward) inX else outX
+                    val swingY = if (isInward) inY else outY
+
+                    val hingeOffset = if (isInward) 0.0 else thickness
+                    val hx = (if (isLeftHinge) sx else ex) + outX * hingeOffset
+                    val hy = (if (isLeftHinge) sy else ey) + outY * hingeOffset
+                    val lx = (if (isLeftHinge) ex else sx) + outX * hingeOffset
+                    val ly = (if (isLeftHinge) ey else sy) + outY * hingeOffset
+
+                    val openX = hx + swingX * width
+                    val openY = hy + swingY * width
+
+                    // Door leaf
+                    w.line(LAYER_DOORS, hx, hy, openX, openY)
+
+                    // 90-degree swing arc in DXF coordinates (Y is flipped)
+                    val angleLatch = dxfAngleDeg(lx - hx, -(ly - hy))
+                    val angleOpen = dxfAngleDeg(openX - hx, -(openY - hy))
+                    val ccwDelta = normalizeDeg(angleOpen - angleLatch)
+                    val (arcStart, arcEnd) = if (ccwDelta <= 180.0) {
+                        angleLatch to angleOpen
+                    } else {
+                        angleOpen to angleLatch
+                    }
+                    w.arc(LAYER_DOORS, hx, hy, width, arcStart, arcEnd)
+                }
+            }
+
+            WallElementType.WINDOW -> {
+                val off1 = thickness * 0.25
+                val off2 = thickness * 0.75
+                // Double glass lines
+                w.line(
+                    LAYER_WINDOWS,
+                    sx + outX * off1, sy + outY * off1,
+                    ex + outX * off1, ey + outY * off1
+                )
+                w.line(
+                    LAYER_WINDOWS,
+                    sx + outX * off2, sy + outY * off2,
+                    ex + outX * off2, ey + outY * off2
+                )
+                // Frame jambs
+                w.line(LAYER_WINDOWS, sx, sy, sx + outX * thickness, sy + outY * thickness)
+                w.line(LAYER_WINDOWS, ex, ey, ex + outX * thickness, ey + outY * thickness)
+            }
+
+            WallElementType.RADIATOR -> {
+                val depth = (if (elem.depthMm > 0) elem.depthMm else 120).toDouble()
+                emitRectOnWall(w, LAYER_ELEMENTS, sx, sy, ex, ey, inX, inY, depth)
+                // Center fin line
+                w.line(
+                    LAYER_ELEMENTS,
+                    sx + inX * (depth * 0.5), sy + inY * (depth * 0.5),
+                    ex + inX * (depth * 0.5), ey + inY * (depth * 0.5)
+                )
+            }
+
+            WallElementType.NICHE -> {
+                val depth = (if (elem.depthMm > 0) elem.depthMm else 150).toDouble()
+                emitRectOnWall(w, LAYER_ELEMENTS, sx, sy, ex, ey, outX, outY, depth)
+            }
+
+            WallElementType.CUSTOM -> {
+                val depth = (if (elem.depthMm > 0) elem.depthMm else 100).toDouble()
+                emitRectOnWall(w, LAYER_ELEMENTS, sx, sy, ex, ey, inX, inY, depth)
+            }
+        }
+    }
+
+    private fun emitRectOnWall(
+        w: DxfWriter,
+        layer: String,
+        sx: Double,
+        sy: Double,
+        ex: Double,
+        ey: Double,
+        nx: Double,
+        ny: Double,
+        depth: Double
+    ) {
+        val sx2 = sx + nx * depth
+        val sy2 = sy + ny * depth
+        val ex2 = ex + nx * depth
+        val ey2 = ey + ny * depth
+        w.line(layer, sx, sy, ex, ey)
+        w.line(layer, ex, ey, ex2, ey2)
+        w.line(layer, ex2, ey2, sx2, sy2)
+        w.line(layer, sx2, sy2, sx, sy)
+    }
+
+    private fun emitWallDimension(
+        w: DxfWriter,
+        unit: DxfUnit,
+        a: Point2D,
+        b: Point2D,
+        len: Double,
+        tx: Double,
+        ty: Double,
+        outX: Double,
+        outY: Double,
+        thickness: Double
+    ) {
+        val dimOffset = thickness + 300.0
+        val extOverhang = 80.0
+        val tickHalf = 55.0
+
+        val daX = a.xMm + outX * dimOffset
+        val daY = a.yMm + outY * dimOffset
+        val dbX = b.xMm + outX * dimOffset
+        val dbY = b.yMm + outY * dimOffset
+
+        // Extension lines
+        w.line(
+            LAYER_DIMENSIONS,
+            a.xMm + outX * (thickness + 40.0), a.yMm + outY * (thickness + 40.0),
+            a.xMm + outX * (dimOffset + extOverhang), a.yMm + outY * (dimOffset + extOverhang)
+        )
+        w.line(
+            LAYER_DIMENSIONS,
+            b.xMm + outX * (thickness + 40.0), b.yMm + outY * (thickness + 40.0),
+            b.xMm + outX * (dimOffset + extOverhang), b.yMm + outY * (dimOffset + extOverhang)
+        )
+
+        // Dimension line
+        w.line(LAYER_DIMENSIONS, daX, daY, dbX, dbY)
+
+        // 45-degree architectural ticks
+        val diagX = (tx + outX) * 0.70710678 * tickHalf
+        val diagY = (ty + outY) * 0.70710678 * tickHalf
+        w.line(LAYER_DIMENSIONS, daX - diagX, daY - diagY, daX + diagX, daY + diagY)
+        w.line(LAYER_DIMENSIONS, dbX - diagX, dbY - diagY, dbX + diagX, dbY + diagY)
+
+        // Dimension label
+        val midX = (daX + dbX) * 0.5 + outX * 110.0
+        val midY = (daY + dbY) * 0.5 + outY * 110.0
+        val rawAngle = dxfAngleDeg(b.xMm - a.xMm, -(b.yMm - a.yMm))
+        val readableAngle = when {
+            rawAngle > 90.0 && rawAngle <= 270.0 -> normalizeDeg(rawAngle + 180.0)
+            else -> rawAngle
+        }
+        val label = when (unit) {
+            DxfUnit.MILLIMETERS -> "${Math.round(len)}"
+            DxfUnit.METERS -> String.format(Locale.US, "%.2f", len / 1000.0)
+        }
+        w.centeredText(
+            layer = LAYER_DIMENSIONS,
+            xMm = midX,
+            yMm = midY,
+            heightMm = 110.0,
+            rotationDeg = readableAngle,
+            text = label
+        )
+    }
+
+    private fun emitInteriorElement(w: DxfWriter, room: Room, pillar: InteriorElement) {
+        val center = toWorld(pillar.center, room)
+        when (pillar.shape) {
+            PillarShape.CIRCULAR -> {
+                val radiusMm = pillar.widthMm / 2.0
+                if (radiusMm > 0.0) {
+                    w.circle(LAYER_ELEMENTS, center.xMm, center.yMm, radiusMm)
+                }
+            }
+
+            PillarShape.RECTANGULAR -> {
+                val hw = pillar.widthMm / 2.0
+                val hd = pillar.depthMm / 2.0
+                if (hw <= 0.0 || hd <= 0.0) return
+                val rad = Math.toRadians(room.rotationDeg + pillar.rotationDeg)
+                val cos = cos(rad)
+                val sin = sin(rad)
+                val localCorners = listOf(
+                    -hw to -hd,
+                    hw to -hd,
+                    hw to hd,
+                    -hw to hd
+                )
+                val worldCorners = localCorners.map { (lx, ly) ->
+                    Point2D(
+                        center.xMm + lx * cos - ly * sin,
+                        center.yMm + lx * sin + ly * cos
+                    )
+                }
+                for (i in 0 until 4) {
+                    val c1 = worldCorners[i]
+                    val c2 = worldCorners[(i + 1) % 4]
+                    w.line(LAYER_ELEMENTS, c1.xMm, c1.yMm, c2.xMm, c2.yMm)
+                }
+            }
+        }
+    }
+
+    // ---- Pure local geometry helpers ----
+
+    private fun toWorld(local: Point2D, room: Room): Point2D {
+        val rad = Math.toRadians(room.rotationDeg)
+        val cos = cos(rad)
+        val sin = sin(rad)
+        return Point2D(
+            xMm = local.xMm * cos - local.yMm * sin + room.offsetXMm,
+            yMm = local.xMm * sin + local.yMm * cos + room.offsetYMm
+        )
+    }
+
+    private fun polygonSignedArea2(verts: List<Point2D>): Double {
+        var sum = 0.0
+        val n = verts.size
+        for (i in 0 until n) {
+            val a = verts[i]
+            val b = verts[(i + 1) % n]
+            sum += a.xMm * b.yMm - b.xMm * a.yMm
+        }
+        return sum
+    }
+
+    private fun polygonCentroid(verts: List<Point2D>, signedArea2: Double): Point2D {
+        if (abs(signedArea2) < 1e-6) {
+            return Point2D(
+                verts.map { it.xMm }.average(),
+                verts.map { it.yMm }.average()
+            )
+        }
+        var cx = 0.0
+        var cy = 0.0
+        val n = verts.size
+        for (i in 0 until n) {
+            val a = verts[i]
+            val b = verts[(i + 1) % n]
+            val cross = a.xMm * b.yMm - b.xMm * a.yMm
+            cx += (a.xMm + b.xMm) * cross
+            cy += (a.yMm + b.yMm) * cross
+        }
+        val factor = 1.0 / (3.0 * signedArea2)
+        return Point2D(cx * factor, cy * factor)
+    }
+
+    private fun dxfAngleDeg(dx: Double, dy: Double): Double =
+        normalizeDeg(atan2(dy, dx) * 180.0 / PI)
+
+    private fun normalizeDeg(deg: Double): Double {
+        val mod = deg % 360.0
+        return if (mod < 0.0) mod + 360.0 else mod
+    }
+
+    private fun formatCzech(value: Double, decimals: Int): String =
+        String.format(Locale.US, "%.${decimals}f", value).replace('.', ',')
+
+    // ---- Low-level DXF writer ----
+
+    private class DxfWriter(private val unit: DxfUnit) {
+        private val sb = StringBuilder(16_384)
+        private val scale = unit.scaleFromMm
+
+        fun pair(code: Int, value: String) {
+            sb.append(code).append('\n').append(value).append('\n')
+        }
+
+        fun pair(code: Int, value: Int) {
+            sb.append(code).append('\n').append(value).append('\n')
+        }
+
+        fun pair(code: Int, value: Double) {
+            sb.append(code).append('\n').append(formatNum(value)).append('\n')
+        }
+
+        fun sectionStart(name: String) {
+            pair(0, "SECTION")
+            pair(2, name)
+        }
+
+        fun sectionEnd() {
+            pair(0, "ENDSEC")
+        }
+
+        fun ltypeTable() {
+            pair(0, "TABLE")
+            pair(2, "LTYPE")
+            pair(70, 1)
+            pair(0, "LTYPE")
+            pair(2, "CONTINUOUS")
+            pair(70, 0)
+            pair(3, "Solid line")
+            pair(72, 65)
+            pair(73, 0)
+            pair(40, 0.0)
+            pair(0, "ENDTAB")
+        }
+
+        fun layerTable(layers: List<LayerDef>) {
+            pair(0, "TABLE")
+            pair(2, "LAYER")
+            pair(70, layers.size)
+            for (layer in layers) {
+                pair(0, "LAYER")
+                pair(2, layer.name)
+                pair(70, 0)
+                pair(62, layer.colorIndex)
+                pair(6, "CONTINUOUS")
+            }
+            pair(0, "ENDTAB")
+        }
+
+        fun line(layer: String, x1Mm: Double, y1Mm: Double, x2Mm: Double, y2Mm: Double) {
+            pair(0, "LINE")
+            pair(8, layer)
+            pair(10, x1Mm * scale)
+            pair(20, -y1Mm * scale)
+            pair(30, 0.0)
+            pair(11, x2Mm * scale)
+            pair(21, -y2Mm * scale)
+            pair(31, 0.0)
+        }
+
+        fun arc(
+            layer: String,
+            cxMm: Double,
+            cyMm: Double,
+            radiusMm: Double,
+            startAngleDeg: Double,
+            endAngleDeg: Double
+        ) {
+            pair(0, "ARC")
+            pair(8, layer)
+            pair(10, cxMm * scale)
+            pair(20, -cyMm * scale)
+            pair(30, 0.0)
+            pair(40, radiusMm * scale)
+            pair(50, startAngleDeg)
+            pair(51, endAngleDeg)
+        }
+
+        fun circle(layer: String, cxMm: Double, cyMm: Double, radiusMm: Double) {
+            pair(0, "CIRCLE")
+            pair(8, layer)
+            pair(10, cxMm * scale)
+            pair(20, -cyMm * scale)
+            pair(30, 0.0)
+            pair(40, radiusMm * scale)
+        }
+
+        fun centeredText(
+            layer: String,
+            xMm: Double,
+            yMm: Double,
+            heightMm: Double,
+            rotationDeg: Double,
+            text: String
+        ) {
+            val dxfX = xMm * scale
+            val dxfY = -yMm * scale
+            pair(0, "TEXT")
+            pair(8, layer)
+            pair(10, dxfX)
+            pair(20, dxfY)
+            pair(30, 0.0)
+            pair(40, heightMm * scale)
+            pair(1, text.replace('\n', ' '))
+            pair(50, rotationDeg)
+            pair(72, 1) // Horizontal center
+            pair(73, 2) // Vertical middle
+            pair(11, dxfX)
+            pair(21, dxfY)
+            pair(31, 0.0)
+        }
+
+        private fun formatNum(value: Double): String {
+            val clean = if (abs(value) < 1e-9) 0.0 else value
+            return String.format(Locale.US, "%.4f", clean)
+                .trimEnd('0')
+                .trimEnd('.')
+                .ifEmpty { "0" }
+        }
+
+        override fun toString(): String = sb.toString()
+    }
+}
