@@ -23,6 +23,10 @@ object ExportShareHelper {
     /** Room photos are decoded no larger than this for the PDF, which keeps the file small. */
     private const val PDF_PHOTO_MAX_SIZE_PX = 1200
 
+    private fun openTruncatingOutputStream(context: Context, uri: Uri) =
+        runCatching { context.contentResolver.openOutputStream(uri, "wt") }.getOrNull()
+            ?: context.contentResolver.openOutputStream(uri)
+
     fun writeDxfToUri(
         context: Context,
         uri: Uri,
@@ -30,7 +34,7 @@ object ExportShareHelper {
         unit: DxfUnit = DxfUnit.MILLIMETERS
     ) {
         val dxfContent = DxfExporter.export(apartment, unit, dxfLabels(context))
-        val out = context.contentResolver.openOutputStream(uri)
+        val out = openTruncatingOutputStream(context, uri)
             ?: throw IOException(context.getString(R.string.dxfdoc_error_open_output))
         out.use { stream ->
             stream.write(dxfContent.toByteArray(Charsets.US_ASCII))
@@ -58,7 +62,10 @@ object ExportShareHelper {
                 photoLoader = { fileName -> photoStore.load(fileName, PDF_PHOTO_MAX_SIZE_PX) },
                 labels = pdfLabels(context)
             )
-            val out = context.contentResolver.openOutputStream(uri)
+            if (!tempFile.isFile || tempFile.length() == 0L) {
+                throw IOException(context.getString(R.string.pdfdoc_error_open_output))
+            }
+            val out = openTruncatingOutputStream(context, uri)
                 ?: throw IOException(context.getString(R.string.pdfdoc_error_open_output))
             out.use { stream ->
                 tempFile.inputStream().use { input ->
