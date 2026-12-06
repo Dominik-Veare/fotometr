@@ -461,4 +461,48 @@ class RoomGeometryTest {
 
         assertTrue(RoomGeometry.clearDanglingDoorLinks(cleaned) === cleaned)
     }
+
+    @Test
+    fun alignVerticesToLongestWallStraightensTiltedArRoom() {
+        val angleRad = Math.toRadians(28.0)
+        val cosA = kotlin.math.cos(angleRad)
+        val sinA = kotlin.math.sin(angleRad)
+        val raw = listOf(
+            Point2D(0.0, 0.0),
+            Point2D(5000.0, 0.0),
+            Point2D(5000.0, 3200.0),
+            Point2D(0.0, 3200.0)
+        ).map { p ->
+            Point2D(p.xMm * cosA - p.yMm * sinA + 1234.0, p.xMm * sinA + p.yMm * cosA - 567.0)
+        }
+
+        val aligned = RoomGeometry.alignVerticesToLongestWall(raw)
+        val box = RoomGeometry.boundingBox(aligned)
+        assertEquals(0.0, box.minX, 1e-6)
+        assertEquals(0.0, box.minY, 1e-6)
+        assertEquals(5000.0, box.width, 1e-3)
+        assertEquals(3200.0, box.height, 1e-3)
+    }
+
+    @Test
+    fun orientedBoundingBoxAlignsRulersWithTiltedRoomAndParallelRooms() {
+        val tiltedRoom = RoomGeometry.createRectangleRoom("AR", 4500, 3000)
+            .copy(rotationDeg = 22.0)
+        val obbSingle = RoomGeometry.orientedBoundingBox(listOf(RoomGeometry.roomWorldVertices(tiltedRoom)))!!
+        assertEquals(4500.0, obbSingle.widthMm, 1e-2)
+        assertEquals(3000.0, obbSingle.heightMm, 1e-2)
+
+        // Two rooms sharing the same 22° angle side-by-side along their local X axis
+        val rad = Math.toRadians(22.0)
+        val roomB = RoomGeometry.createRectangleRoom("AR2", 2500, 3000).copy(
+            offsetXMm = 4900.0 * kotlin.math.cos(rad),
+            offsetYMm = 4900.0 * kotlin.math.sin(rad),
+            rotationDeg = 22.0
+        )
+        val obbPair = RoomGeometry.orientedBoundingBox(
+            listOf(RoomGeometry.roomWorldVertices(tiltedRoom), RoomGeometry.roomWorldVertices(roomB))
+        )!!
+        assertEquals(7400.0, obbPair.widthMm, 1.0)
+        assertEquals(3000.0, obbPair.heightMm, 1.0)
+    }
 }

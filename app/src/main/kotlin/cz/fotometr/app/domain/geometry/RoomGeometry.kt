@@ -32,6 +32,23 @@ data class BoundingBox(
     val centerY: Double get() = (minY + maxY) / 2.0
 }
 
+/**
+ * Bounding box aligned to the dominant wall orientation across one or more rooms
+ * (parallel to the longest wall of a room or shared parallel walls across rooms).
+ */
+data class OrientedBoundingBox(
+    val topLeft: Point2D,
+    val topRight: Point2D,
+    val bottomLeft: Point2D,
+    val widthMm: Double,
+    val heightMm: Double,
+    val upDirX: Double,
+    val upDirY: Double,
+    val leftDirX: Double,
+    val leftDirY: Double,
+    val angleRad: Double
+)
+
 data class ApartmentSummary(
     val roomCount: Int,
     /** Net floor area of all rooms, m2. */
@@ -836,6 +853,150 @@ object RoomGeometry {
     fun apartmentBoundingBox(apartment: Apartment): BoundingBox {
         val allPoints = apartment.rooms.flatMap { roomWorldVertices(it) }
         return boundingBox(allPoints)
+    }
+
+    /**
+     * Rotates a captured room polygon so its longest straight wall is horizontal (0°),
+     * then shifts the bounding box to start at (0, 0). Preserves vertex order and wall indices.
+     */
+    fun alignVerticesToLongestWall(vertices: List<Point2D>): List<Point2D> {
+        if (vertices.size < 3) return vertices
+        var bestLen = 0.0
+        var bestAngle = 0.0
+        val n = vertices.size
+        for (i in 0 until n) {
+            val a = vertices[i]
+            val b = vertices[(i + 1) % n]
+            val dx = b.xMm - a.xMm
+            val dy = b.yMm - a.yMm
+            val len = hypot(dx, dy)
+            if (len > bestLen) {
+                bestLen = len
+                bestAngle = atan2(dy, dx)
+            }
+        }
+        if (bestLen < EPS) return vertices
+
+        val cosA = cos(-bestAngle)
+        val sinA = sin(-bestAngle)
+        val rotated = vertices.map { p ->
+            Point2D(
+                xMm = p.xMm * cosA - p.yMm * sinA,
+                yMm = p.xMm * sinA + p.yMm * cosA
+            )
+        }
+        val box = boundingBox(rotated)
+        return rotated.map { p ->
+            Point2D(
+                xMm = p.xMm - box.minX,
+                yMm = p.yMm - box.minY
+            )
+        }
+    }
+
+    /**
+     * Finds the dominant wall axis angle in `(-PI/4, PI/4]` across all [polygons].
+     * Parallel walls (within ±3°, modulo 90°) pool their lengths so a single room aligns
+     * with its longest straight wall and multiple aligned rooms reinforce their shared axis.
+     */
+    fun dominantWallAngleRad(polygons: List<List<Point2D>>): Double {
+        data class WallSample(val foldedRad: Double, val lengthMm: Double)
+
+        val samples = ArrayList<WallSample>()
+        val halfPi = PI / 2.0
+        val quarterPi = PI / 4.0
+        for (poly in polygons) {
+            val n = poly.size
+            if (n < 2) continue
+            for (i in 0 until n) {
+                val a = poly[i]
+                val b = poly[(i + 1) % n]
+                val dx = b.xMm - a.xMm
+                val dy = b.yMm - a.yMm
+                val len = hypot(dx, dy)
+                if (len < 1.0) continue
+                var angle = atan2(dy, dx) % halfPi
+                if (angle <= -quarterPi) angle += halfPi
+                if (angle > quarterPi) angle -= halfPi
+                samples.add(WallSample(angle, len))
+            }
+        }
+        if (samples.isEmpty()) return 0.0
+
+        val clusterTolRad = Math.toRadians(3.0)
+        var bestWeight = -1.0
+        var bestAngle = 0.0
+        for (seed in samples) {
+            var sumWeight = 0.0
+            var sumSin = 0.0
+            var sumCos = 0.0
+            for (other in samples) {
+                var diff = other.foldedRad - seed.foldedRad
+                if (diff > quarterPi) diff -= halfPi
+                if (diff < -quarterPi) diff += halfPi
+                if (abs(diff) <= clusterTolRad) {
+                    sumWeight += other.lengthMm
+                    // Double the angle modulo PI/2 -> 4x so circular mean wraps cleanly at ±45°
+                    sumSin += sin(other.foldedRad * 4.0) * other.lengthMm
+                    sumCos += cos(other.foldedRad * 4.0) * other.lengthMm
+                }
+            }
+            if (sumWeight > bestWeight) {
+                bestWeight = sumWeight
+                bestAngle = atan2(sumSin, sumCos) / 4.0
+            }
+        }
+        return if (abs(bestAngle) < Math.toRadians(0.25)) 0.0 else bestAngle
+    }
+
+    /**
+     * Computes an [OrientedBoundingBox] enclosing all [polygons] aligned to [dominantWallAngleRad],
+     * so overall project dimension rulers run parallel to the longest / shared straight walls.
+     */
+    fun orientedBoundingBox(polygons: List<List<Point2D>>): OrientedBoundingBox? {
+        var any = false
+        for (p in polygons) {
+            if (p.isNotEmpty()) {
+                any = true
+                break
+            }
+        }
+        if (!any) return null
+
+        val theta = dominantWallAngleRad(polygons)
+        val ux = cos(theta)
+        val uy = sin(theta)
+        val vx = -uy
+        val vy = ux
+
+        var minU = Double.POSITIVE_INFINITY
+        var maxU = Double.NEGATIVE_INFINITY
+        var minV = Double.POSITIVE_INFINITY
+        var maxV = Double.NEGATIVE_INFINITY
+        for (poly in polygons) {
+            for (p in poly) {
+                val u = p.xMm * ux + p.yMm * uy
+                val v = p.xMm * vx + p.yMm * vy
+                if (u < minU) minU = u
+                if (u > maxU) maxU = u
+                if (v < minV) minV = v
+                if (v > maxV) maxV = v
+            }
+        }
+
+        fun toWorldPt(u: Double, v: Double) = Point2D(u * ux + v * vx, u * uy + v * vy)
+        return OrientedBoundingBox(
+            topLeft = toWorldPt(minU, minV),
+            topRight = toWorldPt(maxU, minV),
+            bottomLeft = toWorldPt(minU, maxV),
+            widthMm = maxU - minU,
+            heightMm = maxV - minV,
+            upDirX = -vx,
+            upDirY = -vy,
+            leftDirX = -ux,
+            leftDirY = -uy,
+            angleRad = theta
+        )
     }
 
     /**

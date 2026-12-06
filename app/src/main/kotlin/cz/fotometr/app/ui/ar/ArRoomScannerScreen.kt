@@ -976,9 +976,10 @@ private fun ArScannerActiveContent(
                             displayUnit = displayUnit,
                             onBackStep = { currentStep = ArScannerStep.OPENINGS },
                             onSave = {
+                                val alignedVertices = RoomGeometry.alignVerticesToLongestWall(previewVertices)
                                 val finalRoom = Room(
                                     name = roomName.trim().ifEmpty { context.getString(R.string.ar_default_room_name) },
-                                    vertices = previewVertices,
+                                    vertices = alignedVertices,
                                     ceilingHeightMm = ceilingHeightMm,
                                     wallElements = wallElements.toList()
                                 )

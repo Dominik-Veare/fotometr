@@ -96,6 +96,7 @@ import cz.fotometr.app.domain.export.PdfPaperSize
 import cz.fotometr.app.domain.export.PdfScaleOption
 import cz.fotometr.app.domain.geometry.BoundingBox
 import cz.fotometr.app.domain.geometry.DoorSnapMatch
+import cz.fotometr.app.domain.geometry.OrientedBoundingBox
 import cz.fotometr.app.domain.geometry.RoomGeometry
 import cz.fotometr.app.domain.model.Apartment
 import cz.fotometr.app.domain.model.DisplayUnit
@@ -1064,16 +1065,24 @@ fun ApartmentEditorScreen(
                         nativeCanvas.drawText(r.metaLabel, center.x, center.y + 22f, roomMetaPaint)
                     }
 
-                    // Overall apartment bounding dimensions (total width & total length)
-                    val aptBox = if (dragRender != null) unionRoomBoxes(renders, dragIdx, dragRender) else cache.box
-                    if (showDimensions && aptBox != null) {
-                        if (aptBox.width > 10.0 && aptBox.height > 10.0) {
-                            val sTL = transform.worldToScreen(aptBox.minX, aptBox.minY)
-                            val sTR = transform.worldToScreen(aptBox.maxX, aptBox.minY)
-                            val sBL = transform.worldToScreen(aptBox.minX, aptBox.maxY)
+                    // Overall apartment bounding dimensions aligned to the dominant wall direction
+                    val liveObb = if (dragRender != null) {
+                        RoomGeometry.orientedBoundingBox(
+                            renders.mapIndexed { idx, rr ->
+                                if (idx == dragIdx) dragRender.worldVerts else rr.worldVerts
+                            }
+                        )
+                    } else {
+                        cache.obb
+                    }
+                    if (showDimensions && liveObb != null) {
+                        if (liveObb.widthMm > 10.0 && liveObb.heightMm > 10.0) {
+                            val sTL = transform.worldToScreen(liveObb.topLeft)
+                            val sTR = transform.worldToScreen(liveObb.topRight)
+                            val sBL = transform.worldToScreen(liveObb.bottomLeft)
 
-                            val upDir = transform.worldDirToScreen(0.0, -1.0)
-                            val leftDir = transform.worldDirToScreen(-1.0, 0.0)
+                            val upDir = transform.worldDirToScreen(liveObb.upDirX, liveObb.upDirY)
+                            val leftDir = transform.worldDirToScreen(liveObb.leftDirX, liveObb.leftDirY)
                             val dimOffset = 34.dp.toPx()
                             val extStart = 10.dp.toPx()
                             val extOver = 6.dp.toPx()
@@ -1090,7 +1099,7 @@ fun ApartmentEditorScreen(
                             drawLine(outlineColor, Offset(wA.x - tick, wA.y - tick), Offset(wA.x + tick, wA.y + tick), strokeWidth = 2.dp.toPx())
                             drawLine(outlineColor, Offset(wB.x - tick, wB.y - tick), Offset(wB.x + tick, wB.y + tick), strokeWidth = 2.dp.toPx())
 
-                            val wLabel = if (liveBox) RoomGeometry.formatLength(aptBox.width, displayUnit) else cache.boxWidthLabel
+                            val wLabel = if (liveBox) RoomGeometry.formatLength(liveObb.widthMm, displayUnit) else cache.boxWidthLabel
                             val wPillW = dimPaint.measureText(wLabel) + 16.dp.toPx()
                             val wPillH = 24.dp.toPx()
                             val wMidX = (wA.x + wB.x) / 2f
@@ -1109,7 +1118,7 @@ fun ApartmentEditorScreen(
                             drawLine(outlineColor, Offset(hA.x - tick, hA.y - tick), Offset(hA.x + tick, hA.y + tick), strokeWidth = 2.dp.toPx())
                             drawLine(outlineColor, Offset(hB.x - tick, hB.y - tick), Offset(hB.x + tick, hB.y + tick), strokeWidth = 2.dp.toPx())
 
-                            val hLabel = if (liveBox) RoomGeometry.formatLength(aptBox.height, displayUnit) else cache.boxHeightLabel
+                            val hLabel = if (liveBox) RoomGeometry.formatLength(liveObb.heightMm, displayUnit) else cache.boxHeightLabel
                             val hPillW = dimPaint.measureText(hLabel) + 16.dp.toPx()
                             val hPillH = 24.dp.toPx()
                             val hMidX = (hA.x + hB.x) / 2f
@@ -1725,8 +1734,10 @@ private class RoomRender(
 
 private class ApartmentRenderCache(
     val rooms: List<RoomRender>,
-    /** Bounding box of all rooms; `null` when the apartment has no rooms. */
+    /** Axis-aligned bounding box of all rooms for viewport fitting; `null` when empty. */
     val box: BoundingBox?,
+    /** Oriented bounding box aligned to the dominant wall direction for overall dimension rulers. */
+    val obb: OrientedBoundingBox?,
     val boxWidthLabel: String,
     val boxHeightLabel: String
 )
@@ -1794,11 +1805,13 @@ private fun buildApartmentRenderCache(
         render
     }
     val box = if (rooms.isEmpty()) null else unionRoomBoxes(renders)
+    val obb = if (rooms.isEmpty()) null else RoomGeometry.orientedBoundingBox(renders.map { it.worldVerts })
     return ApartmentRenderCache(
         rooms = renders,
         box = box,
-        boxWidthLabel = if (box != null) RoomGeometry.formatLength(box.width, displayUnit) else "",
-        boxHeightLabel = if (box != null) RoomGeometry.formatLength(box.height, displayUnit) else ""
+        obb = obb,
+        boxWidthLabel = if (obb != null) RoomGeometry.formatLength(obb.widthMm, displayUnit) else "",
+        boxHeightLabel = if (obb != null) RoomGeometry.formatLength(obb.heightMm, displayUnit) else ""
     )
 }
 
