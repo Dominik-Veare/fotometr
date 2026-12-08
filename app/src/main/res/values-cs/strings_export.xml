@@ -59,4 +59,7 @@
 
     <string name="dxfdoc_ceiling_height_symbol">v</string>
     <string name="dxfdoc_error_open_output">Nepodařilo se otevřít cílový soubor pro zápis.</string>
+    <string name="export_png_heading">Rychlý obrázek PNG (pro poslání do chatu)</string>
+    <string name="export_save_png">Uložit obrázek PNG</string>
+    <string name="export_error_png">Chyba při exportu PNG: %1$s</string>
 </resources>

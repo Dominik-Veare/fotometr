@@ -74,6 +74,11 @@ class ArGlRenderer(
      * ([TrackingFailureReason.NONE] = still initialising / no specific reason).
      */
     private val onTrackingFailureChanged: (reason: TrackingFailureReason?) -> Unit = {},
+    private val onOpeningWallUpdate: (
+        offsetMm: Double?,
+        wallLengthMm: Double?,
+        pendingStartMm: Double?
+    ) -> Unit = { _, _, _ -> },
     /**
      * Called on the main thread when switching the camera torch failed;
      * `requestedOn` is the state that could not be applied.
@@ -657,10 +662,28 @@ class ArGlRenderer(
 
             val liveDistanceMm: Double?
             val liveHeightMm: Double?
+            val openingOffsetMm: Double?
+            val openingWallLenMm: Double?
+            val openingPendingStartMm: Double?
 
             synchronized(stateLock) {
                 latestHitWorldPos = hitWorldPos
                 latestWallProjection = wallProj
+
+                if (mode == ArScanMode.OPENING && wallProj != null) {
+                    openingOffsetMm = wallProj.offsetMeters.toDouble() * 1000.0
+                    openingWallLenMm = wallProj.wallLengthMeters.toDouble() * 1000.0
+                    val start = pendingOpeningWallStart
+                    openingPendingStartMm = if (start != null && start.first == wallProj.wallIndex) {
+                        start.second.toDouble() * 1000.0
+                    } else {
+                        null
+                    }
+                } else {
+                    openingOffsetMm = null
+                    openingWallLenMm = null
+                    openingPendingStartMm = null
+                }
 
                 liveDistanceMm = when {
                     mode == ArScanMode.OPENING && wallProj != null -> {
@@ -691,7 +714,10 @@ class ArGlRenderer(
                 isTracking = true,
                 hasValidHit = hitWorldPos != null,
                 liveDistanceFromLastMm = liveDistanceMm,
-                liveHeightFromFloorMm = liveHeightMm
+                liveHeightFromFloorMm = liveHeightMm,
+                openingOffsetMm = openingOffsetMm,
+                openingWallLenMm = openingWallLenMm,
+                openingPendingStartMm = openingPendingStartMm
             )
 
             drawOverlays(
@@ -1399,7 +1425,10 @@ class ArGlRenderer(
         isTracking: Boolean,
         hasValidHit: Boolean,
         liveDistanceFromLastMm: Double?,
-        liveHeightFromFloorMm: Double?
+        liveHeightFromFloorMm: Double?,
+        openingOffsetMm: Double? = null,
+        openingWallLenMm: Double? = null,
+        openingPendingStartMm: Double? = null
     ) {
         val now = System.currentTimeMillis()
         val stateChanged = isTracking != lastReportedTracking || hasValidHit != lastReportedHit
@@ -1412,6 +1441,7 @@ class ArGlRenderer(
 
         mainHandler.post {
             onTrackingUpdate(isTracking, hasValidHit, liveDistanceFromLastMm, liveHeightFromFloorMm)
+            onOpeningWallUpdate(openingOffsetMm, openingWallLenMm, openingPendingStartMm)
         }
     }
 

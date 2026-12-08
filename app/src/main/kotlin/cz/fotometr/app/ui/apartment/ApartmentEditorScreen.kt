@@ -238,6 +238,40 @@ fun ApartmentEditorScreen(
         }
     }
 
+    val pngDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(EXPORT_MIME_PNG)
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val exportApartment = latestApartment
+        val exportUnit = latestDisplayUnit
+        val onCompleted = latestOnExportCompleted
+        isExporting = true
+        exportScope.launch {
+            val result = withContext(NonCancellable + Dispatchers.IO) {
+                runCatching {
+                    ExportShareHelper.writePngToUri(
+                        context = context,
+                        uri = uri,
+                        apartment = exportApartment,
+                        displayUnit = exportUnit
+                    )
+                }.onSuccess {
+                    onCompleted()
+                }.onFailure {
+                    ExportShareHelper.deleteDocumentQuietly(context, uri)
+                }
+            }
+            isExporting = false
+            result.onSuccess {
+                exportedFileName = withContext(Dispatchers.IO) { exportedFileDisplayName(context, uri) }
+                exportedMimeType = EXPORT_MIME_PNG
+                exportedUriString = uri.toString()
+            }.onFailure { e ->
+                Toast.makeText(context, context.getString(R.string.export_error_png, e.message), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     val dxfDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/dxf")
     ) { uri ->
@@ -1364,6 +1398,15 @@ fun ApartmentEditorScreen(
                 pendingDxfUnit = dxfUnit
                 val fileName = "${ExportShareHelper.sanitizeFileName(apartment.name)}.dxf"
                 dxfDocumentLauncher.launch(fileName)
+            },
+            onExportPng = {
+                showExportSheet = false
+                if (!canExport()) {
+                    onRequireExportUpgrade()
+                    return@ExportBottomSheet
+                }
+                val fileName = "${ExportShareHelper.sanitizeFileName(apartment.name)}.png"
+                pngDocumentLauncher.launch(fileName)
             }
         )
     }
@@ -1387,7 +1430,8 @@ private fun ExportBottomSheet(
     freeExportsRemaining: Int,
     onDismiss: () -> Unit,
     onExportPdf: (PdfPaperSize, PdfScaleOption) -> Unit,
-    onExportDxf: (DxfUnit) -> Unit
+    onExportDxf: (DxfUnit) -> Unit,
+    onExportPng: () -> Unit
 ) {
     var paperSize by remember { mutableStateOf(PdfPaperSize.A4_LANDSCAPE) }
     var scaleOption by remember { mutableStateOf(PdfScaleOption.AUTO) }
@@ -1454,6 +1498,18 @@ private fun ExportBottomSheet(
                     .height(52.dp)
             ) {
                 Text(stringResource(R.string.export_save_pdf))
+            }
+
+            HorizontalDivider()
+
+            Text(stringResource(R.string.export_png_heading), style = MaterialTheme.typography.titleMedium)
+            FilledTonalButton(
+                onClick = onExportPng,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+            ) {
+                Text(stringResource(R.string.export_save_png))
             }
 
             HorizontalDivider()
@@ -1781,9 +1837,7 @@ private fun buildApartmentRenderCache(
             cutOnlyDoorIds = HashSet(),
             nameLabel = room.name,
             metaLabel = if (drawable) {
-                val areaStr = RoomGeometry.formatArea(RoomGeometry.netFloorAreaSqM(room))
-                val ceilStr = ceilingLabel(RoomGeometry.formatLength(room.ceilingHeightMm.toDouble(), displayUnit))
-                "$areaStr • $ceilStr"
+                RoomGeometry.formatArea(RoomGeometry.netFloorAreaSqM(room))
             } else {
                 ""
             },

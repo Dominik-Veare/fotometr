@@ -104,4 +104,8 @@
     <string name="notes_take_photo">Vyfotit</string>
     <string name="notes_pick_gallery">Vybrat z galerie</string>
     <string name="notes_saving_photo">Ukládám fotku…</string>
+    <string name="room_element_move_cd">Přemístit nebo upravit prvek</string>
+    <string name="room_element_move_title">Poloha – %1$s</string>
+    <string name="room_from_left_corner_mm">Od levého rohu (mm)</string>
+    <string name="room_from_right_corner_mm">Od pravého rohu (mm)</string>
 </resources>

@@ -74,6 +74,33 @@ fun ApartmentSummarySheet(
                 }
             }
 
+            if (summary.floorAreaSqM > 0.0 || summary.wallAreaSqM > 0.0) {
+                val floorWithWaste = summary.floorAreaSqM * 1.10
+                val paintLiters = (summary.wallAreaSqM * 2.0) / 8.0
+                val paintFormatted = String.format(java.util.Locale.getDefault(), "%.1f l", paintLiters)
+                Text(stringResource(R.string.summary_materials_heading), style = MaterialTheme.typography.titleMedium)
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TotalRow(
+                            stringResource(R.string.summary_floor_with_waste),
+                            RoomGeometry.formatArea(floorWithWaste)
+                        )
+                        TotalRow(
+                            stringResource(R.string.summary_paint_two_coats),
+                            paintFormatted
+                        )
+                    }
+                }
+            }
+
             if (apartment.rooms.isNotEmpty()) {
                 Text(stringResource(R.string.summary_rooms_heading), style = MaterialTheme.typography.titleMedium)
                 apartment.rooms.forEachIndexed { index, room ->

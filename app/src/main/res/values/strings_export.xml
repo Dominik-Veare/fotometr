@@ -55,4 +55,7 @@
     <!-- Text written into the exported DXF (transliterated to ASCII by the exporter) -->
     <string name="dxfdoc_ceiling_height_symbol">h</string>
     <string name="dxfdoc_error_open_output">Could not open the target file for writing.</string>
+    <string name="export_png_heading">Quick PNG image (for chat &amp; messaging)</string>
+    <string name="export_save_png">Save PNG image</string>
+    <string name="export_error_png">PNG export failed: %1$s</string>
 </resources>

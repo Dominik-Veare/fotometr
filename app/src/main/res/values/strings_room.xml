@@ -104,4 +104,8 @@
     <string name="notes_take_photo">Camera</string>
     <string name="notes_pick_gallery">From gallery</string>
     <string name="notes_saving_photo">Saving photo…</string>
+    <string name="room_element_move_cd">Move or resize element</string>
+    <string name="room_element_move_title">Position – %1$s</string>
+    <string name="room_from_left_corner_mm">From left corner (mm)</string>
+    <string name="room_from_right_corner_mm">From right corner (mm)</string>
 </resources>

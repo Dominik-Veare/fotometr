@@ -9,6 +9,7 @@ import android.provider.OpenableColumns
 
 const val EXPORT_MIME_PDF = "application/pdf"
 const val EXPORT_MIME_DXF = "application/dxf"
+const val EXPORT_MIME_PNG = "image/png"
 private const val MIME_ANY = "*/*"
 private const val MIME_BINARY = "application/octet-stream"
 
@@ -21,7 +22,7 @@ private const val MIME_BINARY = "application/octet-stream"
  */
 fun openExportedFile(context: Context, uri: Uri, mimeType: String): Boolean {
     if (startViewer(context, uri, mimeType, viaChooser = false)) return true
-    if (mimeType == EXPORT_MIME_PDF || mimeType == MIME_ANY) return false
+    if (mimeType == EXPORT_MIME_PDF || mimeType == EXPORT_MIME_PNG || mimeType == MIME_ANY) return false
     return startViewer(context, uri, MIME_ANY, viaChooser = true)
 }
 
@@ -42,8 +43,11 @@ fun shareExportedFile(context: Context, uri: Uri, mimeType: String, title: Strin
 }
 
 /** MIME type to use when sharing: DXF has no widely recognised type, so send it as binary. */
-fun shareMimeTypeFor(exportMimeType: String): String =
-    if (exportMimeType == EXPORT_MIME_PDF) EXPORT_MIME_PDF else MIME_BINARY
+fun shareMimeTypeFor(exportMimeType: String): String = when (exportMimeType) {
+    EXPORT_MIME_PDF -> EXPORT_MIME_PDF
+    EXPORT_MIME_PNG -> EXPORT_MIME_PNG
+    else -> MIME_BINARY
+}
 
 /** Display name of a document Uri, or null when the provider does not report one. Call off the main thread. */
 fun exportedFileDisplayName(context: Context, uri: Uri): String? = runCatching {

@@ -1680,7 +1680,12 @@ private fun WallEditBottomSheet(
                 )
             }
 
+            val wallLenMm = RoomGeometry.wallLengthMm(room, wallIndex).roundToInt()
+            var editingElement by remember { mutableStateOf<WallElement?>(null) }
+
             wallElements.forEach { elem ->
+                val leftMm = elem.offsetFromStartMm.coerceAtLeast(0)
+                val rightMm = (wallLenMm - elem.offsetFromStartMm - elem.widthMm).coerceAtLeast(0)
                 Surface(
                     tonalElevation = 2.dp,
                     shape = MaterialTheme.shapes.medium,
@@ -1702,7 +1707,7 @@ private fun WallEditBottomSheet(
                                     R.string.room_element_summary,
                                     RoomGeometry.formatLength(elem.widthMm.toDouble(), displayUnit),
                                     RoomGeometry.formatLength(elem.heightMm.toDouble(), displayUnit),
-                                    RoomGeometry.formatLength(elem.offsetFromStartMm.toDouble(), displayUnit)
+                                    "← ${RoomGeometry.formatLength(leftMm.toDouble(), displayUnit)} | ${RoomGeometry.formatLength(rightMm.toDouble(), displayUnit)} →"
                                 ).let { summary ->
                                     if (elem.elevationMm > 0) {
                                         stringResource(
@@ -1719,6 +1724,12 @@ private fun WallEditBottomSheet(
                             )
                         }
                         IconButton(
+                            onClick = { editingElement = elem },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(FotometrIcons.Edit, contentDescription = stringResource(R.string.room_element_move_cd))
+                        }
+                        IconButton(
                             onClick = {
                                 onUpdateRoom(room.copy(wallElements = room.wallElements.filterNot { it.id == elem.id }))
                             },
@@ -1729,9 +1740,165 @@ private fun WallEditBottomSheet(
                     }
                 }
             }
+
+            editingElement?.let { elem ->
+                MoveWallElementDialog(
+                    element = elem,
+                    wallLengthMm = wallLenMm,
+                    otherElementsOnWall = room.wallElements.filter { it.id != elem.id },
+                    onDismiss = { editingElement = null },
+                    onConfirm = { updatedElem ->
+                        onUpdateRoom(
+                            room.copy(
+                                wallElements = room.wallElements.map { if (it.id == updatedElem.id) updatedElem else it }
+                            )
+                        )
+                        editingElement = null
+                    }
+                )
+            }
             Spacer(Modifier.height(12.dp))
         }
     }
+}
+
+/**
+ * Dialog for moving/resizing an existing wall element with live two-way sync between
+ * distance from the left corner and distance from the right corner (in mm).
+ */
+@Composable
+private fun MoveWallElementDialog(
+    element: WallElement,
+    wallLengthMm: Int,
+    otherElementsOnWall: List<WallElement>,
+    onDismiss: () -> Unit,
+    onConfirm: (WallElement) -> Unit
+) {
+    var widthText by remember(element.id) { mutableStateOf(element.widthMm.toString()) }
+    var leftText by remember(element.id) { mutableStateOf(element.offsetFromStartMm.toString()) }
+    val initialRight = (wallLengthMm - element.offsetFromStartMm - element.widthMm).coerceAtLeast(0)
+    var rightText by remember(element.id) { mutableStateOf(initialRight.toString()) }
+    var overlapError by remember { mutableStateOf<String?>(null) }
+    val overlapMessage = stringResource(R.string.room_element_overlap)
+
+    val currentW = (widthText.toIntOrNull() ?: element.widthMm).coerceIn(50, max(50, wallLengthMm))
+    val maxOff = max(0, wallLengthMm - currentW)
+    val currentLeft = (leftText.toIntOrNull() ?: 0).coerceIn(0, maxOff)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                stringResource(
+                    R.string.room_element_move_title,
+                    element.label.ifBlank { stringResource(element.type.labelRes()) }
+                )
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = leftText,
+                        onValueChange = { raw ->
+                            val digits = raw.filter(Char::isDigit)
+                            leftText = digits
+                            overlapError = null
+                            val l = digits.toIntOrNull()
+                            if (l != null) {
+                                rightText = (wallLengthMm - l - currentW).coerceAtLeast(0).toString()
+                            }
+                        },
+                        label = { Text(stringResource(R.string.room_from_left_corner_mm)) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = rightText,
+                        onValueChange = { raw ->
+                            val digits = raw.filter(Char::isDigit)
+                            rightText = digits
+                            overlapError = null
+                            val r = digits.toIntOrNull()
+                            if (r != null) {
+                                leftText = (wallLengthMm - r - currentW).coerceAtLeast(0).toString()
+                            }
+                        },
+                        label = { Text(stringResource(R.string.room_from_right_corner_mm)) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                OutlinedTextField(
+                    value = widthText,
+                    onValueChange = { raw ->
+                        val digits = raw.filter(Char::isDigit)
+                        widthText = digits
+                        overlapError = null
+                        val w = digits.toIntOrNull()
+                        val l = leftText.toIntOrNull()
+                        if (w != null && l != null) {
+                            rightText = (wallLengthMm - l - w).coerceAtLeast(0).toString()
+                        }
+                    },
+                    label = { Text(stringResource(R.string.room_width_mm)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (maxOff > 0) {
+                    Text(
+                        text = stringResource(R.string.room_position_status, currentLeft, max(0, maxOff - currentLeft)),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Slider(
+                        value = currentLeft.toFloat(),
+                        onValueChange = { v ->
+                            val snapped = ((v / 10f).roundToInt() * 10).coerceIn(0, maxOff)
+                            leftText = snapped.toString()
+                            rightText = max(0, maxOff - snapped).toString()
+                            overlapError = null
+                        },
+                        valueRange = 0f..maxOff.toFloat(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                overlapError?.let { err ->
+                    Text(
+                        text = err,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val w = (widthText.toIntOrNull() ?: element.widthMm).coerceIn(50, max(50, wallLengthMm))
+                    val off = (leftText.toIntOrNull() ?: element.offsetFromStartMm).coerceIn(0, max(0, wallLengthMm - w))
+                    if (RoomGeometry.hasWallElementOverlap(otherElementsOnWall, element.wallIndex, off, w)) {
+                        overlapError = overlapMessage
+                        return@TextButton
+                    }
+                    onConfirm(element.copy(offsetFromStartMm = off, widthMm = w))
+                }
+            ) {
+                Text(stringResource(R.string.action_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+    )
 }
 
 @Composable

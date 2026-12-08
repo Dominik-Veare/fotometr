@@ -92,4 +92,7 @@
     <!-- 3D preview -->
     <string name="preview3d_reset">Reset 3D</string>
     <string name="preview3d_hint">3D preview • Drag to rotate • 2 fingers to zoom</string>
+    <string name="summary_materials_heading">Material estimate</string>
+    <string name="summary_floor_with_waste">Flooring (+10% waste)</string>
+    <string name="summary_paint_two_coats">Wall paint (2 coats, ~8 m²/l)</string>
 </resources>

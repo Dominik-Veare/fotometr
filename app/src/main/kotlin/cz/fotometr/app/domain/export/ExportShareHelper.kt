@@ -1,6 +1,8 @@
 package cz.fotometr.app.domain.export
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.net.Uri
 import android.provider.DocumentsContract
 import cz.fotometr.app.R
@@ -11,6 +13,9 @@ import cz.fotometr.app.ui.common.labelRes
 import java.io.File
 import java.io.IOException
 import java.text.Normalizer
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Writes floor plan exports (DXF or PDF) into a document the user picked through the system
@@ -39,6 +44,46 @@ object ExportShareHelper {
         out.use { stream ->
             stream.write(dxfContent.toByteArray(Charsets.US_ASCII))
             stream.flush()
+        }
+    }
+
+    fun writePngToUri(
+        context: Context,
+        uri: Uri,
+        apartment: Apartment,
+        displayUnit: DisplayUnit = DisplayUnit.METERS
+    ) {
+        val paper = PdfPaperSize.A4_LANDSCAPE
+        val scale = 3f
+        val bitmap = Bitmap.createBitmap(
+            (paper.widthPt * scale).toInt(),
+            (paper.heightPt * scale).toInt(),
+            Bitmap.Config.ARGB_8888
+        )
+        try {
+            val canvas = Canvas(bitmap)
+            canvas.scale(scale, scale)
+            val dateStr = SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(Date())
+            PdfFloorPlanExporter.drawPage(
+                canvas = canvas,
+                apartment = apartment,
+                pageIndex = 0,
+                paperSize = paper,
+                scaleOption = PdfScaleOption.AUTO,
+                displayUnit = displayUnit,
+                dateStr = dateStr,
+                labels = pdfLabels(context)
+            )
+            val out = openTruncatingOutputStream(context, uri)
+                ?: throw IOException(context.getString(R.string.pdfdoc_error_open_output))
+            out.use { stream ->
+                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)) {
+                    throw IOException(context.getString(R.string.pdfdoc_error_open_output))
+                }
+                stream.flush()
+            }
+        } finally {
+            bitmap.recycle()
         }
     }
 

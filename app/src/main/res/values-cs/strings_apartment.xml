@@ -96,4 +96,7 @@
     <!-- 3D preview -->
     <string name="preview3d_reset">Reset 3D</string>
     <string name="preview3d_hint">3D náhled • Táhni pro otáčení • 2 prsty pro přiblížení</string>
+    <string name="summary_materials_heading">Odhad materiálu</string>
+    <string name="summary_floor_with_waste">Podlaha (+10 % prořez)</string>
+    <string name="summary_paint_two_coats">Barva na stěny (2 nátěry, ~8 m²/l)</string>
 </resources>

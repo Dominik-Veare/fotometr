@@ -1,5 +1,7 @@
 package cz.fotometr.app.ui.projects
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,6 +47,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -409,9 +413,14 @@ private fun ProjectCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 8.dp),
+                .padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            ProjectFloorPlanThumbnail(
+                apartment = apartment,
+                modifier = Modifier.size(56.dp)
+            )
+            Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = apartment.name,
@@ -441,6 +450,78 @@ private fun ProjectCard(
                     contentDescription = stringResource(R.string.action_delete),
                     tint = MaterialTheme.colorScheme.error
                 )
+            }
+        }
+    }
+}
+
+/** Crisp vector thumbnail of an apartment's rooms on a project list card. */
+@Composable
+private fun ProjectFloorPlanThumbnail(
+    apartment: Apartment,
+    modifier: Modifier = Modifier
+) {
+    val bgColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+    val wallColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+    val floorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+    val emptyIconColor = MaterialTheme.colorScheme.onSurfaceVariant
+
+    val roomPolygons = remember(apartment.rooms) {
+        apartment.rooms.mapNotNull { room ->
+            if (room.vertices.size < 3) return@mapNotNull null
+            val inner = RoomGeometry.roomWorldVertices(room)
+            val outer = RoomGeometry.miteredOuterVertices(inner, room)
+            inner to outer
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .clip(MaterialTheme.shapes.medium)
+            .background(bgColor),
+        contentAlignment = Alignment.Center
+    ) {
+        if (roomPolygons.isEmpty()) {
+            Icon(
+                FotometrIcons.Home,
+                contentDescription = null,
+                tint = emptyIconColor,
+                modifier = Modifier.size(26.dp)
+            )
+        } else {
+            val bounds = remember(roomPolygons) {
+                RoomGeometry.boundingBox(roomPolygons.flatMap { it.second })
+            }
+            Canvas(modifier = Modifier.fillMaxSize().padding(6.dp)) {
+                val w = bounds.width.coerceAtLeast(1.0)
+                val h = bounds.height.coerceAtLeast(1.0)
+                val scale = minOf(size.width / w.toFloat(), size.height / h.toFloat())
+                val offsetX = (size.width - w.toFloat() * scale) / 2f - bounds.minX.toFloat() * scale
+                val offsetY = (size.height - h.toFloat() * scale) / 2f - bounds.minY.toFloat() * scale
+                val path = Path()
+
+                // Pass 1: fused outer wall silhouettes
+                for ((_, outer) in roomPolygons) {
+                    path.reset()
+                    outer.forEachIndexed { idx, p ->
+                        val sx = offsetX + p.xMm.toFloat() * scale
+                        val sy = offsetY + p.yMm.toFloat() * scale
+                        if (idx == 0) path.moveTo(sx, sy) else path.lineTo(sx, sy)
+                    }
+                    path.close()
+                    drawPath(path, color = wallColor)
+                }
+                // Pass 2: inner floor fills
+                for ((inner, _) in roomPolygons) {
+                    path.reset()
+                    inner.forEachIndexed { idx, p ->
+                        val sx = offsetX + p.xMm.toFloat() * scale
+                        val sy = offsetY + p.yMm.toFloat() * scale
+                        if (idx == 0) path.moveTo(sx, sy) else path.lineTo(sx, sy)
+                    }
+                    path.close()
+                    drawPath(path, color = floorColor)
+                }
             }
         }
     }

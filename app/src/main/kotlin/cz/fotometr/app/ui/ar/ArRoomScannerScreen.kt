@@ -364,6 +364,9 @@ private fun ArScannerActiveContent(
     // LiveMeasurementPill reads, so this large composable does not recompose on every tick.
     val liveDistanceFromLastMm = remember { mutableStateOf<Double?>(null) }
     val liveHeightFromFloorMm = remember { mutableStateOf<Double?>(null) }
+    val liveOpeningLeftMm = remember { mutableStateOf<Double?>(null) }
+    val liveOpeningRightMm = remember { mutableStateOf<Double?>(null) }
+    val liveOpeningWidthMm = remember { mutableStateOf<Double?>(null) }
     val latestDisplayUnit by rememberUpdatedState(displayUnit)
     /** Why ARCore is not tracking; `null` while it tracks. NONE = still initialising. */
     var trackingFailure by remember { mutableStateOf<TrackingFailureReason?>(TrackingFailureReason.NONE) }
@@ -403,6 +406,34 @@ private fun ArScannerActiveContent(
                 liveHeightFromFloorMm.value = heightMm?.let { quantizeForDisplay(it, latestDisplayUnit) }
             },
             onTrackingFailureChanged = { reason -> trackingFailure = reason },
+            onOpeningWallUpdate = { offsetMm, wallLenMm, pendingStartMm ->
+                if (offsetMm == null || wallLenMm == null || wallLenMm <= 0.0) {
+                    liveOpeningLeftMm.value = null
+                    liveOpeningRightMm.value = null
+                    liveOpeningWidthMm.value = null
+                } else {
+                    val growsToUsersRight = RoomGeometry.isClockwise(floorCorners)
+                    val (rawLeft, rawRight, rawWidth) = if (pendingStartMm != null) {
+                        val minOff = min(pendingStartMm, offsetMm).coerceIn(0.0, wallLenMm)
+                        val maxOff = max(pendingStartMm, offsetMm).coerceIn(0.0, wallLenMm)
+                        val distStart = minOff
+                        val distEnd = (wallLenMm - maxOff).coerceAtLeast(0.0)
+                        val l = if (growsToUsersRight) distStart else distEnd
+                        val r = if (growsToUsersRight) distEnd else distStart
+                        Triple(l, r, maxOff - minOff)
+                    } else {
+                        val clamped = offsetMm.coerceIn(0.0, wallLenMm)
+                        val distStart = clamped
+                        val distEnd = (wallLenMm - clamped).coerceAtLeast(0.0)
+                        val l = if (growsToUsersRight) distStart else distEnd
+                        val r = if (growsToUsersRight) distEnd else distStart
+                        Triple(l, r, null)
+                    }
+                    liveOpeningLeftMm.value = quantizeForDisplay(rawLeft, latestDisplayUnit)
+                    liveOpeningRightMm.value = quantizeForDisplay(rawRight, latestDisplayUnit)
+                    liveOpeningWidthMm.value = rawWidth?.let { quantizeForDisplay(it, latestDisplayUnit) }
+                }
+            },
             onTorchFailed = { requestedOn ->
                 // Keep the toggle in sync with reality: a failed switch-on leaves the torch off.
                 torchOn = !requestedOn
@@ -738,6 +769,9 @@ private fun ArScannerActiveContent(
                         hasValidHit = hasValidHit,
                         liveDistanceFromLastMm = liveDistanceFromLastMm,
                         liveHeightFromFloorMm = liveHeightFromFloorMm,
+                        liveOpeningLeftMm = liveOpeningLeftMm,
+                        liveOpeningRightMm = liveOpeningRightMm,
+                        liveOpeningWidthMm = liveOpeningWidthMm,
                         ceilingHeightMm = ceilingHeightMm,
                         hasPendingOpeningStart = pendingOpeningStartWall != null,
                         elementCount = wallElements.size,
@@ -1035,6 +1069,9 @@ private fun LiveMeasurementPill(
     hasValidHit: Boolean,
     liveDistanceFromLastMm: State<Double?>,
     liveHeightFromFloorMm: State<Double?>,
+    liveOpeningLeftMm: State<Double?>,
+    liveOpeningRightMm: State<Double?>,
+    liveOpeningWidthMm: State<Double?>,
     ceilingHeightMm: Int,
     hasPendingOpeningStart: Boolean,
     elementCount: Int,
@@ -1067,8 +1104,19 @@ private fun LiveMeasurementPill(
         }
 
         ArScannerStep.OPENINGS -> {
+            val left = liveOpeningLeftMm.value
+            val right = liveOpeningRightMm.value
+            val openW = liveOpeningWidthMm.value
             val live = liveDistanceFromLastMm.value
             val liveLabel = when {
+                left != null && right != null -> {
+                    val corners = "← ${formatLength(left, displayUnit)} | ${formatLength(right, displayUnit)} →"
+                    if (hasPendingOpeningStart && openW != null) {
+                        "${stringResource(R.string.ar_measure_width, formatLength(openW, displayUnit))}  •  $corners"
+                    } else {
+                        corners
+                    }
+                }
                 live == null -> stringResource(R.string.ar_measure_aim_wall)
                 hasPendingOpeningStart ->
                     stringResource(R.string.ar_measure_width, formatLength(live, displayUnit))
