@@ -34,7 +34,7 @@ android {
   namespace = "cz.fotometr.app"
   compileSdk = 36
   defaultConfig {
-    applicationId = "cz.fotometr.app"
+    applicationId = "com.domek.fotometr"
     minSdk = 26
     targetSdk = 36
     versionCode = 1
