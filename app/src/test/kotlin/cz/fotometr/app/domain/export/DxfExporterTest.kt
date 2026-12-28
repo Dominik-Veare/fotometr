@@ -185,4 +185,38 @@ class DxfExporterTest {
             dxf.contains("0\nCIRCLE\n8\nELEMENTS\n10\n2000\n20\n-1500\n30\n0\n40\n200\n")
         )
     }
+
+    private val window = WallElement(
+        id = "win", wallIndex = 0, type = WallElementType.WINDOW,
+        offsetFromStartMm = 1000, widthMm = 1200, heightMm = 1400, elevationMm = 900
+    )
+
+    @Test
+    fun `wall faces are interrupted by openings and dimensioned`() {
+        val dxf = DxfExporter.export(Apartment(name = "Okno", rooms = listOf(rectRoom(wallElements = listOf(window)))))
+        assertTrue(dxf.contains("0\nLINE\n8\nWALLS\n10\n0\n20\n0\n30\n0\n11\n1000\n21\n0\n31\n0\n"))
+        assertTrue(dxf.contains("0\nLINE\n8\nWALLS\n10\n2200\n20\n0\n30\n0\n11\n4000\n21\n0\n31\n0\n"))
+        assertFalse(dxf.contains("0\nLINE\n8\nWALLS\n10\n0\n20\n0\n30\n0\n11\n4000\n21\n0\n31\n0\n"))
+        for (label in listOf("1000", "1200", "1800", "4000")) assertTrue(label, dxf.contains("\n1\n$label\n"))
+    }
+
+    @Test
+    fun `door with a link to a deleted door is still drawn`() {
+        val door = WallElement(
+            id = "z", wallIndex = 1, type = WallElementType.DOOR, offsetFromStartMm = 500,
+            widthMm = 800, heightMm = 1970, linkedElementId = "a"
+        )
+        val dxf = DxfExporter.export(Apartment(name = "Byt", rooms = listOf(rectRoom(wallElements = listOf(door)))))
+        assertEquals(1, Regex("0\\nARC\\n8\\nDOORS\\n").findAll(dxf).count())
+    }
+
+    @Test
+    fun `czech text is written in the announced code page and area is net`() {
+        val pillar = InteriorElement(center = Point2D(2000.0, 1500.0), widthMm = 1000, depthMm = 1000)
+        val apartment = Apartment(name = "Byt", rooms = listOf(rectRoom(name = "Ložnice č. 2", interiorElements = listOf(pillar))))
+        val text = DxfExporter.exportBytes(apartment).toString(java.nio.charset.Charset.forName("windows-1250"))
+        assertTrue(text.contains("\$DWGCODEPAGE\n3\nANSI_1250\n"))
+        assertTrue(text.contains("\nLožnice č. 2\n"))
+        assertTrue(text.contains("\n11,00 m\\U+00B2\n"))
+    }
 }

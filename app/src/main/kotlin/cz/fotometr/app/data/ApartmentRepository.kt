@@ -2,6 +2,8 @@ package cz.fotometr.app.data
 
 import android.content.Context
 import cz.fotometr.app.data.local.FotometrDatabase
+import cz.fotometr.app.domain.geometry.ApartmentEditing
+import cz.fotometr.app.domain.geometry.DoorSnapMatch
 import cz.fotometr.app.domain.model.Apartment
 import cz.fotometr.app.domain.model.DisplayUnit
 import cz.fotometr.app.domain.model.Room
@@ -13,14 +15,26 @@ class ApartmentRepository(
     private val database: FotometrDatabase
 ) {
 
-    private val _apartments = MutableStateFlow(database.getAllApartments())
+    private val stored = database.loadApartments()
+
+    private val _apartments = MutableStateFlow(stored.apartments)
     val apartments: StateFlow<List<Apartment>> = _apartments.asStateFlow()
+
+    /** Names of projects that are in the database but could not be read. */
+    val unreadableNames: List<String> = stored.unreadableNames
 
     private val _displayUnit = MutableStateFlow(database.getDisplayUnit())
     val displayUnit: StateFlow<DisplayUnit> = _displayUnit.asStateFlow()
 
-    fun getApartment(apartmentId: String): Apartment? =
-        _apartments.value.firstOrNull { it.id == apartmentId }
+    val isWelcomeSeen: Boolean get() = database.isWelcomeSeen()
+
+    private val history = mutableMapOf<String, UndoHistory<List<Room>>>()
+
+    /** IDs of apartments that have a change to undo. */
+    private val _undoable = MutableStateFlow(emptySet<String>())
+    val undoable: StateFlow<Set<String>> = _undoable.asStateFlow()
+
+    fun markWelcomeSeen() = database.setWelcomeSeen()
 
     @Synchronized
     fun createApartment(name: String): Apartment {
@@ -31,8 +45,7 @@ class ApartmentRepository(
             createdAtEpochMs = now,
             updatedAtEpochMs = now
         )
-        database.upsertApartment(apartment)
-        refreshApartments()
+        save(apartment)
         return apartment
     }
 
@@ -40,138 +53,74 @@ class ApartmentRepository(
     fun renameApartment(apartmentId: String, newName: String) {
         val trimmed = newName.trim()
         if (trimmed.isEmpty()) return
-        updateApartment(apartmentId) { apt ->
-            apt.copy(name = trimmed, updatedAtEpochMs = System.currentTimeMillis())
-        }
+        updateApartment(apartmentId) { it.copy(name = trimmed) }
     }
 
     @Synchronized
     fun deleteApartment(apartmentId: String) {
         database.deleteApartment(apartmentId)
-        refreshApartments()
+        history.remove(apartmentId)
+        _apartments.value = _apartments.value.filterNot { it.id == apartmentId }
+        refreshUndoable()
+    }
+
+    /** Remembers the current rooms so that [undo] can return to them. */
+    @Synchronized
+    fun recordUndoPoint(apartmentId: String) {
+        val current = find(apartmentId) ?: return
+        history.getOrPut(apartmentId) { UndoHistory() }.record(current.rooms)
+        refreshUndoable()
+    }
+
+    @Synchronized
+    fun undo(apartmentId: String) {
+        val current = find(apartmentId) ?: return
+        val rooms = history[apartmentId]?.undo(current.rooms)
+        if (rooms == null) refreshUndoable() else updateApartment(apartmentId) { it.copy(rooms = rooms) }
     }
 
     @Synchronized
     fun upsertRoom(apartmentId: String, room: Room) {
-        updateApartment(apartmentId) { apt ->
-            val exists = apt.rooms.any { it.id == room.id }
-            val updatedRooms = if (exists) {
-                apt.rooms.map { if (it.id == room.id) room else it }
-            } else {
-                apt.rooms + room
-            }
-            apt.copy(rooms = updatedRooms, updatedAtEpochMs = System.currentTimeMillis())
-        }
+        updateApartment(apartmentId) { ApartmentEditing.upsertRoom(it, room) }
+    }
+
+    @Synchronized
+    fun addRoom(apartmentId: String, room: Room) {
+        recordUndoPoint(apartmentId)
+        upsertRoom(apartmentId, room)
     }
 
     @Synchronized
     fun deleteRoom(apartmentId: String, roomId: String) {
-        updateApartment(apartmentId) { apt ->
-            val removedElemIds = apt.rooms
-                .firstOrNull { it.id == roomId }
-                ?.wallElements
-                ?.map { it.id }
-                ?.toSet()
-                .orEmpty()
-
-            val updatedRooms = apt.rooms
-                .filterNot { it.id == roomId }
-                .map { room ->
-                    if (removedElemIds.isEmpty()) {
-                        room
-                    } else {
-                        room.copy(
-                            wallElements = room.wallElements.map { elem ->
-                                if (elem.linkedElementId in removedElemIds) {
-                                    elem.copy(linkedElementId = null)
-                                } else {
-                                    elem
-                                }
-                            }
-                        )
-                    }
-                }
-            apt.copy(rooms = updatedRooms, updatedAtEpochMs = System.currentTimeMillis())
-        }
+        recordUndoPoint(apartmentId)
+        updateApartment(apartmentId) { ApartmentEditing.removeRoom(it, roomId) }
     }
 
     @Synchronized
-    fun updateRoomTransform(
+    fun placeRoom(
         apartmentId: String,
         roomId: String,
         offsetXMm: Double,
         offsetYMm: Double,
-        rotationDeg: Double
+        rotationDeg: Double,
+        doorMatch: DoorSnapMatch? = null
     ) {
-        updateApartment(apartmentId) { apt ->
-            val updatedRooms = apt.rooms.map { room ->
-                if (room.id == roomId) {
-                    room.copy(
-                        offsetXMm = offsetXMm,
-                        offsetYMm = offsetYMm,
-                        rotationDeg = rotationDeg
-                    )
-                } else {
-                    room
-                }
-            }
-            apt.copy(rooms = updatedRooms, updatedAtEpochMs = System.currentTimeMillis())
+        recordUndoPoint(apartmentId)
+        updateApartment(apartmentId) {
+            ApartmentEditing.placeRoom(it, roomId, offsetXMm, offsetYMm, rotationDeg, doorMatch)
         }
     }
 
     @Synchronized
-    fun linkSharedDoors(
-        apartmentId: String,
-        roomAId: String,
-        elemAId: String,
-        roomBId: String,
-        elemBId: String
-    ) {
-        if (roomAId == roomBId && elemAId == elemBId) return
-        updateApartment(apartmentId) { apt ->
-            val updatedRooms = apt.rooms.map { room ->
-                val updatedElements = room.wallElements.map { elem ->
-                    when {
-                        room.id == roomAId && elem.id == elemAId ->
-                            elem.copy(linkedElementId = elemBId)
-                        room.id == roomBId && elem.id == elemBId ->
-                            elem.copy(linkedElementId = elemAId)
-                        elem.linkedElementId == elemAId || elem.linkedElementId == elemBId ->
-                            elem.copy(linkedElementId = null)
-                        else -> elem
-                    }
-                }
-                room.copy(wallElements = updatedElements)
-            }
-            apt.copy(rooms = updatedRooms, updatedAtEpochMs = System.currentTimeMillis())
-        }
+    fun linkSharedDoors(apartmentId: String, elementAId: String, elementBId: String) {
+        recordUndoPoint(apartmentId)
+        updateApartment(apartmentId) { ApartmentEditing.linkDoors(it, elementAId, elementBId) }
     }
 
     @Synchronized
-    fun unlinkSharedDoor(apartmentId: String, roomId: String, elemId: String) {
-        updateApartment(apartmentId) { apt ->
-            val partnerId = apt.rooms
-                .firstOrNull { it.id == roomId }
-                ?.wallElements
-                ?.firstOrNull { it.id == elemId }
-                ?.linkedElementId
-
-            val updatedRooms = apt.rooms.map { room ->
-                val updatedElements = room.wallElements.map { elem ->
-                    when {
-                        room.id == roomId && elem.id == elemId ->
-                            elem.copy(linkedElementId = null)
-                        partnerId != null && elem.id == partnerId ->
-                            elem.copy(linkedElementId = null)
-                        elem.linkedElementId == elemId ->
-                            elem.copy(linkedElementId = null)
-                        else -> elem
-                    }
-                }
-                room.copy(wallElements = updatedElements)
-            }
-            apt.copy(rooms = updatedRooms, updatedAtEpochMs = System.currentTimeMillis())
-        }
+    fun unlinkSharedDoor(apartmentId: String, elementId: String) {
+        recordUndoPoint(apartmentId)
+        updateApartment(apartmentId) { ApartmentEditing.unlinkDoor(it, elementId) }
     }
 
     @Synchronized
@@ -180,15 +129,25 @@ class ApartmentRepository(
         _displayUnit.value = unit
     }
 
+    private fun find(apartmentId: String): Apartment? = _apartments.value.firstOrNull { it.id == apartmentId }
+
     private fun updateApartment(apartmentId: String, transform: (Apartment) -> Apartment) {
-        val current = database.getApartment(apartmentId) ?: return
+        val current = find(apartmentId) ?: return
         val updated = transform(current)
-        database.upsertApartment(updated)
-        refreshApartments()
+        if (updated != current) save(updated.copy(updatedAtEpochMs = System.currentTimeMillis()))
+        refreshUndoable()
     }
 
-    private fun refreshApartments() {
-        _apartments.value = database.getAllApartments()
+    /** The list is ordered by the last change, so the saved project goes first. */
+    private fun save(apartment: Apartment) {
+        database.upsertApartment(apartment)
+        _apartments.value = listOf(apartment) + _apartments.value.filterNot { it.id == apartment.id }
+    }
+
+    private fun refreshUndoable() {
+        _undoable.value = _apartments.value
+            .filter { history[it.id]?.canUndo(it.rooms) == true }
+            .mapTo(mutableSetOf()) { it.id }
     }
 
     companion object {

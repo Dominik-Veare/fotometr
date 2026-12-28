@@ -44,9 +44,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import cz.fotometr.app.R
 import cz.fotometr.app.domain.geometry.RoomGeometry
 import cz.fotometr.app.domain.model.Apartment
 import cz.fotometr.app.domain.model.DisplayUnit
@@ -55,6 +58,7 @@ import cz.fotometr.app.domain.model.DisplayUnit
 @Composable
 fun ProjectsScreen(
     apartments: List<Apartment>,
+    unreadableNames: List<String>,
     displayUnit: DisplayUnit,
     onSelectUnit: (DisplayUnit) -> Unit,
     onCreateApartment: (String) -> Unit,
@@ -118,6 +122,10 @@ fun ProjectsScreen(
                         modifier = Modifier.height(48.dp)
                     )
                 }
+            }
+
+            if (unreadableNames.isNotEmpty()) {
+                UnreadableProjectsCard(unreadableNames)
             }
 
             if (apartments.isEmpty()) {
@@ -213,6 +221,30 @@ fun ProjectsScreen(
                     Text("Zrušit")
                 }
             }
+        )
+    }
+}
+
+@Composable
+private fun UnreadableProjectsCard(names: List<String>) {
+    val withoutName = stringResource(R.string.project_without_name)
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.error,
+            contentColor = MaterialTheme.colorScheme.onError
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+    ) {
+        Text(
+            text = pluralStringResource(
+                R.plurals.unreadable_projects,
+                names.size,
+                names.joinToString { it.ifBlank { withoutName } }
+            ),
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(16.dp)
         )
     }
 }

@@ -15,12 +15,13 @@ import com.google.ar.core.Anchor
 import com.google.ar.core.Coordinates2d
 import com.google.ar.core.DepthPoint
 import com.google.ar.core.Frame
-import com.google.ar.core.HitResult
 import com.google.ar.core.Plane
 import com.google.ar.core.Pose
 import com.google.ar.core.Session
 import com.google.ar.core.TrackingState
 import com.google.ar.core.exceptions.CameraNotAvailableException
+import cz.fotometr.app.domain.geometry.LengthLimits
+import cz.fotometr.app.domain.geometry.RoomEditing
 import cz.fotometr.app.domain.model.Point2D
 import cz.fotometr.app.domain.model.WallElement
 import cz.fotometr.app.domain.model.WallElementType
@@ -44,6 +45,18 @@ enum class ArScanMode {
     CEILING,
     OPENING,
     REVIEW
+}
+
+/** Cursor on a measured wall. */
+data class WallPoint(val wallIndex: Int, val offsetMm: Int, val wallLengthMm: Int, val heightMm: Int)
+
+/** Result of capturing one of the four points that define a corner hidden behind furniture. */
+sealed interface HiddenCornerCapture {
+    data object PointAdded : HiddenCornerCapture
+    data class CornerAdded(val corner: Point2D) : HiddenCornerCapture
+    /** Both points of one wall are almost at the same place. */
+    data object TooClose : HiddenCornerCapture
+    data object WallsDoNotMeet : HiddenCornerCapture
 }
 
 /**
@@ -121,6 +134,13 @@ class ArGlRenderer(
     private val floorCorners = mutableListOf<CornerNode>()
     private var placedWallElements: List<WallElement> = emptyList()
     private var pendingOpeningFirstCornerWorld: FloatArray? = null
+    /** Points at the foot of two walls that meet in a hidden corner, two for each wall. */
+    private val hiddenCornerPoints = mutableListOf<FloatArray>()
+    @Volatile
+    private var hiddenCornerMode = false
+    /** Windows and similar elements are measured by two opposite corners, doors just along the floor. */
+    @Volatile
+    private var measuresOpeningHeight = false
     /** Active wall-locked opening start: (wallIndex, offsetMeters along wall) */
     private var pendingOpeningWallStart: Pair<Int, Float>? = null
     /** Latest projected cursor on a measured wall: (wallIndex, offsetMeters, wallLengthMeters, worldPos) */
@@ -128,12 +148,21 @@ class ArGlRenderer(
     private var latestHitWorldPos: FloatArray? = null
     private var smoothedReticlePos: FloatArray? = null
 
-    data class WallProjection(
+    private data class WallProjection(
         val wallIndex: Int,
         val offsetMeters: Float,
         val wallLengthMeters: Float,
-        val worldPos: FloatArray
-    )
+        val worldPos: FloatArray,
+        /** Height of the aimed point above the floor. */
+        val heightMeters: Float = 0f
+    ) {
+        fun toWallPoint() = WallPoint(
+            wallIndex = wallIndex,
+            offsetMm = (offsetMeters * 1000f).roundToInt(),
+            wallLengthMm = (wallLengthMeters * 1000f).roundToInt(),
+            heightMm = (heightMeters * 1000f).roundToInt()
+        )
+    }
 
     // Throttle UI callbacks (~20 Hz)
     private var lastCallbackTimeMs: Long = 0L
@@ -179,6 +208,9 @@ class ArGlRenderer(
     )
     private var texCoordsInitialized: Boolean = false
 
+    /** Shared by all overlay draw calls, a new buffer for each of them would mean garbage in every frame. */
+    private var overlayBuffer: FloatBuffer = createFloatBuffer(FloatArray(24 * 3))
+
     fun setSession(newSession: Session?) {
         synchronized(stateLock) {
             session = newSession
@@ -198,6 +230,18 @@ class ArGlRenderer(
         lockRightAngles = enabled
     }
 
+    fun setMeasuresOpeningHeight(enabled: Boolean) {
+        measuresOpeningHeight = enabled
+    }
+
+    /** While on, the cursor moves freely and [captureHiddenCornerPoint] collects points. */
+    fun setHiddenCornerMode(enabled: Boolean) {
+        synchronized(stateLock) {
+            hiddenCornerMode = enabled
+            hiddenCornerPoints.clear()
+        }
+    }
+
     fun setPlacedWallElements(elements: List<WallElement>) {
         synchronized(stateLock) {
             placedWallElements = elements.toList()
@@ -213,50 +257,27 @@ class ArGlRenderer(
         }
     }
 
-    /**
-     * Returns `(wallIndex, offsetMm, wallLengthMm)` for the current cursor projected onto a wall,
-     * without modifying pending 2-point opening state (used for 1-tap standard door placement).
-     */
-    fun peekCurrentWallPoint(): Triple<Int, Int, Int>? {
-        synchronized(stateLock) {
-            val proj = latestWallProjection ?: return null
-            return Triple(
-                proj.wallIndex,
-                (proj.offsetMeters * 1000f).roundToInt(),
-                (proj.wallLengthMeters * 1000f).roundToInt()
-            )
-        }
-    }
+    /** Current cursor on a wall, without changing the opening being measured. */
+    fun peekCurrentWallPoint(): WallPoint? = synchronized(stateLock) { latestWallProjection?.toWallPoint() }
 
     /**
-     * Captures the current cursor projected directly onto a measured wall line.
-     * Returns `(wallIndex, offsetMm, wallLengthMm)` or `null` if not aiming at a wall.
+     * Captures the cursor on a measured wall as the first or second point of an opening.
+     * Returns `null` if not aiming at a wall.
      */
-    fun captureOpeningPointOnWall(): Triple<Int, Int, Int>? {
+    fun captureOpeningPointOnWall(): WallPoint? {
         synchronized(stateLock) {
+            // The cursor stays on the wall of the first point, see onDrawFrame.
             val proj = latestWallProjection ?: return null
             val pending = pendingOpeningWallStart
-            return if (pending == null) {
+            if (pending == null) {
                 pendingOpeningWallStart = proj.wallIndex to proj.offsetMeters
                 pendingOpeningFirstCornerWorld = proj.worldPos.copyOf()
-                Triple(proj.wallIndex, (proj.offsetMeters * 1000f).roundToInt(), (proj.wallLengthMeters * 1000f).roundToInt())
             } else {
-                // Keep second point locked to the SAME wall as the first point
-                val sameWallProj = if (proj.wallIndex == pending.first) {
-                    proj
-                } else {
-                    val floorY = currentFloorYLocked()
-                    val corners = floorCorners.map { it.worldPos(floorY) }
-                    projectWorldPointOntoSpecificWall(proj.worldPos, pending.first, corners) ?: proj
-                }
+                if (proj.wallIndex != pending.first) return null
                 pendingOpeningWallStart = null
                 pendingOpeningFirstCornerWorld = null
-                Triple(
-                    sameWallProj.wallIndex,
-                    (sameWallProj.offsetMeters * 1000f).roundToInt(),
-                    (sameWallProj.wallLengthMeters * 1000f).roundToInt()
-                )
             }
+            return proj.toWallPoint()
         }
     }
 
@@ -277,28 +298,61 @@ class ArGlRenderer(
     fun captureFloorCorner(): Point2D? {
         synchronized(stateLock) {
             val hit = latestHitWorldPos ?: return null
-            val currentSession = session
-            val floorY = currentFloorYLocked() ?: hit[1]
-            val worldPt = floatArrayOf(hit[0], floorY, hit[2])
-
-            val cornerAnchor = try {
-                currentSession?.createAnchor(Pose.makeTranslation(worldPt[0], worldPt[1], worldPt[2]))
-            } catch (e: Exception) {
-                Log.w(TAG, "Could not create corner anchor, falling back to raw pose", e)
-                null
-            }
-
-            if (floorPlaneAnchor == null && cornerAnchor != null) {
-                floorPlaneAnchor = cornerAnchor
-                lockedFloorY = worldPt[1]
-            }
-
-            floorCorners.add(CornerNode(cornerAnchor, worldPt))
-            val origin = floorCorners.first().worldPos(floorY)
-            val xMm = (worldPt[0] - origin[0]) * 1000.0
-            val yMm = (worldPt[2] - origin[2]) * 1000.0
-            return Point2D(xMm, yMm)
+            return addCornerLocked(hit)
         }
+    }
+
+    /**
+     * Captures a point at the foot of a wall next to a hidden corner. After two points on each of the
+     * two walls the corner is added where the walls meet.
+     */
+    fun captureHiddenCornerPoint(): HiddenCornerCapture? {
+        synchronized(stateLock) {
+            val hit = latestHitWorldPos ?: return null
+            val points = (hiddenCornerPoints + hit).map { Point2D(it[0] * 1000.0, it[2] * 1000.0) }
+            if (points.size % 2 == 0 && !RoomEditing.isLongEnoughBase(points[points.size - 2], points.last())) {
+                return HiddenCornerCapture.TooClose
+            }
+            if (points.size < 4) {
+                hiddenCornerPoints += hit.copyOf()
+                return HiddenCornerCapture.PointAdded
+            }
+            hiddenCornerPoints.clear()
+            val corner = RoomEditing.hiddenCorner(points) ?: return HiddenCornerCapture.WallsDoNotMeet
+            val world = floatArrayOf((corner.xMm / 1000.0).toFloat(), hit[1], (corner.yMm / 1000.0).toFloat())
+            val floorY = currentFloorYLocked()
+            val corners = floorCorners.map { it.worldPos(floorY) }
+            val placed = if (lockRightAngles && corners.size >= 2) constrainToRightAngle(world, corners) else world
+            return HiddenCornerCapture.CornerAdded(addCornerLocked(placed))
+        }
+    }
+
+    /** Removes the last point captured for a hidden corner. */
+    fun undoHiddenCornerPoint() {
+        synchronized(stateLock) {
+            if (hiddenCornerPoints.isNotEmpty()) hiddenCornerPoints.removeAt(hiddenCornerPoints.lastIndex)
+        }
+    }
+
+    private fun addCornerLocked(position: FloatArray): Point2D {
+        val floorY = currentFloorYLocked() ?: position[1]
+        val worldPt = floatArrayOf(position[0], floorY, position[2])
+
+        val cornerAnchor = try {
+            session?.createAnchor(Pose.makeTranslation(worldPt[0], worldPt[1], worldPt[2]))
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not create corner anchor, falling back to raw pose", e)
+            null
+        }
+
+        if (floorPlaneAnchor == null && cornerAnchor != null) {
+            floorPlaneAnchor = cornerAnchor
+            lockedFloorY = worldPt[1]
+        }
+
+        floorCorners.add(CornerNode(cornerAnchor, worldPt))
+        val origin = floorCorners.first().worldPos(floorY)
+        return Point2D((worldPt[0] - origin[0]) * 1000.0, (worldPt[2] - origin[2]) * 1000.0)
     }
 
     /**
@@ -339,51 +393,7 @@ class ArGlRenderer(
             val hit = latestHitWorldPos ?: return null
             val baseFloorY = currentFloorYLocked() ?: return null
             val deltaMm = ((hit[1] - baseFloorY) * 1000.0).roundToInt()
-            return if (deltaMm in 1200..10000) deltaMm else null
-        }
-    }
-
-    /**
-     * Captures the current 3D world XYZ position (meters) for an opening/element corner on a wall.
-     */
-    fun captureOpeningCorner(): FloatArray? {
-        synchronized(stateLock) {
-            return latestHitWorldPos?.copyOf()
-        }
-    }
-
-    /**
-     * Projects a 3D world point (meters) into room-local coordinates:
-     * `(xMm, yMm, elevationFromFloorMm)`.
-     */
-    fun projectWorldPointToRoomMm(worldPos: FloatArray): Triple<Double, Double, Double>? {
-        synchronized(stateLock) {
-            if (floorCorners.isEmpty()) return null
-            val baseFloorY = currentFloorYLocked() ?: floorCorners.first().fallbackWorld[1]
-            val origin = floorCorners.first().worldPos(baseFloorY)
-            val xMm = (worldPos[0] - origin[0]) * 1000.0
-            val yMm = (worldPos[2] - origin[2]) * 1000.0
-            val zElevationMm = (worldPos[1] - baseFloorY) * 1000.0
-            return Triple(xMm, yMm, zElevationMm)
-        }
-    }
-
-    /**
-     * Clears all captured floor corners, anchors, opening markers, and hit state.
-     */
-    fun clearAll() {
-        synchronized(stateLock) {
-            floorCorners.forEach { it.detach() }
-            floorCorners.clear()
-            try {
-                floorPlaneAnchor?.detach()
-            } catch (_: Exception) {
-            }
-            floorPlaneAnchor = null
-            lockedFloorY = null
-            pendingOpeningFirstCornerWorld = null
-            latestHitWorldPos = null
-            smoothedReticlePos = null
+            return deltaMm.takeIf { it in LengthLimits.CEILING }
         }
     }
 
@@ -486,6 +496,7 @@ class ArGlRenderer(
             val cornersSnapshot: List<FloatArray>
             val placedElementsSnapshot: List<WallElement>
             val openingFirstSnapshot: FloatArray?
+            val hiddenPointsSnapshot: List<FloatArray>
             val floorY: Float?
 
             synchronized(stateLock) {
@@ -493,6 +504,7 @@ class ArGlRenderer(
                 cornersSnapshot = floorCorners.map { it.worldPos(floorY) }
                 placedElementsSnapshot = placedWallElements
                 openingFirstSnapshot = pendingOpeningFirstCornerWorld?.copyOf()
+                hiddenPointsSnapshot = hiddenCornerPoints.toList()
             }
 
             val rawHitWorldPos = computeStableCenterHit(
@@ -504,7 +516,9 @@ class ArGlRenderer(
             )
 
             // Apply 90° right-angle lock in FLOOR mode when enabled and >= 2 corners exist
-            val constrainedRawHit = if (mode == ArScanMode.FLOOR && lockRightAngles && rawHitWorldPos != null && cornersSnapshot.size >= 2) {
+            val constrainedRawHit = if (mode == ArScanMode.FLOOR && lockRightAngles && !hiddenCornerMode &&
+                rawHitWorldPos != null && cornersSnapshot.size >= 2
+            ) {
                 constrainToRightAngle(rawHitWorldPos, cornersSnapshot)
             } else {
                 rawHitWorldPos
@@ -513,10 +527,20 @@ class ArGlRenderer(
             // In OPENING mode, project cursor directly onto the nearest (or active) measured wall line on the floor
             val wallProj: WallProjection? = if (mode == ArScanMode.OPENING && constrainedRawHit != null && cornersSnapshot.size >= 3) {
                 val activeWallIdx = synchronized(stateLock) { pendingOpeningWallStart?.first }
-                if (activeWallIdx != null) {
+                val onFloorLine = if (activeWallIdx != null) {
                     projectWorldPointOntoSpecificWall(constrainedRawHit, activeWallIdx, cornersSnapshot)
                 } else {
                     projectWorldPointOntoNearestWall(constrainedRawHit, cornersSnapshot)
+                }
+                if (measuresOpeningHeight && onFloorLine != null) {
+                    val base = onFloorLine.worldPos
+                    val aimedY = constrainedRawHit[1].coerceAtLeast(base[1])
+                    onFloorLine.copy(
+                        worldPos = floatArrayOf(base[0], aimedY, base[2]),
+                        heightMeters = aimedY - base[1]
+                    )
+                } else {
+                    onFloorLine
                 }
             } else {
                 null
@@ -571,6 +595,7 @@ class ArGlRenderer(
                 corners = cornersSnapshot,
                 placedElements = placedElementsSnapshot,
                 openingFirstCorner = openingFirstSnapshot,
+                hiddenPoints = hiddenPointsSnapshot,
                 currentHit = hitWorldPos,
                 floorY = floorY
             )
@@ -950,6 +975,7 @@ class ArGlRenderer(
         corners: List<FloatArray>,
         placedElements: List<WallElement>,
         openingFirstCorner: FloatArray?,
+        hiddenPoints: List<FloatArray>,
         currentHit: FloatArray?,
         floorY: Float?
     ) {
@@ -984,7 +1010,7 @@ class ArGlRenderer(
         }
 
         // 2. Preview line from last corner to current hit during FLOOR mode
-        if (mode == ArScanMode.FLOOR && corners.isNotEmpty() && currentHit != null) {
+        if (mode == ArScanMode.FLOOR && !hiddenCornerMode && corners.isNotEmpty() && currentHit != null) {
             val last = corners.last()
             val previewLine = floatArrayOf(
                 last[0], last[1], last[2],
@@ -996,6 +1022,16 @@ class ArGlRenderer(
                 mode = GLES20.GL_LINES,
                 r = 1.0f, g = 0.84f, b = 0.25f, a = 0.92f
             )
+        }
+
+        // 2b. Feet of the walls that meet in a hidden corner
+        if (mode == ArScanMode.FLOOR && hiddenPoints.isNotEmpty()) {
+            val ends = if (hiddenPoints.size % 2 == 1 && currentHit != null) hiddenPoints + currentHit else hiddenPoints
+            GLES20.glLineWidth(8.0f)
+            ends.chunked(2).filter { it.size == 2 }.forEach { (from, to) ->
+                drawPrimitives(from + to, GLES20.GL_LINES, 1.0f, 0.65f, 0.0f, 0.95f)
+            }
+            hiddenPoints.forEach { drawHorizontalRing(it, 0.035f, 1.0f, 0.65f, 0.0f, 1.0f) }
         }
 
         // 3. Floor corner markers (ring + short vertical corner pin + bright center point)
@@ -1078,7 +1114,20 @@ class ArGlRenderer(
 
         // 4. Opening segment highlighted directly along the measured wall line during OPENING mode
         if (mode == ArScanMode.OPENING) {
-            if (openingFirstCorner != null && currentHit != null) {
+            if (openingFirstCorner != null && currentHit != null && measuresOpeningHeight) {
+                // Element spanned between two opposite corners on the wall
+                val x0 = openingFirstCorner[0]
+                val y0 = openingFirstCorner[1]
+                val z0 = openingFirstCorner[2]
+                val spanned = floatArrayOf(
+                    x0, y0, z0,
+                    currentHit[0], y0, currentHit[2],
+                    currentHit[0], currentHit[1], currentHit[2],
+                    x0, currentHit[1], z0
+                )
+                GLES20.glLineWidth(8.0f)
+                drawPrimitives(spanned, GLES20.GL_LINE_LOOP, 1.0f, 0.65f, 0.0f, 1.0f)
+            } else if (openingFirstCorner != null && currentHit != null) {
                 val wallOpeningSegment = floatArrayOf(
                     openingFirstCorner[0], openingFirstCorner[1] + 0.015f, openingFirstCorner[2],
                     currentHit[0], currentHit[1] + 0.015f, currentHit[2]
@@ -1103,9 +1152,11 @@ class ArGlRenderer(
                 drawPrimitives(post2, GLES20.GL_LINES, 1.0f, 0.65f, 0.0f, 0.9f)
             } else if (currentHit != null) {
                 // Single sliding vertical guide on the wall before 1st point is tapped
+                val guideFrom = if (measuresOpeningHeight) floorY ?: currentHit[1] else currentHit[1]
+                val guideTo = if (measuresOpeningHeight) currentHit[1] else currentHit[1] + 1.2f
                 val guide = floatArrayOf(
-                    currentHit[0], currentHit[1], currentHit[2],
-                    currentHit[0], currentHit[1] + 1.2f, currentHit[2]
+                    currentHit[0], guideFrom, currentHit[2],
+                    currentHit[0], guideTo, currentHit[2]
                 )
                 GLES20.glLineWidth(5.0f)
                 drawPrimitives(guide, GLES20.GL_LINES, 1.0f, 0.78f, 0.2f, 0.85f)
@@ -1195,10 +1246,13 @@ class ArGlRenderer(
         a: Float,
         pointSize: Float = 16.0f
     ) {
-        val buffer = createFloatBuffer(vertices)
+        if (overlayBuffer.capacity() < vertices.size) overlayBuffer = createFloatBuffer(vertices)
+        overlayBuffer.clear()
+        overlayBuffer.put(vertices)
+        overlayBuffer.position(0)
         GLES20.glUniform4f(overlayColorUniform, r, g, b, a)
         GLES20.glUniform1f(overlayPointSizeUniform, pointSize)
-        GLES20.glVertexAttribPointer(overlayPositionAttrib, 3, GLES20.GL_FLOAT, false, 0, buffer)
+        GLES20.glVertexAttribPointer(overlayPositionAttrib, 3, GLES20.GL_FLOAT, false, 0, overlayBuffer)
         GLES20.glEnableVertexAttribArray(overlayPositionAttrib)
         GLES20.glDrawArrays(mode, 0, vertices.size / 3)
         GLES20.glDisableVertexAttribArray(overlayPositionAttrib)

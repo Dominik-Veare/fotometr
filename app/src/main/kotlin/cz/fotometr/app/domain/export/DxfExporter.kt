@@ -1,5 +1,9 @@
 package cz.fotometr.app.domain.export
 
+import cz.fotometr.app.domain.geometry.ApartmentEditing
+import cz.fotometr.app.domain.geometry.RoomGeometry
+import cz.fotometr.app.domain.geometry.WallLayout
+import cz.fotometr.app.domain.geometry.WallSpan
 import cz.fotometr.app.domain.model.Apartment
 import cz.fotometr.app.domain.model.DoorSwing
 import cz.fotometr.app.domain.model.InteriorElement
@@ -8,6 +12,7 @@ import cz.fotometr.app.domain.model.Point2D
 import cz.fotometr.app.domain.model.Room
 import cz.fotometr.app.domain.model.WallElement
 import cz.fotometr.app.domain.model.WallElementType
+import java.nio.charset.Charset
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
@@ -27,7 +32,7 @@ enum class DxfUnit(
 
 /**
  * Pure-Kotlin ASCII DXF (AC1009 / R12-compatible) exporter for Fotometr floor plans.
- * Self-contained math helpers; flips Y axis (dxfY = -worldY) so plans are upright in CAD software.
+ * Flips Y axis (dxfY = -worldY) so plans are upright in CAD software.
  */
 object DxfExporter {
 
@@ -37,6 +42,9 @@ object DxfExporter {
     const val LAYER_ELEMENTS = "ELEMENTS"
     const val LAYER_DIMENSIONS = "DIMENSIONS"
     const val LAYER_TEXT = "TEXT"
+
+    /** R12 text has no Unicode, the header names the Central European code page instead. */
+    private val CHARSET: Charset = Charset.forName("windows-1250")
 
     private data class LayerDef(val name: String, val colorIndex: Int)
 
@@ -49,6 +57,10 @@ object DxfExporter {
         LayerDef(LAYER_TEXT, 2)         // Yellow
     )
 
+    /** File content in the code page announced in the header. */
+    fun exportBytes(apartment: Apartment, unit: DxfUnit = DxfUnit.MILLIMETERS): ByteArray =
+        export(apartment, unit).toByteArray(CHARSET)
+
     fun export(
         apartment: Apartment,
         unit: DxfUnit = DxfUnit.MILLIMETERS
@@ -59,6 +71,8 @@ object DxfExporter {
         w.sectionStart("HEADER")
         w.pair(9, "\$ACADVER")
         w.pair(1, "AC1009")
+        w.pair(9, "\$DWGCODEPAGE")
+        w.pair(3, "ANSI_1250")
         w.pair(9, "\$INSUNITS")
         w.pair(70, unit.insUnitsCode)
         w.sectionEnd()
@@ -71,8 +85,8 @@ object DxfExporter {
 
         // ENTITIES
         w.sectionStart("ENTITIES")
-        for (room in apartment.rooms) {
-            emitRoom(w, room, unit)
+        for (room in ApartmentEditing.repairDoorLinks(apartment).rooms) {
+            emitRoom(w, RoomGeometry.roomInWorld(room), unit)
         }
         w.sectionEnd()
 
@@ -80,15 +94,12 @@ object DxfExporter {
         return w.toString()
     }
 
+    /** [room] is already placed in apartment coordinates. */
     private fun emitRoom(w: DxfWriter, room: Room, unit: DxfUnit) {
         if (room.vertices.size < 3) return
 
-        val worldVerts = room.vertices.map { toWorld(it, room) }
-        val signedArea2 = polygonSignedArea2(worldVerts)
-        // In screen coords (+X right, +Y down), CW has signedArea2 > 0
-        val cwSign = if (signedArea2 >= 0.0) 1.0 else -1.0
-        val areaM2 = abs(signedArea2) / 2.0 / 1_000_000.0
-
+        val worldVerts = room.vertices
+        val outerCorners = WallLayout.outerCorners(worldVerts) { room.thicknessForWall(it) }
         val n = worldVerts.size
         for (i in 0 until n) {
             val a = worldVerts[i]
@@ -101,22 +112,37 @@ object DxfExporter {
             val tx = dx / len
             val ty = dy / len
             // Inward & outward unit normals in world coords (+X right, +Y down)
-            val inX = -ty * cwSign
-            val inY = tx * cwSign
-            val outX = ty * cwSign
-            val outY = -tx * cwSign
+            val outward = RoomGeometry.outwardNormal(worldVerts, i)
+            val outX = outward.xMm
+            val outY = outward.yMm
+            val inX = -outX
+            val inY = -outY
 
             val thickness = room.thicknessForWall(i).toDouble()
 
-            // Inner wall face
-            w.line(LAYER_WALLS, a.xMm, a.yMm, b.xMm, b.yMm)
+            // Inner wall face, interrupted by doors and windows
+            for (span in WallLayout.solidSpans(room, i, 0.0, len)) {
+                w.line(
+                    LAYER_WALLS,
+                    a.xMm + tx * span.startMm, a.yMm + ty * span.startMm,
+                    a.xMm + tx * span.endMm, a.yMm + ty * span.endMm
+                )
+            }
 
-            // Outer offset wall face
-            val oaX = a.xMm + outX * thickness
-            val oaY = a.yMm + outY * thickness
-            val obX = b.xMm + outX * thickness
-            val obY = b.yMm + outY * thickness
-            w.line(LAYER_WALLS, oaX, oaY, obX, obY)
+            // Outer wall face up to the corners shared with the neighbouring walls
+            val (outerStart, outerEnd) = outerCorners[i]
+            fun along(p: Point2D) = (p.xMm - a.xMm) * tx + (p.yMm - a.yMm) * ty
+            for (span in WallLayout.solidSpans(room, i, along(outerStart), along(outerEnd))) {
+                w.line(
+                    LAYER_WALLS,
+                    a.xMm + tx * span.startMm + outX * thickness, a.yMm + ty * span.startMm + outY * thickness,
+                    a.xMm + tx * span.endMm + outX * thickness, a.yMm + ty * span.endMm + outY * thickness
+                )
+            }
+            val nextOuterStart = outerCorners[(i + 1) % n].first
+            if (RoomGeometry.distanceMm(outerEnd, nextOuterStart) >= 1.0) {
+                w.line(LAYER_WALLS, outerEnd.xMm, outerEnd.yMm, nextOuterStart.xMm, nextOuterStart.yMm)
+            }
 
             // Wall elements anchored to wall i
             val elementsOnWall = room.wallElements.filter { it.wallIndex == i }
@@ -136,32 +162,30 @@ object DxfExporter {
                 )
             }
 
-            // Wall dimension line + ticks + length label
-            emitWallDimension(
-                w = w,
-                unit = unit,
-                a = a,
-                b = b,
-                len = len,
-                tx = tx,
-                ty = ty,
-                outX = outX,
-                outY = outY,
-                thickness = thickness
+            // Openings are dimensioned closer to the wall, the whole wall further out
+            fun dimension(span: WallSpan, offset: Double) {
+                val from = Point2D(a.xMm + tx * span.startMm, a.yMm + ty * span.startMm)
+                val to = Point2D(a.xMm + tx * span.endMm, a.yMm + ty * span.endMm)
+                emitDimension(w, unit, from, to, outward, gapMm = thickness + 40.0, offsetMm = thickness + offset)
+            }
+            val openingSpans = WallLayout.openingDimensions(room, i)
+            openingSpans.forEach { dimension(it, OPENING_DIMENSION_OFFSET_MM) }
+            dimension(
+                WallSpan(0.0, len),
+                if (openingSpans.isEmpty()) OPENING_DIMENSION_OFFSET_MM else WALL_DIMENSION_OFFSET_MM
             )
         }
 
         // Interior freestanding elements (pillars)
         for (pillar in room.interiorElements) {
-            emitInteriorElement(w, room, pillar)
+            emitInteriorElement(w, pillar)
         }
 
-        // Room labels centered at polygon centroid
-        val centroid = polygonCentroid(worldVerts, signedArea2)
+        val centroid = WallLayout.labelPoint(worldVerts)
         val textHeightMm = 140.0
         val lineSpacingMm = 210.0
 
-        val areaText = "${formatCzech(areaM2, 2)} m²"
+        val areaText = "${formatCzech(RoomGeometry.netFloorAreaSqM(room), 2)} m²"
         val heightText = "v = ${formatCzech(room.ceilingHeightMm / 1000.0, 2)} m"
 
         w.centeredText(
@@ -239,36 +263,27 @@ object DxfExporter {
                         ex + outX * (midOff + gap), ey + outY * (midOff + gap)
                     )
                 } else {
-                    val isInward = elem.doorSwing == DoorSwing.INWARD_LEFT ||
-                        elem.doorSwing == DoorSwing.INWARD_RIGHT
-                    val isLeftHinge = elem.doorSwing == DoorSwing.INWARD_LEFT ||
-                        elem.doorSwing == DoorSwing.OUTWARD_LEFT
-
-                    val swingX = if (isInward) inX else outX
-                    val swingY = if (isInward) inY else outY
-
-                    val hingeOffset = if (isInward) 0.0 else thickness
-                    val hx = (if (isLeftHinge) sx else ex) + outX * hingeOffset
-                    val hy = (if (isLeftHinge) sy else ey) + outY * hingeOffset
-                    val lx = (if (isLeftHinge) ex else sx) + outX * hingeOffset
-                    val ly = (if (isLeftHinge) ey else sy) + outY * hingeOffset
-
-                    val openX = hx + swingX * width
-                    val openY = hy + swingY * width
-
-                    // Door leaf
-                    w.line(LAYER_DOORS, hx, hy, openX, openY)
+                    val inward = elem.doorSwing == DoorSwing.INWARD_LEFT || elem.doorSwing == DoorSwing.INWARD_RIGHT
+                    val face = if (inward) 0.0 else thickness
+                    val leaf = WallLayout.doorLeaf(
+                        start = Point2D(sx + outX * face, sy + outY * face),
+                        end = Point2D(ex + outX * face, ey + outY * face),
+                        outward = Point2D(outX, outY),
+                        swing = elem.doorSwing
+                    ) ?: return
+                    val hinge = leaf.hinge
+                    w.line(LAYER_DOORS, hinge.xMm, hinge.yMm, leaf.open.xMm, leaf.open.yMm)
 
                     // 90-degree swing arc in DXF coordinates (Y is flipped)
-                    val angleLatch = dxfAngleDeg(lx - hx, -(ly - hy))
-                    val angleOpen = dxfAngleDeg(openX - hx, -(openY - hy))
+                    val angleLatch = dxfAngleDeg(leaf.latch.xMm - hinge.xMm, hinge.yMm - leaf.latch.yMm)
+                    val angleOpen = dxfAngleDeg(leaf.open.xMm - hinge.xMm, hinge.yMm - leaf.open.yMm)
                     val ccwDelta = normalizeDeg(angleOpen - angleLatch)
                     val (arcStart, arcEnd) = if (ccwDelta <= 180.0) {
                         angleLatch to angleOpen
                     } else {
                         angleOpen to angleLatch
                     }
-                    w.arc(LAYER_DOORS, hx, hy, width, arcStart, arcEnd)
+                    w.arc(LAYER_DOORS, hinge.xMm, hinge.yMm, width, arcStart, arcEnd)
                 }
             }
 
@@ -335,38 +350,38 @@ object DxfExporter {
         w.line(layer, sx2, sy2, sx, sy)
     }
 
-    private fun emitWallDimension(
+    /** Dimension of the part [a]–[b] of a wall, drawn [offsetMm] outside of the inner wall face. */
+    private fun emitDimension(
         w: DxfWriter,
         unit: DxfUnit,
         a: Point2D,
         b: Point2D,
-        len: Double,
-        tx: Double,
-        ty: Double,
-        outX: Double,
-        outY: Double,
-        thickness: Double
+        outward: Point2D,
+        gapMm: Double,
+        offsetMm: Double
     ) {
-        val dimOffset = thickness + 300.0
         val extOverhang = 80.0
         val tickHalf = 55.0
+        val textHeight = 110.0
+        val outX = outward.xMm
+        val outY = outward.yMm
+        val len = RoomGeometry.distanceMm(a, b)
+        val tx = (b.xMm - a.xMm) / len
+        val ty = (b.yMm - a.yMm) / len
 
-        val daX = a.xMm + outX * dimOffset
-        val daY = a.yMm + outY * dimOffset
-        val dbX = b.xMm + outX * dimOffset
-        val dbY = b.yMm + outY * dimOffset
+        val daX = a.xMm + outX * offsetMm
+        val daY = a.yMm + outY * offsetMm
+        val dbX = b.xMm + outX * offsetMm
+        val dbY = b.yMm + outY * offsetMm
 
         // Extension lines
-        w.line(
-            LAYER_DIMENSIONS,
-            a.xMm + outX * (thickness + 40.0), a.yMm + outY * (thickness + 40.0),
-            a.xMm + outX * (dimOffset + extOverhang), a.yMm + outY * (dimOffset + extOverhang)
-        )
-        w.line(
-            LAYER_DIMENSIONS,
-            b.xMm + outX * (thickness + 40.0), b.yMm + outY * (thickness + 40.0),
-            b.xMm + outX * (dimOffset + extOverhang), b.yMm + outY * (dimOffset + extOverhang)
-        )
+        for (p in listOf(a, b)) {
+            w.line(
+                LAYER_DIMENSIONS,
+                p.xMm + outX * gapMm, p.yMm + outY * gapMm,
+                p.xMm + outX * (offsetMm + extOverhang), p.yMm + outY * (offsetMm + extOverhang)
+            )
+        }
 
         // Dimension line
         w.line(LAYER_DIMENSIONS, daX, daY, dbX, dbY)
@@ -377,30 +392,30 @@ object DxfExporter {
         w.line(LAYER_DIMENSIONS, daX - diagX, daY - diagY, daX + diagX, daY + diagY)
         w.line(LAYER_DIMENSIONS, dbX - diagX, dbY - diagY, dbX + diagX, dbY + diagY)
 
-        // Dimension label
-        val midX = (daX + dbX) * 0.5 + outX * 110.0
-        val midY = (daY + dbY) * 0.5 + outY * 110.0
+        val label = when (unit) {
+            DxfUnit.MILLIMETERS -> "${Math.round(len)}"
+            DxfUnit.METERS -> String.format(Locale.US, "%.2f", len / 1000.0)
+        }
+        // A label wider than its dimension goes to the other side of the line, away from its neighbours
+        val fits = label.length * textHeight * 0.8 <= len
+        val labelShift = if (fits) textHeight else -textHeight
         val rawAngle = dxfAngleDeg(b.xMm - a.xMm, -(b.yMm - a.yMm))
         val readableAngle = when {
             rawAngle > 90.0 && rawAngle <= 270.0 -> normalizeDeg(rawAngle + 180.0)
             else -> rawAngle
         }
-        val label = when (unit) {
-            DxfUnit.MILLIMETERS -> "${Math.round(len)}"
-            DxfUnit.METERS -> String.format(Locale.US, "%.2f", len / 1000.0)
-        }
         w.centeredText(
             layer = LAYER_DIMENSIONS,
-            xMm = midX,
-            yMm = midY,
-            heightMm = 110.0,
+            xMm = (daX + dbX) * 0.5 + outX * labelShift,
+            yMm = (daY + dbY) * 0.5 + outY * labelShift,
+            heightMm = textHeight,
             rotationDeg = readableAngle,
             text = label
         )
     }
 
-    private fun emitInteriorElement(w: DxfWriter, room: Room, pillar: InteriorElement) {
-        val center = toWorld(pillar.center, room)
+    private fun emitInteriorElement(w: DxfWriter, pillar: InteriorElement) {
+        val center = pillar.center
         when (pillar.shape) {
             PillarShape.CIRCULAR -> {
                 val radiusMm = pillar.widthMm / 2.0
@@ -413,7 +428,7 @@ object DxfExporter {
                 val hw = pillar.widthMm / 2.0
                 val hd = pillar.depthMm / 2.0
                 if (hw <= 0.0 || hd <= 0.0) return
-                val rad = Math.toRadians(room.rotationDeg + pillar.rotationDeg)
+                val rad = Math.toRadians(pillar.rotationDeg)
                 val cos = cos(rad)
                 val sin = sin(rad)
                 val localCorners = listOf(
@@ -437,50 +452,6 @@ object DxfExporter {
         }
     }
 
-    // ---- Pure local geometry helpers ----
-
-    private fun toWorld(local: Point2D, room: Room): Point2D {
-        val rad = Math.toRadians(room.rotationDeg)
-        val cos = cos(rad)
-        val sin = sin(rad)
-        return Point2D(
-            xMm = local.xMm * cos - local.yMm * sin + room.offsetXMm,
-            yMm = local.xMm * sin + local.yMm * cos + room.offsetYMm
-        )
-    }
-
-    private fun polygonSignedArea2(verts: List<Point2D>): Double {
-        var sum = 0.0
-        val n = verts.size
-        for (i in 0 until n) {
-            val a = verts[i]
-            val b = verts[(i + 1) % n]
-            sum += a.xMm * b.yMm - b.xMm * a.yMm
-        }
-        return sum
-    }
-
-    private fun polygonCentroid(verts: List<Point2D>, signedArea2: Double): Point2D {
-        if (abs(signedArea2) < 1e-6) {
-            return Point2D(
-                verts.map { it.xMm }.average(),
-                verts.map { it.yMm }.average()
-            )
-        }
-        var cx = 0.0
-        var cy = 0.0
-        val n = verts.size
-        for (i in 0 until n) {
-            val a = verts[i]
-            val b = verts[(i + 1) % n]
-            val cross = a.xMm * b.yMm - b.xMm * a.yMm
-            cx += (a.xMm + b.xMm) * cross
-            cy += (a.yMm + b.yMm) * cross
-        }
-        val factor = 1.0 / (3.0 * signedArea2)
-        return Point2D(cx * factor, cy * factor)
-    }
-
     private fun dxfAngleDeg(dx: Double, dy: Double): Double =
         normalizeDeg(atan2(dy, dx) * 180.0 / PI)
 
@@ -491,6 +462,19 @@ object DxfExporter {
 
     private fun formatCzech(value: Double, decimals: Int): String =
         String.format(Locale.US, "%.${decimals}f", value).replace('.', ',')
+
+    /** Characters missing in the code page are written as a \U+XXXX sequence, which CAD programs decode. */
+    private fun escapeText(text: String): String {
+        val encoder = CHARSET.newEncoder()
+        return buildString {
+            for (c in text.replace('\n', ' ')) {
+                if (encoder.canEncode(c)) append(c) else append(String.format(Locale.US, "\\U+%04X", c.code))
+            }
+        }
+    }
+
+    private const val OPENING_DIMENSION_OFFSET_MM = 300.0
+    private const val WALL_DIMENSION_OFFSET_MM = 620.0
 
     // ---- Low-level DXF writer ----
 
@@ -601,7 +585,7 @@ object DxfExporter {
             pair(20, dxfY)
             pair(30, 0.0)
             pair(40, heightMm * scale)
-            pair(1, text.replace('\n', ' '))
+            pair(1, escapeText(text))
             pair(50, rotationDeg)
             pair(72, 1) // Horizontal center
             pair(73, 2) // Vertical middle

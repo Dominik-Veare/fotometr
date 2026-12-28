@@ -15,7 +15,6 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.round
-import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlin.math.sin
 
@@ -77,6 +76,39 @@ object RoomGeometry {
     fun polygonAreaSqM(vertices: List<Point2D>): Double {
         if (vertices.size < 3) return 0.0
         return abs(signedArea2Mm2(vertices)) * 0.5 / 1_000_000.0
+    }
+
+    fun centroid(vertices: List<Point2D>): Point2D {
+        val area2 = signedArea2Mm2(vertices)
+        if (abs(area2) < EPS) {
+            return Point2D(vertices.map { it.xMm }.average(), vertices.map { it.yMm }.average())
+        }
+        var cx = 0.0
+        var cy = 0.0
+        for (i in vertices.indices) {
+            val a = vertices[i]
+            val b = vertices[(i + 1) % vertices.size]
+            val cross = a.xMm * b.yMm - b.xMm * a.yMm
+            cx += (a.xMm + b.xMm) * cross
+            cy += (a.yMm + b.yMm) * cross
+        }
+        return Point2D(cx / (3.0 * area2), cy / (3.0 * area2))
+    }
+
+    fun contains(polygon: List<Point2D>, point: Point2D): Boolean {
+        var inside = false
+        var j = polygon.lastIndex
+        for (i in polygon.indices) {
+            val a = polygon[i]
+            val b = polygon[j]
+            if ((a.yMm > point.yMm) != (b.yMm > point.yMm) &&
+                point.xMm < (b.xMm - a.xMm) * (point.yMm - a.yMm) / (b.yMm - a.yMm) + a.xMm
+            ) {
+                inside = !inside
+            }
+            j = i
+        }
+        return inside
     }
 
     fun netFloorAreaSqM(room: Room): Double {
@@ -275,17 +307,7 @@ object RoomGeometry {
             }
         }
 
-        val updatedRoom = room.copy(vertices = updatedVertices)
-        val clampedElements = updatedRoom.wallElements.map { elem ->
-            val lenMm = wallLengthMm(updatedRoom, elem.wallIndex).roundToInt().coerceAtLeast(0)
-            if (elem.offsetFromStartMm + elem.widthMm > lenMm) {
-                val clampedOffset = (lenMm - elem.widthMm).coerceAtLeast(0)
-                elem.copy(offsetFromStartMm = clampedOffset)
-            } else {
-                elem
-            }
-        }
-        return updatedRoom.copy(wallElements = clampedElements)
+        return RoomEditing.clampElementsToWalls(room.copy(vertices = updatedVertices))
     }
 
     fun roomLocalToWorld(point: Point2D, room: Room): Point2D {
@@ -300,6 +322,17 @@ object RoomGeometry {
 
     fun roomWorldVertices(room: Room): List<Point2D> =
         room.vertices.map { roomLocalToWorld(it, room) }
+
+    /** The same room described directly in apartment coordinates, without offset and rotation. */
+    fun roomInWorld(room: Room): Room = room.copy(
+        vertices = roomWorldVertices(room),
+        interiorElements = room.interiorElements.map {
+            it.copy(center = roomLocalToWorld(it.center, room), rotationDeg = it.rotationDeg + room.rotationDeg)
+        },
+        offsetXMm = 0.0,
+        offsetYMm = 0.0,
+        rotationDeg = 0.0
+    )
 
     fun boundingBox(points: List<Point2D>): BoundingBox {
         if (points.isEmpty()) return BoundingBox(0.0, 0.0, 0.0, 0.0)

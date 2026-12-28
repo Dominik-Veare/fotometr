@@ -4,8 +4,12 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.opengl.GLSurfaceView
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -34,7 +38,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -53,7 +56,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -71,15 +73,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -93,23 +100,20 @@ import com.google.ar.core.exceptions.UnavailableArcoreNotInstalledException
 import com.google.ar.core.exceptions.UnavailableDeviceNotCompatibleException
 import com.google.ar.core.exceptions.UnavailableSdkTooOldException
 import com.google.ar.core.exceptions.UnavailableUserDeclinedInstallationException
+import cz.fotometr.app.R
+import cz.fotometr.app.domain.geometry.RoomEditing
+import cz.fotometr.app.domain.geometry.RoomGeometry
+import cz.fotometr.app.domain.geometry.measuredSizeOf
 import cz.fotometr.app.domain.model.DisplayUnit
 import cz.fotometr.app.domain.model.Point2D
 import cz.fotometr.app.domain.model.Room
 import cz.fotometr.app.domain.model.WallElement
 import cz.fotometr.app.domain.model.WallElementType
+import cz.fotometr.app.ui.common.RoomNameField
+import cz.fotometr.app.ui.room.CeilingHeightSheet
 import kotlinx.coroutines.delay
-import java.util.Locale
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.round
-import kotlin.math.roundToInt
-import kotlin.math.sin
 
 private enum class ArScannerStep(val stepNumber: Int, val titleCs: String) {
     FLOOR_CORNERS(1, "Rohy podlahy"),
@@ -127,7 +131,6 @@ private sealed interface ArSetupState {
 private val PillScrimColor = Color(0xBD0D1117)
 private val AccentEmerald = Color(0xFF00E5B0)
 private val CeilingPresetsMm = listOf(2500, 2600, 2700, 3000)
-private val QuickRoomNames = listOf("Obývák", "Ložnice", "Kuchyně", "Koupelna", "Chodba")
 
 /**
  * Guided 4-step ARCore room scanner with one-handed bottom thumb controls
@@ -136,12 +139,16 @@ private val QuickRoomNames = listOf("Obývák", "Ložnice", "Kuchyně", "Koupeln
 @Composable
 fun ArRoomScannerScreen(
     displayUnit: DisplayUnit,
+    defaultRoomName: String,
     onRoomCaptured: (Room) -> Unit,
     onSwitchToManual: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    // The running scanner replaces this with its own step by step handler.
+    BackHandler(onBack = onBack)
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -150,12 +157,28 @@ fun ArRoomScannerScreen(
         )
     }
     var permissionDenied by remember { mutableStateOf(false) }
+    /** Android does not ask again after repeated denial, only the system settings help then. */
+    var permissionBlocked by remember { mutableStateOf(false) }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasCameraPermission = granted
         permissionDenied = !granted
+        permissionBlocked = !granted && context.findActivity()
+            ?.let { ActivityCompat.shouldShowRequestPermissionRationale(it, Manifest.permission.CAMERA) } == false
+    }
+
+    // The permission can be granted in the system settings meanwhile.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasCameraPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                    PackageManager.PERMISSION_GRANTED
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(Unit) {
@@ -171,10 +194,22 @@ fun ArRoomScannerScreen(
             } else {
                 "Vyžadován přístup ke kameře"
             },
-            message = "Pro AR měření místnosti potřebuje Fotometr přístup ke kameře. " +
-                "Můžete oprávnění povolit, nebo přejít na ruční 2D zadání.",
-            canRetryPermission = true,
-            onRetryPermission = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
+            message = if (permissionBlocked) {
+                stringResource(R.string.camera_blocked)
+            } else {
+                "Pro AR měření místnosti potřebuje Fotometr přístup ke kameře. " +
+                    "Můžeš ho povolit, nebo zadat místnost ručně."
+            },
+            permissionButton = stringResource(if (permissionBlocked) R.string.open_settings else R.string.allow_camera),
+            onPermissionButton = {
+                if (permissionBlocked) {
+                    context.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                    )
+                } else {
+                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                }
+            },
             onSwitchToManual = onSwitchToManual,
             onBack = onBack
         )
@@ -211,7 +246,7 @@ fun ArRoomScannerScreen(
 
         if (!availability.isSupported) {
             arSetupState = ArSetupState.Unavailable(
-                "Toto zařízení nepodporuje Google ARCore. Místnost můžete snadno zadat v ručním 2D editoru."
+                "Toto zařízení nepodporuje Google ARCore. Místnost můžeš snadno zadat ručně."
             )
             return@LaunchedEffect
         }
@@ -219,7 +254,7 @@ fun ArRoomScannerScreen(
         val activity = context.findActivity()
         if (activity == null) {
             arSetupState = ArSetupState.Unavailable(
-                "Nepodařilo se spustit AR kameru. Použijte prosím ruční 2D zadání."
+                "Nepodařilo se spustit AR kameru. Zadej místnost ručně."
             )
             return@LaunchedEffect
         }
@@ -246,7 +281,7 @@ fun ArRoomScannerScreen(
             arSetupState = ArSetupState.Ready
         } catch (_: UnavailableUserDeclinedInstallationException) {
             arSetupState = ArSetupState.Unavailable(
-                "Instalace Služeb Google Play pro AR byla zrušena. Můžete pokračovat v ručním 2D zadání."
+                "Instalace Služeb Google Play pro AR byla zrušena. Můžeš pokračovat ručním zadáním."
             )
         } catch (_: UnavailableArcoreNotInstalledException) {
             arSetupState = ArSetupState.Unavailable(
@@ -262,7 +297,7 @@ fun ArRoomScannerScreen(
             )
         } catch (_: UnavailableDeviceNotCompatibleException) {
             arSetupState = ArSetupState.Unavailable(
-                "Toto zařízení není kompatibilní s ARCore. Použijte ruční 2D zadání."
+                "Toto zařízení není kompatibilní s ARCore. Zadej místnost ručně."
             )
         } catch (e: Exception) {
             arSetupState = ArSetupState.Unavailable(
@@ -299,8 +334,8 @@ fun ArRoomScannerScreen(
             ArFallbackScreen(
                 title = "AR měření není dostupné",
                 message = setup.reasonCs,
-                canRetryPermission = false,
-                onRetryPermission = {},
+                permissionButton = null,
+                onPermissionButton = {},
                 onSwitchToManual = onSwitchToManual,
                 onBack = onBack
             )
@@ -312,6 +347,7 @@ fun ArRoomScannerScreen(
                 ArScannerActiveContent(
                     session = activeSession,
                     displayUnit = displayUnit,
+                    defaultRoomName = defaultRoomName,
                     onRoomCaptured = onRoomCaptured,
                     onSwitchToManual = onSwitchToManual,
                     onBack = onBack
@@ -325,12 +361,21 @@ fun ArRoomScannerScreen(
 private fun ArScannerActiveContent(
     session: Session,
     displayUnit: DisplayUnit,
+    defaultRoomName: String,
     onRoomCaptured: (Room) -> Unit,
     onSwitchToManual: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val haptics = LocalHapticFeedback.current
+
+    // Walking around with the phone takes minutes without touching the display.
+    val view = LocalView.current
+    DisposableEffect(view) {
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false }
+    }
 
     var currentStep by remember { mutableStateOf(ArScannerStep.FLOOR_CORNERS) }
     var isTracking by remember { mutableStateOf(false) }
@@ -340,6 +385,9 @@ private fun ArScannerActiveContent(
 
     val floorCorners = remember { mutableStateListOf<Point2D>() }
     var lockRightAngles by remember { mutableStateOf(true) }
+    /** Number of captured points of a hidden corner, or null when corners are captured directly. */
+    var hiddenCornerPoints by remember { mutableStateOf<Int?>(null) }
+    var floorFeedback by remember { mutableStateOf<String?>(null) }
     var ceilingHeightMm by remember { mutableIntStateOf(2500) }
     var showManualHeightDialog by remember { mutableStateOf(false) }
 
@@ -348,12 +396,18 @@ private fun ArScannerActiveContent(
     var doorWidthPresetMm by remember { mutableStateOf<Int?>(800) }
     /** Standard Czech door height preset in mm (1970 = starší standard, 2100 = novější standard). */
     var doorHeightPresetMm by remember { mutableIntStateOf(1970) }
-    var pendingOpeningStartWall by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var pendingOpeningStartWall by remember { mutableStateOf<WallPoint?>(null) }
     val wallElements = remember { mutableStateListOf<WallElement>() }
     var openingFeedback by remember { mutableStateOf<String?>(null) }
 
-    var roomName by remember { mutableStateOf("Místnost 1") }
+    var roomName by remember { mutableStateOf(defaultRoomName) }
     var orthogonalizeAngles by remember { mutableStateOf(true) }
+    /** What to do after the user agrees to throw the measurement away. */
+    var discardAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    val tooCloseText = stringResource(R.string.hidden_corner_too_close)
+    val doNotMeetText = stringResource(R.string.hidden_corner_do_not_meet)
+    val elementsRemovedText = stringResource(R.string.elements_removed)
 
     val renderer = remember {
         ArGlRenderer(context) { tracking, validHit, distMm, heightMm ->
@@ -370,6 +424,103 @@ private fun ArScannerActiveContent(
         renderer.setLockRightAngles(lockRightAngles)
     }
 
+    fun setHiddenCornerMode(enabled: Boolean) {
+        renderer.setHiddenCornerMode(enabled)
+        hiddenCornerPoints = if (enabled) 0 else null
+        floorFeedback = null
+    }
+
+    /** Elements stay only on walls that kept both their corners. */
+    fun changeCorners(change: () -> Unit) {
+        val before = floorCorners.size
+        change()
+        val unchangedWalls = min(before, floorCorners.size) - 1
+        val removed = wallElements.removeAll { it.wallIndex >= unchangedWalls }
+        floorFeedback = if (removed) elementsRemovedText else null
+    }
+
+    fun captureFloorPoint() {
+        if (hiddenCornerPoints == null) {
+            val corner = renderer.captureFloorCorner() ?: return
+            changeCorners { floorCorners.add(corner) }
+        } else {
+            when (val result = renderer.captureHiddenCornerPoint() ?: return) {
+                HiddenCornerCapture.PointAdded -> {
+                    hiddenCornerPoints = (hiddenCornerPoints ?: 0) + 1
+                    floorFeedback = null
+                }
+                is HiddenCornerCapture.CornerAdded -> {
+                    setHiddenCornerMode(false)
+                    changeCorners { floorCorners.add(result.corner) }
+                }
+                HiddenCornerCapture.TooClose -> {
+                    floorFeedback = tooCloseText
+                    return
+                }
+                HiddenCornerCapture.WallsDoNotMeet -> {
+                    hiddenCornerPoints = 0
+                    floorFeedback = doNotMeetText
+                    return
+                }
+            }
+        }
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+    }
+
+    fun undoFloorPoint() {
+        val hiddenPoints = hiddenCornerPoints
+        when {
+            hiddenPoints != null && hiddenPoints > 0 -> {
+                renderer.undoHiddenCornerPoint()
+                hiddenCornerPoints = hiddenPoints - 1
+                floorFeedback = null
+            }
+            hiddenPoints != null -> setHiddenCornerMode(false)
+            floorCorners.isNotEmpty() -> {
+                renderer.undoFloorCorner()
+                changeCorners { floorCorners.removeAt(floorCorners.lastIndex) }
+            }
+        }
+    }
+
+    /** ARCore keeps refining the captured corners, take their latest positions. */
+    fun refreshCorners() {
+        val refined = renderer.getRefinedFloorVerticesMm()
+        if (refined.size == floorCorners.size) {
+            floorCorners.clear()
+            floorCorners.addAll(refined)
+        }
+    }
+
+    fun cancelPendingOpening() {
+        pendingOpeningStartWall = null
+        renderer.setPendingOpeningFirstCorner(null)
+    }
+
+    fun leave(action: () -> Unit) {
+        if (floorCorners.isEmpty()) action() else discardAction = action
+    }
+
+    /** Back never deletes anything that was measured. */
+    fun stepBack() {
+        when (currentStep) {
+            ArScannerStep.FLOOR_CORNERS -> if (hiddenCornerPoints != null) setHiddenCornerMode(false) else leave(onBack)
+            ArScannerStep.CEILING_HEIGHT -> currentStep = ArScannerStep.FLOOR_CORNERS
+            ArScannerStep.OPENINGS -> if (pendingOpeningStartWall != null) {
+                cancelPendingOpening()
+            } else {
+                currentStep = ArScannerStep.CEILING_HEIGHT
+            }
+            ArScannerStep.SAVE_ROOM -> currentStep = ArScannerStep.OPENINGS
+        }
+    }
+
+    BackHandler { stepBack() }
+
+    LaunchedEffect(selectedElementType) {
+        renderer.setMeasuresOpeningHeight(selectedElementType != WallElementType.DOOR)
+    }
+
     LaunchedEffect(wallElements.size, wallElements.toList()) {
         renderer.setPlacedWallElements(wallElements.toList())
     }
@@ -384,8 +535,7 @@ private fun ArScannerActiveContent(
             }
         )
         if (currentStep != ArScannerStep.OPENINGS) {
-            pendingOpeningStartWall = null
-            renderer.setPendingOpeningFirstCorner(null)
+            cancelPendingOpening()
             openingFeedback = null
         }
     }
@@ -483,7 +633,7 @@ private fun ArScannerActiveContent(
                     color = PillScrimColor
                 ) {
                     IconButton(
-                        onClick = onBack,
+                        onClick = ::stepBack,
                         modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
@@ -505,7 +655,7 @@ private fun ArScannerActiveContent(
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(24.dp))
-                        .clickable(onClick = onSwitchToManual)
+                        .clickable { leave(onSwitchToManual) }
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp),
@@ -532,22 +682,30 @@ private fun ArScannerActiveContent(
                 // Step instruction pill
                 val instructionText = when (currentStep) {
                     ArScannerStep.FLOOR_CORNERS -> when {
-                        !hasValidHit -> "Naměřte nejprve na volnou podlahu a pomalu pohybujte telefonem"
-                        floorCorners.isEmpty() -> "Srovnejte svislou linku s 1. rohem a klepněte na Přidat roh"
-                        floorCorners.size < 3 -> "Namiřte na další roh (přidáno: ${floorCorners.size})"
-                        else -> "Přidejte další roh nebo klepněte na Uzavřít (${floorCorners.size})"
+                        !hasValidHit -> "Namiř nejprve na volnou podlahu a pomalu pohybuj telefonem"
+                        hiddenCornerPoints != null -> stringResource(
+                            when (hiddenCornerPoints) {
+                                0 -> R.string.hidden_corner_1
+                                1 -> R.string.hidden_corner_2
+                                2 -> R.string.hidden_corner_3
+                                else -> R.string.hidden_corner_4
+                            }
+                        )
+                        floorCorners.isEmpty() -> "Srovnej svislou linku s 1. rohem a klepni na Přidat roh"
+                        floorCorners.size < 3 -> "Namiř na další roh (přidáno: ${floorCorners.size})"
+                        else -> "Přidej další roh, nebo klepni na Uzavřít (${floorCorners.size})"
                     }
 
                     ArScannerStep.CEILING_HEIGHT ->
-                        "Namiřte na horní hranu stěny u stropu a klepněte na spoušť, nebo vyberte výšku níže"
+                        "Namiř na horní hranu stěny u stropu a klepni na spoušť, nebo vyber výšku níže"
 
                     ArScannerStep.OPENINGS -> when {
                         selectedElementType == WallElementType.DOOR && doorWidthPresetMm != null ->
-                            "Namiřte na okraj dveří na stěně a klepněte ← Doleva nebo Doprava → (${doorWidthPresetMm!! / 10}×${doorHeightPresetMm / 10} cm)"
-                        pendingOpeningStartWall == null ->
-                            "Namiřte na začátek prvku (${selectedElementType.labelCs.lowercase()}) přímo na stěně"
-                        else ->
-                            "Přejeďte po stěně na konec prvku a klepněte na spoušť"
+                            "Namiř na okraj dveří na stěně a klepni ← Doleva nebo Doprava → (${doorWidthPresetMm!! / 10}×${doorHeightPresetMm / 10} cm)"
+                        selectedElementType == WallElementType.DOOR ->
+                            if (pendingOpeningStartWall == null) "Namiř na jeden okraj dveří" else "Namiř na druhý okraj dveří"
+                        pendingOpeningStartWall == null -> stringResource(R.string.opening_first_corner)
+                        else -> stringResource(R.string.opening_second_corner)
                     }
 
                     ArScannerStep.SAVE_ROOM -> ""
@@ -557,18 +715,20 @@ private fun ArScannerActiveContent(
                 // Live measurement pill
                 val measurementText = when (currentStep) {
                     ArScannerStep.FLOOR_CORNERS -> when {
-                        !isTracking -> "Hledám povrch – pomalu pohybujte telefonem"
-                        !hasValidHit -> "Namiřte na podlahu"
+                        !isTracking -> "Hledám povrch – pomalu pohybuj telefonem"
+                        !hasValidHit -> "Namiř na podlahu"
+                        floorFeedback != null -> floorFeedback.orEmpty()
+                        hiddenCornerPoints != null -> stringResource(R.string.hidden_corner)
                         liveDistanceFromLastMm != null ->
-                            "Stěna: ${formatLength(liveDistanceFromLastMm!!, displayUnit)}"
+                            "Stěna: ${RoomGeometry.formatLength(liveDistanceFromLastMm!!, displayUnit)}"
                         else -> "Podlaha zaměřena"
                     }
 
                     ArScannerStep.CEILING_HEIGHT -> {
-                        val selectedLabel = "Výška: ${formatLength(ceilingHeightMm.toDouble(), displayUnit)}"
+                        val selectedLabel = "Výška: ${RoomGeometry.formatLength(ceilingHeightMm.toDouble(), displayUnit)}"
                         val arHeight = liveHeightFromFloorMm
                         if (isTracking && hasValidHit && arHeight != null && arHeight >= 500.0) {
-                            "$selectedLabel  •  AR: ${formatLength(arHeight, displayUnit)}"
+                            "$selectedLabel  •  AR: ${RoomGeometry.formatLength(arHeight, displayUnit)}"
                         } else {
                             selectedLabel
                         }
@@ -577,13 +737,13 @@ private fun ArScannerActiveContent(
                     ArScannerStep.OPENINGS -> {
                         val live = liveDistanceFromLastMm
                         val liveLabel = when {
-                            live == null -> "Namiřte na stěnu"
-                            pendingOpeningStartWall != null -> "Šířka: ${formatLength(live, displayUnit)}"
-                            else -> "Od rohu: ${formatLength(live, displayUnit)}"
+                            live == null -> "Namiř na stěnu"
+                            pendingOpeningStartWall != null -> "Šířka: ${RoomGeometry.formatLength(live, displayUnit)}"
+                            else -> "Od rohu: ${RoomGeometry.formatLength(live, displayUnit)}"
                         }
-                        val countLabel = "Prvky: ${wallElements.size}"
-                        val fb = openingFeedback
-                        if (fb != null) "$liveLabel  •  $fb" else "$liveLabel  •  $countLabel"
+                        val height = liveHeightFromFloorMm.takeIf { live != null && selectedElementType != WallElementType.DOOR }
+                        val heightLabel = height?.let { "  •  Od podlahy: ${RoomGeometry.formatLength(it, displayUnit)}" }.orEmpty()
+                        "$liveLabel$heightLabel  •  ${openingFeedback ?: "Prvky: ${wallElements.size}"}"
                     }
 
                     ArScannerStep.SAVE_ROOM -> ""
@@ -605,24 +765,14 @@ private fun ArScannerActiveContent(
                     canCapture = isTracking && hasValidHit,
                     lockRightAngles = lockRightAngles,
                     onToggleLockRightAngles = { lockRightAngles = !lockRightAngles },
-                    onUndo = {
-                        if (floorCorners.isNotEmpty()) {
-                            renderer.undoFloorCorner()
-                            floorCorners.removeAt(floorCorners.lastIndex)
-                        }
-                    },
-                    onCaptureCorner = {
-                        renderer.captureFloorCorner()?.let { pt ->
-                            floorCorners.add(pt)
-                        }
-                    },
+                    hiddenCornerPoints = hiddenCornerPoints,
+                    onToggleHiddenCorner = { setHiddenCornerMode(hiddenCornerPoints == null) },
+                    onUndo = ::undoFloorPoint,
+                    onCaptureCorner = ::captureFloorPoint,
                     onCloseRoom = {
                         if (floorCorners.size >= 3) {
-                            val refined = renderer.getRefinedFloorVerticesMm()
-                            if (refined.size == floorCorners.size) {
-                                floorCorners.clear()
-                                floorCorners.addAll(refined)
-                            }
+                            refreshCorners()
+                            floorFeedback = null
                             currentStep = ArScannerStep.CEILING_HEIGHT
                         }
                     },
@@ -640,10 +790,11 @@ private fun ArScannerActiveContent(
                     canCapture = isTracking && hasValidHit,
                     onSelectPreset = { presetMm -> ceilingHeightMm = presetMm },
                     onOpenManualInput = { showManualHeightDialog = true },
-                    onBackStep = { currentStep = ArScannerStep.FLOOR_CORNERS },
+                    onBackStep = ::stepBack,
                     onCaptureCeiling = {
                         renderer.captureCeilingHeightMm()?.let { measuredMm ->
                             ceilingHeightMm = measuredMm
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         }
                     },
                     onContinue = { currentStep = ArScannerStep.OPENINGS },
@@ -664,14 +815,12 @@ private fun ArScannerActiveContent(
                     canCapture = isTracking && hasValidHit,
                     onSelectType = { type ->
                         selectedElementType = type
-                        pendingOpeningStartWall = null
-                        renderer.setPendingOpeningFirstCorner(null)
+                        cancelPendingOpening()
                         openingFeedback = null
                     },
                     onSelectDoorWidth = { wMm ->
                         doorWidthPresetMm = wMm
-                        pendingOpeningStartWall = null
-                        renderer.setPendingOpeningFirstCorner(null)
+                        cancelPendingOpening()
                     },
                     onSelectDoorHeight = { hMm ->
                         doorHeightPresetMm = hMm
@@ -698,63 +847,53 @@ private fun ArScannerActiveContent(
                                 depthMm = 0
                             )
                         )
-                        openingFeedback = "Dveře ${clampedW / 10}×${doorH / 10} cm přidáno"
+                        openingFeedback = "Dveře ${clampedW / 10}×${doorH / 10} cm přidány"
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     },
-                    onUndoOrBack = {
-                        when {
-                            pendingOpeningStartWall != null -> {
-                                pendingOpeningStartWall = null
-                                renderer.setPendingOpeningFirstCorner(null)
-                                openingFeedback = "Začátek zrušen"
-                            }
-
-                            wallElements.isNotEmpty() -> {
-                                wallElements.removeAt(wallElements.lastIndex)
-                                openingFeedback = "Poslední prvek odebrán"
-                            }
-
-                            else -> currentStep = ArScannerStep.CEILING_HEIGHT
+                    onBackStep = ::stepBack,
+                    onRemoveLast = {
+                        if (wallElements.isNotEmpty()) {
+                            wallElements.removeAt(wallElements.lastIndex)
+                            openingFeedback = "Poslední prvek odebrán"
                         }
                     },
                     onCaptureCorner = {
-                        val captured = renderer.captureOpeningPointOnWall() ?: return@OpeningsStepBottomControls
-                        val (wallIdx, offsetMm, wallLenMm) = captured
+                        val point = renderer.captureOpeningPointOnWall() ?: return@OpeningsStepBottomControls
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         val start = pendingOpeningStartWall
                         if (start == null) {
-                            pendingOpeningStartWall = wallIdx to offsetMm
-                            openingFeedback = "Začátek na stěně #${wallIdx + 1}"
-                        } else {
-                            pendingOpeningStartWall = null
-                            val minOff = min(start.second, offsetMm).coerceIn(0, wallLenMm)
-                            val maxOff = max(start.second, offsetMm).coerceIn(0, wallLenMm)
-                            val widthMm = maxOff - minOff
-                            if (widthMm < 150) {
-                                openingFeedback = "Příliš úzký prvek (< 15 cm), zkuste znovu"
-                            } else {
-                                val (defH, defElev, defDepth) = when (selectedElementType) {
-                                    WallElementType.DOOR -> Triple(min(doorHeightPresetMm, ceilingHeightMm), 0, 0)
-                                    WallElementType.WINDOW -> Triple(min(1400, max(400, ceilingHeightMm - 900)), 900, 0)
-                                    WallElementType.RADIATOR -> Triple(600, 150, 120)
-                                    WallElementType.NICHE -> Triple(min(2200, ceilingHeightMm), 0, 400)
-                                    WallElementType.CUSTOM -> Triple(600, 1000, 100)
-                                }
-                                wallElements.add(
-                                    WallElement(
-                                        wallIndex = start.first,
-                                        type = selectedElementType,
-                                        offsetFromStartMm = minOff,
-                                        widthMm = widthMm,
-                                        heightMm = defH,
-                                        elevationMm = defElev,
-                                        depthMm = defDepth
-                                    )
-                                )
-                                openingFeedback =
-                                    "${selectedElementType.labelCs} přidáno (${formatLength(widthMm.toDouble(), displayUnit)})"
-                            }
+                            pendingOpeningStartWall = point
+                            openingFeedback = "Začátek na stěně S${point.wallIndex + 1}"
+                            return@OpeningsStepBottomControls
                         }
+                        pendingOpeningStartWall = null
+                        val from = min(start.offsetMm, point.offsetMm).coerceIn(0, point.wallLengthMm)
+                        val to = max(start.offsetMm, point.offsetMm).coerceIn(0, point.wallLengthMm)
+                        if (to - from < 150) {
+                            openingFeedback = "Příliš úzký prvek (pod 15 cm), zkus to znovu"
+                            return@OpeningsStepBottomControls
+                        }
+                        val type = selectedElementType
+                        val size = measuredSizeOf(type, to - from, start.heightMm, point.heightMm, ceilingHeightMm)
+                        wallElements.add(
+                            WallElement(
+                                wallIndex = start.wallIndex,
+                                type = type,
+                                offsetFromStartMm = from,
+                                widthMm = size.widthMm,
+                                heightMm = if (type == WallElementType.DOOR) min(doorHeightPresetMm, ceilingHeightMm) else size.heightMm,
+                                elevationMm = size.elevationMm,
+                                depthMm = size.depthMm
+                            )
+                        )
+                        val added = wallElements.last()
+                        openingFeedback = "${type.labelCs} ${RoomGeometry.formatLength(added.widthMm.toDouble(), displayUnit)} × " +
+                            RoomGeometry.formatLength(added.heightMm.toDouble(), displayUnit)
                     },
-                    onFinish = { currentStep = ArScannerStep.SAVE_ROOM },
+                    onFinish = {
+                        refreshCorners()
+                        currentStep = ArScannerStep.SAVE_ROOM
+                    },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
@@ -763,8 +902,16 @@ private fun ArScannerActiveContent(
             }
 
             ArScannerStep.SAVE_ROOM -> {
-                val previewVertices = remember(floorCorners.toList(), orthogonalizeAngles) {
-                    if (orthogonalizeAngles) orthogonalizePolygon(floorCorners.toList()) else floorCorners.toList()
+                val scannedRoom = remember(floorCorners.toList(), wallElements.toList(), orthogonalizeAngles, ceilingHeightMm) {
+                    val aligned = RoomEditing.alignToAxes(floorCorners.toList())
+                    RoomEditing.clampElementsToWalls(
+                        Room(
+                            name = defaultRoomName,
+                            vertices = if (orthogonalizeAngles) RoomGeometry.autoOrthogonalize(aligned) else aligned,
+                            ceilingHeightMm = ceilingHeightMm,
+                            wallElements = wallElements.toList()
+                        )
+                    )
                 }
                 Box(
                     modifier = Modifier
@@ -776,20 +923,14 @@ private fun ArScannerActiveContent(
                         onRoomNameChange = { roomName = it },
                         orthogonalizeAngles = orthogonalizeAngles,
                         onOrthogonalizeChange = { orthogonalizeAngles = it },
-                        wallCount = previewVertices.size,
-                        areaMm2 = computePolygonAreaMm2(previewVertices),
+                        wallCount = scannedRoom.vertices.size,
+                        area = RoomGeometry.formatArea(RoomGeometry.netFloorAreaSqM(scannedRoom)),
                         ceilingHeightMm = ceilingHeightMm,
                         elementsCount = wallElements.size,
                         displayUnit = displayUnit,
-                        onBackStep = { currentStep = ArScannerStep.OPENINGS },
+                        onBackStep = ::stepBack,
                         onSave = {
-                            val finalRoom = Room(
-                                name = roomName.trim().ifEmpty { "Místnost 1" },
-                                vertices = previewVertices,
-                                ceilingHeightMm = ceilingHeightMm,
-                                wallElements = wallElements.toList()
-                            )
-                            onRoomCaptured(finalRoom)
+                            onRoomCaptured(scannedRoom.copy(name = roomName.trim().ifEmpty { defaultRoomName }))
                         },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -803,13 +944,36 @@ private fun ArScannerActiveContent(
     }
 
     if (showManualHeightDialog) {
-        ManualCeilingHeightDialog(
-            initialHeightMm = ceilingHeightMm,
+        CeilingHeightSheet(
+            currentHeightMm = ceilingHeightMm,
             displayUnit = displayUnit,
             onDismiss = { showManualHeightDialog = false },
-            onConfirm = { newMm ->
+            onSave = { newMm ->
                 ceilingHeightMm = newMm
                 showManualHeightDialog = false
+            }
+        )
+    }
+
+    discardAction?.let { action ->
+        AlertDialog(
+            onDismissRequest = { discardAction = null },
+            title = { Text(stringResource(R.string.discard_title)) },
+            text = {
+                Text(pluralStringResource(R.plurals.discard_text, floorCorners.size, floorCorners.size))
+            },
+            confirmButton = {
+                TextButton(onClick = { discardAction = null }) { Text(stringResource(R.string.discard_continue)) }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        discardAction = null
+                        action()
+                    }
+                ) {
+                    Text(stringResource(R.string.discard_confirm), color = MaterialTheme.colorScheme.error)
+                }
             }
         )
     }
@@ -821,6 +985,8 @@ private fun FloorStepBottomControls(
     canCapture: Boolean,
     lockRightAngles: Boolean,
     onToggleLockRightAngles: () -> Unit,
+    hiddenCornerPoints: Int?,
+    onToggleHiddenCorner: () -> Unit,
     onUndo: () -> Unit,
     onCaptureCorner: () -> Unit,
     onCloseRoom: () -> Unit,
@@ -831,30 +997,18 @@ private fun FloorStepBottomControls(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 90° Right-angle lock toggle pill in thumb reach
-        FilterChip(
-            selected = lockRightAngles,
-            onClick = onToggleLockRightAngles,
-            label = {
-                Text(
-                    text = if (lockRightAngles) "Pravé úhly 90°: ZAP" else "Pravé úhly 90°: VYP",
-                    fontWeight = FontWeight.SemiBold
-                )
-            },
-            colors = FilterChipDefaults.filterChipColors(
-                containerColor = PillScrimColor,
-                labelColor = Color.White,
-                selectedContainerColor = AccentEmerald,
-                selectedLabelColor = Color(0xFF062019)
-            ),
-            border = FilterChipDefaults.filterChipBorder(
-                enabled = true,
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ArChip(
                 selected = lockRightAngles,
-                borderColor = Color.White.copy(alpha = 0.35f),
-                selectedBorderColor = AccentEmerald
-            ),
-            modifier = Modifier.height(48.dp)
-        )
+                onClick = onToggleLockRightAngles,
+                text = if (lockRightAngles) "Pravé úhly: ZAP" else "Pravé úhly: VYP"
+            )
+            ArChip(
+                selected = hiddenCornerPoints != null,
+                onClick = onToggleHiddenCorner,
+                text = stringResource(R.string.hidden_corner)
+            )
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -864,28 +1018,34 @@ private fun FloorStepBottomControls(
             // Undo button (>= 48dp)
             FilledScrimButton(
                 onClick = onUndo,
-                enabled = cornerCount > 0,
+                enabled = cornerCount > 0 || hiddenCornerPoints != null,
                 modifier = Modifier.defaultMinSize(minWidth = 88.dp, minHeight = 48.dp)
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Undo,
-                    contentDescription = "Zpět",
+                    contentDescription = null,
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(Modifier.width(6.dp))
-                Text("Zpět")
+                Text(stringResource(R.string.action_undo))
             }
 
             // Primary 68dp shutter button
+            val captureText = if (hiddenCornerPoints == null) {
+                "Přidat roh"
+            } else {
+                stringResource(R.string.hidden_corner_capture, hiddenCornerPoints + 1)
+            }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 ArShutterButton(
                     enabled = canCapture,
-                    contentDescription = "Přidat roh",
+                    contentDescription = captureText,
+                    accentColor = if (hiddenCornerPoints == null) Color.White else Color(0xFFFFB300),
                     onClick = onCaptureCorner
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Přidat roh",
+                    text = captureText,
                     color = Color.White,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold
@@ -895,7 +1055,7 @@ private fun FloorStepBottomControls(
             // Close polygon button (>= 48dp)
             Button(
                 onClick = onCloseRoom,
-                enabled = cornerCount >= 3,
+                enabled = cornerCount >= 3 && hiddenCornerPoints == null,
                 shape = RoundedCornerShape(24.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = AccentEmerald,
@@ -946,7 +1106,7 @@ private fun CeilingStepBottomControls(
                     onClick = { onSelectPreset(presetMm) },
                     label = {
                         Text(
-                            text = formatLength(presetMm.toDouble(), DisplayUnit.METERS),
+                            text = RoomGeometry.formatLength(presetMm.toDouble(), DisplayUnit.METERS),
                             fontWeight = FontWeight.SemiBold
                         )
                     },
@@ -970,7 +1130,7 @@ private fun CeilingStepBottomControls(
                 onClick = onOpenManualInput,
                 label = {
                     val customLabel = if (selectedHeightMm !in CeilingPresetsMm) {
-                        "Ručně (${formatLength(selectedHeightMm.toDouble(), displayUnit)})"
+                        "Ručně (${RoomGeometry.formatLength(selectedHeightMm.toDouble(), displayUnit)})"
                     } else {
                         "Zadat ručně"
                     }
@@ -1059,7 +1219,8 @@ private fun OpeningsStepBottomControls(
     onSelectDoorWidth: (Int?) -> Unit,
     onSelectDoorHeight: (Int) -> Unit,
     onPlacePresetDoor: (toRight: Boolean) -> Unit,
-    onUndoOrBack: () -> Unit,
+    onBackStep: () -> Unit,
+    onRemoveLast: () -> Unit,
     onCaptureCorner: () -> Unit,
     onFinish: () -> Unit,
     modifier: Modifier = Modifier
@@ -1176,7 +1337,7 @@ private fun OpeningsStepBottomControls(
                         .weight(1f)
                         .height(54.dp)
                 ) {
-                    Text("← Doleva (${doorWidthPresetMm / 10} cm)", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    Text("← Doleva", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 }
                 Button(
                     onClick = { onPlacePresetDoor(true) },
@@ -1192,8 +1353,20 @@ private fun OpeningsStepBottomControls(
                         .weight(1f)
                         .height(54.dp)
                 ) {
-                    Text("Doprava (${doorWidthPresetMm / 10} cm) →", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    Text("Doprava →", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 }
+            }
+        }
+
+        if (addedCount > 0 && !hasPendingFirstCorner) {
+            FilledScrimButton(onClick = onRemoveLast, enabled = true, modifier = Modifier.heightIn(min = 48.dp)) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Undo,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.remove_last_element))
             }
         }
 
@@ -1206,16 +1379,10 @@ private fun OpeningsStepBottomControls(
             verticalAlignment = Alignment.CenterVertically
         ) {
             FilledScrimButton(
-                onClick = onUndoOrBack,
+                onClick = onBackStep,
                 enabled = true,
                 modifier = Modifier.defaultMinSize(minWidth = 88.dp, minHeight = 48.dp)
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Undo,
-                    contentDescription = "Zpět",
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(Modifier.width(6.dp))
                 Text(if (hasPendingFirstCorner) "Zrušit" else "Zpět")
             }
 
@@ -1263,7 +1430,7 @@ private fun SaveRoomBottomCard(
     orthogonalizeAngles: Boolean,
     onOrthogonalizeChange: (Boolean) -> Unit,
     wallCount: Int,
-    areaMm2: Double,
+    area: String,
     ceilingHeightMm: Int,
     elementsCount: Int,
     displayUnit: DisplayUnit,
@@ -1290,31 +1457,7 @@ private fun SaveRoomBottomCard(
                 fontWeight = FontWeight.Bold
             )
 
-            OutlinedTextField(
-                value = roomName,
-                onValueChange = onRoomNameChange,
-                label = { Text("Název místnosti") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            // Quick room name chips
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                QuickRoomNames.forEach { presetName ->
-                    val selected = roomName.equals(presetName, ignoreCase = true)
-                    FilterChip(
-                        selected = selected,
-                        onClick = { onRoomNameChange(presetName) },
-                        label = { Text(presetName) },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    )
-                }
-            }
+            RoomNameField(name = roomName, onNameChange = onRoomNameChange)
 
             // Orthogonalize 90° toggle
             Row(
@@ -1356,10 +1499,10 @@ private fun SaveRoomBottomCard(
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
                     SummaryMetric(label = "Stěny", value = "$wallCount")
-                    SummaryMetric(label = "Plocha", value = formatArea(areaMm2))
+                    SummaryMetric(label = "Plocha", value = area)
                     SummaryMetric(
                         label = "Strop",
-                        value = formatLength(ceilingHeightMm.toDouble(), displayUnit)
+                        value = RoomGeometry.formatLength(ceilingHeightMm.toDouble(), displayUnit)
                     )
                     SummaryMetric(label = "Prvky", value = "$elementsCount")
                 }
@@ -1371,7 +1514,7 @@ private fun SaveRoomBottomCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = "Poznámka: AR měření mívá odchylku ±1–3 cm. Pro přesné kótování doporučujeme délky stěn přeměřit metrem či digitálním laserem a jedním klepnutím je v 2D editoru upravit.",
+                    text = stringResource(R.string.scan_accuracy),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
@@ -1430,79 +1573,11 @@ private fun SummaryMetric(label: String, value: String) {
 }
 
 @Composable
-private fun ManualCeilingHeightDialog(
-    initialHeightMm: Int,
-    displayUnit: DisplayUnit,
-    onDismiss: () -> Unit,
-    onConfirm: (Int) -> Unit
-) {
-    val unitLabel = when (displayUnit) {
-        DisplayUnit.METERS -> "cm"
-        DisplayUnit.CENTIMETERS -> "cm"
-        DisplayUnit.MILLIMETERS -> "mm"
-    }
-    val initialText = when (displayUnit) {
-        DisplayUnit.MILLIMETERS -> initialHeightMm.toString()
-        else -> (initialHeightMm / 10).toString()
-    }
-    var textValue by remember { mutableStateOf(initialText) }
-
-    val parsedMm = remember(textValue, displayUnit) {
-        val raw = textValue.trim().toIntOrNull() ?: return@remember null
-        val mm = if (displayUnit == DisplayUnit.MILLIMETERS) raw else raw * 10
-        if (mm in 1000..10000) mm else null
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Výška stropu ($unitLabel)") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = textValue,
-                    onValueChange = { input ->
-                        textValue = input.filter { it.isDigit() }
-                    },
-                    label = { Text("Výška v $unitLabel") },
-                    suffix = { Text(unitLabel) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    isError = textValue.isNotEmpty() && parsedMm == null,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text(
-                    text = "Zadejte hodnotu v rozmezí 1,00 m až 10,00 m.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { parsedMm?.let(onConfirm) },
-                enabled = parsedMm != null,
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text("Použít")
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text("Zrušit")
-            }
-        }
-    )
-}
-
-@Composable
 private fun ArFallbackScreen(
     title: String,
     message: String,
-    canRetryPermission: Boolean,
-    onRetryPermission: () -> Unit,
+    permissionButton: String?,
+    onPermissionButton: () -> Unit,
     onSwitchToManual: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -1548,7 +1623,7 @@ private fun ArFallbackScreen(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = if (canRetryPermission) Icons.Filled.Warning else Icons.Filled.ViewInAr,
+                            imageVector = if (permissionButton != null) Icons.Filled.Warning else Icons.Filled.ViewInAr,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.size(40.dp)
@@ -1575,14 +1650,14 @@ private fun ArFallbackScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (canRetryPermission) {
+                if (permissionButton != null) {
                     OutlinedButton(
-                        onClick = onRetryPermission,
+                        onClick = onPermissionButton,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 52.dp)
                     ) {
-                        Text("Povolit kameru")
+                        Text(permissionButton)
                     }
                 }
 
@@ -1726,197 +1801,25 @@ private fun CenterAimReticle(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Pure geometry & formatting helpers (self-contained for AR scanner flow)
-// ---------------------------------------------------------------------------
-
-private fun projectOpeningToNearestWall(
-    vertices: List<Point2D>,
-    firstLocal: Triple<Double, Double, Double>,
-    secondLocal: Triple<Double, Double, Double>,
-    type: WallElementType,
-    ceilingHeightMm: Int
-): WallElement? {
-    if (vertices.size < 3) return null
-
-    val midX = (firstLocal.first + secondLocal.first) / 2.0
-    val midY = (firstLocal.second + secondLocal.second) / 2.0
-
-    var bestWallIdx = -1
-    var bestDist = Double.MAX_VALUE
-
-    for (i in vertices.indices) {
-        val a = vertices[i]
-        val b = vertices[(i + 1) % vertices.size]
-        val dist = pointToSegmentDistance(midX, midY, a.xMm, a.yMm, b.xMm, b.yMm)
-        if (dist < bestDist) {
-            bestDist = dist
-            bestWallIdx = i
-        }
-    }
-    if (bestWallIdx < 0) return null
-
-    val a = vertices[bestWallIdx]
-    val b = vertices[(bestWallIdx + 1) % vertices.size]
-    val dx = b.xMm - a.xMm
-    val dy = b.yMm - a.yMm
-    val wallLen = hypot(dx, dy)
-    if (wallLen < 100.0) return null
-
-    val ux = dx / wallLen
-    val uy = dy / wallLen
-
-    val proj1 = ((firstLocal.first - a.xMm) * ux + (firstLocal.second - a.yMm) * uy).coerceIn(0.0, wallLen)
-    val proj2 = ((secondLocal.first - a.xMm) * ux + (secondLocal.second - a.yMm) * uy).coerceIn(0.0, wallLen)
-
-    val offsetMm = min(proj1, proj2).roundToInt()
-    val widthMm = abs(proj2 - proj1).roundToInt()
-    if (widthMm < 100) return null
-
-    val z1 = firstLocal.third.coerceIn(0.0, ceilingHeightMm.toDouble())
-    val z2 = secondLocal.third.coerceIn(0.0, ceilingHeightMm.toDouble())
-    val rawElevationMm = min(z1, z2).roundToInt()
-    val rawHeightMm = abs(z2 - z1).roundToInt()
-
-    val elevationMm = if (type == WallElementType.DOOR && rawElevationMm < 200) 0 else rawElevationMm
-    val heightMm = max(rawHeightMm, if (type == WallElementType.DOOR) 1970 else 200)
-        .coerceAtMost((ceilingHeightMm - elevationMm).coerceAtLeast(200))
-
-    return WallElement(
-        wallIndex = bestWallIdx,
-        type = type,
-        label = type.labelCs,
-        offsetFromStartMm = offsetMm,
-        widthMm = widthMm,
-        heightMm = heightMm,
-        elevationMm = elevationMm
+@Composable
+private fun ArChip(selected: Boolean, onClick: () -> Unit, text: String) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(text, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = PillScrimColor,
+            labelColor = Color.White,
+            selectedContainerColor = AccentEmerald,
+            selectedLabelColor = Color(0xFF062019)
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = Color.White.copy(alpha = 0.35f)
+        ),
+        modifier = Modifier.height(48.dp)
     )
-}
-
-private fun pointToSegmentDistance(
-    px: Double,
-    py: Double,
-    ax: Double,
-    ay: Double,
-    bx: Double,
-    by: Double
-): Double {
-    val dx = bx - ax
-    val dy = by - ay
-    val lenSq = dx * dx + dy * dy
-    if (lenSq < 1e-6) return hypot(px - ax, py - ay)
-    val t = (((px - ax) * dx + (py - ay) * dy) / lenSq).coerceIn(0.0, 1.0)
-    val projX = ax + t * dx
-    val projY = ay + t * dy
-    return hypot(px - projX, py - projY)
-}
-
-/**
- * Snaps wall segment angles within ±5° of 90° multiples relative to the first wall,
- * keeping edge lengths faithful and closing the polygon cleanly.
- */
-private fun orthogonalizePolygon(vertices: List<Point2D>, toleranceDeg: Double = 5.0): List<Point2D> {
-    if (vertices.size < 3) return vertices
-    val tolRad = Math.toRadians(toleranceDeg)
-    val baseAngle = atan2(
-        vertices[1].yMm - vertices[0].yMm,
-        vertices[1].xMm - vertices[0].xMm
-    )
-
-    val result = mutableListOf(vertices[0])
-    for (i in 0 until vertices.size - 1) {
-        val a = vertices[i]
-        val b = vertices[i + 1]
-        val len = hypot(b.xMm - a.xMm, b.yMm - a.yMm)
-        val rawAngle = atan2(b.yMm - a.yMm, b.xMm - a.xMm)
-        val snappedAngle = snapAngleTo90(rawAngle, baseAngle, tolRad)
-        val prev = result.last()
-        result.add(
-            Point2D(
-                xMm = prev.xMm + cos(snappedAngle) * len,
-                yMm = prev.yMm + sin(snappedAngle) * len
-            )
-        )
-    }
-
-    // For 4-corner orthogonal rooms, close the last corner cleanly at the perpendicular intersection
-    if (result.size == 4) {
-        val closingAngle = atan2(
-            vertices[0].yMm - vertices[3].yMm,
-            vertices[0].xMm - vertices[3].xMm
-        )
-        val snappedClosing = snapAngleTo90(closingAngle, baseAngle, tolRad)
-        if (abs(normalizeAngle(closingAngle - snappedClosing)) <= tolRad) {
-            val prevEdgeAngle = atan2(
-                result[3].yMm - result[2].yMm,
-                result[3].xMm - result[2].xMm
-            )
-            val intersection = lineIntersection(
-                result[2], prevEdgeAngle,
-                result[0], snappedClosing
-            )
-            if (intersection != null) {
-                result[3] = intersection
-            }
-        }
-    }
-
-    return result
-}
-
-private fun snapAngleTo90(angleRad: Double, baseAngleRad: Double, toleranceRad: Double): Double {
-    val rel = angleRad - baseAngleRad
-    val nearestQuarter = round(rel / (PI / 2.0)) * (PI / 2.0)
-    val diff = abs(normalizeAngle(rel - nearestQuarter))
-    return if (diff <= toleranceRad) baseAngleRad + nearestQuarter else angleRad
-}
-
-private fun normalizeAngle(rad: Double): Double {
-    var a = rad
-    while (a > PI) a -= 2.0 * PI
-    while (a < -PI) a += 2.0 * PI
-    return a
-}
-
-private fun lineIntersection(
-    p1: Point2D,
-    angle1: Double,
-    p2: Point2D,
-    angle2: Double
-): Point2D? {
-    val dx1 = cos(angle1)
-    val dy1 = sin(angle1)
-    val dx2 = cos(angle2)
-    val dy2 = sin(angle2)
-    val denom = dx1 * dy2 - dy1 * dx2
-    if (abs(denom) < 1e-6) return null
-    val t = ((p2.xMm - p1.xMm) * dy2 - (p2.yMm - p1.yMm) * dx2) / denom
-    return Point2D(p1.xMm + t * dx1, p1.yMm + t * dy1)
-}
-
-private fun computePolygonAreaMm2(vertices: List<Point2D>): Double {
-    if (vertices.size < 3) return 0.0
-    var sum = 0.0
-    for (i in vertices.indices) {
-        val a = vertices[i]
-        val b = vertices[(i + 1) % vertices.size]
-        sum += (a.xMm * b.yMm) - (b.xMm * a.yMm)
-    }
-    return abs(sum) * 0.5
-}
-
-private fun formatLength(mm: Double, unit: DisplayUnit): String {
-    val csLocale = Locale.forLanguageTag("cs-CZ")
-    return when (unit) {
-        DisplayUnit.METERS -> String.format(csLocale, "%.2f m", mm / 1000.0)
-        DisplayUnit.CENTIMETERS -> String.format(csLocale, "%.1f cm", mm / 10.0)
-        DisplayUnit.MILLIMETERS -> "${mm.roundToInt()} mm"
-    }
-}
-
-private fun formatArea(areaMm2: Double): String {
-    val csLocale = Locale.forLanguageTag("cs-CZ")
-    return String.format(csLocale, "%.2f m²", areaMm2 / 1_000_000.0)
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {

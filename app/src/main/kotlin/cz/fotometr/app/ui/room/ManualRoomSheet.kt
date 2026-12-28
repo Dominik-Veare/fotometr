@@ -3,31 +3,35 @@ package cz.fotometr.app.ui.room
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import cz.fotometr.app.R
+import cz.fotometr.app.domain.geometry.LengthLimits
 import cz.fotometr.app.domain.geometry.RoomGeometry
+import cz.fotometr.app.domain.model.DisplayUnit
 import cz.fotometr.app.domain.model.Room
+import cz.fotometr.app.ui.common.LengthField
+import cz.fotometr.app.ui.common.RoomNameField
 
 private enum class RoomTemplate(val labelCs: String) {
     RECTANGLE("Obdélník"),
@@ -35,155 +39,143 @@ private enum class RoomTemplate(val labelCs: String) {
     T_SHAPE("Tvar T")
 }
 
+/** Shortest part of a wall that an L or T cut leaves on each side. */
+private const val MIN_REST_MM = 100
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ManualRoomSheet(
-    defaultRoomNumber: Int,
+    defaultName: String,
+    displayUnit: DisplayUnit,
     onDismiss: () -> Unit,
     onCreateRoom: (Room) -> Unit
 ) {
-    var template by remember { mutableStateOf(RoomTemplate.RECTANGLE) }
-    var name by remember { mutableStateOf("Místnost $defaultRoomNumber") }
-    var widthCm by remember { mutableStateOf("400") }
-    var heightCm by remember { mutableStateOf("350") }
-    var cutWidthCm by remember { mutableStateOf("180") }
-    var cutHeightCm by remember { mutableStateOf("150") }
-    var ceilingCm by remember { mutableStateOf("250") }
+    var template by rememberSaveable { mutableStateOf(RoomTemplate.RECTANGLE) }
+    var name by rememberSaveable { mutableStateOf(defaultName) }
+    var widthMm by rememberSaveable { mutableStateOf<Int?>(4000) }
+    var depthMm by rememberSaveable { mutableStateOf<Int?>(3500) }
+    var cutWidthMm by rememberSaveable { mutableStateOf<Int?>(1800) }
+    var cutDepthMm by rememberSaveable { mutableStateOf<Int?>(1500) }
+    var ceilingMm by rememberSaveable { mutableStateOf<Int?>(2500) }
 
-    val quickNames = listOf("Obývák", "Ložnice", "Kuchyně", "Koupelna", "Chodba", "Pokoj")
+    fun cutRange(sideMm: Int?) = MIN_REST_MM..((sideMm ?: LengthLimits.ROOM_SIDE.last) - MIN_REST_MM)
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    fun createRoom(): Room? {
+        val roomName = name.trim().ifEmpty { defaultName }
+        val w = widthMm ?: return null
+        val d = depthMm ?: return null
+        val ceiling = ceilingMm ?: return null
+        if (template == RoomTemplate.RECTANGLE) return RoomGeometry.createRectangleRoom(roomName, w, d, ceiling)
+        val cutW = cutWidthMm?.takeIf { it in cutRange(w) } ?: return null
+        val cutD = cutDepthMm?.takeIf { it in cutRange(d) } ?: return null
+        return if (template == RoomTemplate.L_SHAPE) {
+            RoomGeometry.createLShapeRoom(roomName, w, d, cutW, cutD, ceiling)
+        } else {
+            RoomGeometry.createTShapeRoom(roomName, w, d - cutD, cutW, cutD, ceiling)
+        }
+    }
+    val room = createRoom()
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 8.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .imePadding()
+                .padding(horizontal = 20.dp)
         ) {
-            Text("Ruční vytvoření místnosti", style = MaterialTheme.typography.titleLarge)
-
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("Název místnosti") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                quickNames.take(4).forEach { preset ->
-                    FilterChip(
-                        selected = name == preset,
-                        onClick = { name = preset },
-                        label = { Text(preset) },
-                        modifier = Modifier.height(48.dp)
-                    )
-                }
-            }
+                Text(stringResource(R.string.manual_title), style = MaterialTheme.typography.titleLarge)
 
-            Text("Šablona tvaru", style = MaterialTheme.typography.labelLarge)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                RoomTemplate.entries.forEach { t ->
-                    FilterChip(
-                        selected = template == t,
-                        onClick = { template = t },
-                        label = { Text(t.labelCs) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                    )
-                }
-            }
+                RoomNameField(name = name, onNameChange = { name = it })
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OutlinedTextField(
-                    value = widthCm,
-                    onValueChange = { widthCm = it.filter(Char::isDigit) },
-                    label = { Text("Šířka (cm)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = heightCm,
-                    onValueChange = { heightCm = it.filter(Char::isDigit) },
-                    label = { Text("Délka (cm)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            if (template != RoomTemplate.RECTANGLE) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedTextField(
-                        value = cutWidthCm,
-                        onValueChange = { cutWidthCm = it.filter(Char::isDigit) },
-                        label = {
-                            Text(if (template == RoomTemplate.L_SHAPE) "Výřez šířka (cm)" else "Křídlo šířka (cm)")
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
+                    RoomTemplate.entries.forEach { t ->
+                        FilterChip(
+                            selected = template == t,
+                            onClick = { template = t },
+                            label = { Text(t.labelCs, maxLines = 1, softWrap = false) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        )
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    LengthField(
+                        label = stringResource(R.string.width),
+                        valueMm = widthMm,
+                        onValueChange = { widthMm = it },
+                        unit = displayUnit,
+                        allowedMm = LengthLimits.ROOM_SIDE,
                         modifier = Modifier.weight(1f)
                     )
-                    OutlinedTextField(
-                        value = cutHeightCm,
-                        onValueChange = { cutHeightCm = it.filter(Char::isDigit) },
-                        label = {
-                            Text(if (template == RoomTemplate.L_SHAPE) "Výřez délka (cm)" else "Křídlo délka (cm)")
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
+                    LengthField(
+                        label = stringResource(R.string.depth_of_room),
+                        valueMm = depthMm,
+                        onValueChange = { depthMm = it },
+                        unit = displayUnit,
+                        allowedMm = LengthLimits.ROOM_SIDE,
                         modifier = Modifier.weight(1f)
                     )
                 }
+
+                if (template != RoomTemplate.RECTANGLE) {
+                    val isL = template == RoomTemplate.L_SHAPE
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        LengthField(
+                            label = stringResource(if (isL) R.string.cut_width else R.string.stem_width),
+                            valueMm = cutWidthMm?.takeIf { it in cutRange(widthMm) },
+                            onValueChange = { cutWidthMm = it },
+                            unit = displayUnit,
+                            allowedMm = cutRange(widthMm),
+                            modifier = Modifier.weight(1f)
+                        )
+                        LengthField(
+                            label = stringResource(if (isL) R.string.cut_depth else R.string.stem_depth),
+                            valueMm = cutDepthMm?.takeIf { it in cutRange(depthMm) },
+                            onValueChange = { cutDepthMm = it },
+                            unit = displayUnit,
+                            allowedMm = cutRange(depthMm),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                LengthField(
+                    label = stringResource(R.string.ceiling_height),
+                    valueMm = ceilingMm,
+                    onValueChange = { ceilingMm = it },
+                    unit = displayUnit,
+                    allowedMm = LengthLimits.CEILING,
+                    onDone = { room?.let(onCreateRoom) },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
 
-            OutlinedTextField(
-                value = ceilingCm,
-                onValueChange = { ceilingCm = it.filter(Char::isDigit) },
-                label = { Text("Výška stropu (cm)") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(Modifier.height(4.dp))
+            // Stays visible while the form scrolls or the keyboard is open.
             Button(
-                onClick = {
-                    val wMm = ((widthCm.toIntOrNull() ?: 400).coerceIn(50, 5000)) * 10
-                    val hMm = ((heightCm.toIntOrNull() ?: 350).coerceIn(50, 5000)) * 10
-                    val cWMm = ((cutWidthCm.toIntOrNull() ?: 150).coerceIn(30, (wMm / 10) - 30)) * 10
-                    val cHMm = ((cutHeightCm.toIntOrNull() ?: 150).coerceIn(30, (hMm / 10) - 30)) * 10
-                    val ceilMm = ((ceilingCm.toIntOrNull() ?: 250).coerceIn(150, 1000)) * 10
-                    val roomName = name.ifBlank { "Místnost $defaultRoomNumber" }
-                    val room = when (template) {
-                        RoomTemplate.RECTANGLE -> RoomGeometry.createRectangleRoom(roomName, wMm, hMm, ceilMm)
-                        RoomTemplate.L_SHAPE -> RoomGeometry.createLShapeRoom(roomName, wMm, hMm, cWMm, cHMm, ceilMm)
-                        RoomTemplate.T_SHAPE -> RoomGeometry.createTShapeRoom(roomName, wMm, cHMm, cWMm, hMm, ceilMm)
-                    }
-                    onCreateRoom(room)
-                },
+                onClick = { room?.let(onCreateRoom) },
+                enabled = room != null,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .padding(vertical = 12.dp)
+                    .height(56.dp)
             ) {
-                Text("Vytvořit a upravit v 2D")
+                Text(stringResource(R.string.manual_create))
             }
-            Spacer(Modifier.height(8.dp))
         }
     }
 }

@@ -4,11 +4,18 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import cz.fotometr.app.domain.geometry.RoomEditing
 import cz.fotometr.app.domain.model.Apartment
 import cz.fotometr.app.domain.model.DisplayUnit
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+/** Stored projects. Names in [unreadableNames] stay in the database but cannot be opened. */
+class StoredApartments(val apartments: List<Apartment>, val unreadableNames: List<String>)
 
 class FotometrDatabase(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION) {
@@ -43,8 +50,9 @@ class FotometrDatabase(context: Context) :
     }
 
     @Synchronized
-    fun getAllApartments(): List<Apartment> {
-        val result = mutableListOf<Apartment>()
+    fun loadApartments(): StoredApartments {
+        val apartments = mutableListOf<Apartment>()
+        val unreadableNames = mutableListOf<String>()
         readableDatabase.query(
             TABLE_APARTMENTS,
             arrayOf(COL_PAYLOAD),
@@ -57,31 +65,22 @@ class FotometrDatabase(context: Context) :
             val payloadIdx = cursor.getColumnIndexOrThrow(COL_PAYLOAD)
             while (cursor.moveToNext()) {
                 val payload = cursor.getString(payloadIdx)
-                runCatching { json.decodeFromString<Apartment>(payload) }
-                    .onSuccess { result.add(it) }
+                runCatching { withElementsOnWalls(json.decodeFromString<Apartment>(payload)) }
+                    .onSuccess { apartments.add(it) }
+                    .onFailure { unreadableNames.add(nameFromPayload(payload)) }
             }
         }
-        return result
+        return StoredApartments(apartments, unreadableNames)
     }
 
-    @Synchronized
-    fun getApartment(id: String): Apartment? {
-        readableDatabase.query(
-            TABLE_APARTMENTS,
-            arrayOf(COL_PAYLOAD),
-            "$COL_ID = ?",
-            arrayOf(id),
-            null,
-            null,
-            null
-        ).use { cursor ->
-            if (cursor.moveToFirst()) {
-                val payload = cursor.getString(cursor.getColumnIndexOrThrow(COL_PAYLOAD))
-                return runCatching { json.decodeFromString<Apartment>(payload) }.getOrNull()
-            }
-        }
-        return null
-    }
+    /** Older versions could save an element behind the end of its wall, where it was not visible anywhere. */
+    private fun withElementsOnWalls(apartment: Apartment): Apartment =
+        apartment.copy(rooms = apartment.rooms.map(RoomEditing::clampElementsToWalls))
+
+    private fun nameFromPayload(payload: String): String =
+        runCatching { json.parseToJsonElement(payload).jsonObject["name"]?.jsonPrimitive?.contentOrNull }
+            .getOrNull()
+            .orEmpty()
 
     @Synchronized
     fun upsertApartment(apartment: Apartment) {
@@ -103,30 +102,34 @@ class FotometrDatabase(context: Context) :
         writableDatabase.delete(TABLE_APARTMENTS, "$COL_ID = ?", arrayOf(id))
     }
 
+    fun getDisplayUnit(): DisplayUnit =
+        DisplayUnit.entries.firstOrNull { it.name == getPref(PREF_DISPLAY_UNIT) } ?: DisplayUnit.METERS
+
+    fun setDisplayUnit(unit: DisplayUnit) = setPref(PREF_DISPLAY_UNIT, unit.name)
+
+    fun isWelcomeSeen(): Boolean = getPref(PREF_WELCOME_SEEN) != null
+
+    fun setWelcomeSeen() = setPref(PREF_WELCOME_SEEN, "1")
+
     @Synchronized
-    fun getDisplayUnit(): DisplayUnit {
+    private fun getPref(key: String): String? =
         readableDatabase.query(
             TABLE_PREFS,
             arrayOf(COL_VALUE),
             "$COL_KEY = ?",
-            arrayOf(PREF_DISPLAY_UNIT),
+            arrayOf(key),
             null,
             null,
             null
         ).use { cursor ->
-            if (cursor.moveToFirst()) {
-                val raw = cursor.getString(cursor.getColumnIndexOrThrow(COL_VALUE))
-                return runCatching { DisplayUnit.valueOf(raw) }.getOrDefault(DisplayUnit.METERS)
-            }
+            if (cursor.moveToFirst()) cursor.getString(cursor.getColumnIndexOrThrow(COL_VALUE)) else null
         }
-        return DisplayUnit.METERS
-    }
 
     @Synchronized
-    fun setDisplayUnit(unit: DisplayUnit) {
+    private fun setPref(key: String, value: String) {
         val values = ContentValues().apply {
-            put(COL_KEY, PREF_DISPLAY_UNIT)
-            put(COL_VALUE, unit.name)
+            put(COL_KEY, key)
+            put(COL_VALUE, value)
         }
         writableDatabase.insertWithOnConflict(
             TABLE_PREFS,
@@ -149,5 +152,6 @@ class FotometrDatabase(context: Context) :
         private const val COL_KEY = "key"
         private const val COL_VALUE = "value"
         private const val PREF_DISPLAY_UNIT = "display_unit"
+        private const val PREF_WELCOME_SEEN = "welcome_seen"
     }
 }
