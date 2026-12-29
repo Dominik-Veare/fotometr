@@ -89,4 +89,4 @@ Napiš je do [Issues](https://github.com/Dominik-Veare/fotometr/issues). U chyby
 
 ## Licence
 
-Projekt zatím nemá licenci, všechna práva jsou vyhrazena.
+[MIT](LICENSE). Kód můžeš volně používat, upravovat i šířit, když u něj necháš text licence.
