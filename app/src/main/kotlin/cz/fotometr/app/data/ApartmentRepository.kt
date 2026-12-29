@@ -7,6 +7,7 @@ import cz.fotometr.app.domain.geometry.RoomGeometry
 import cz.fotometr.app.domain.model.Apartment
 import cz.fotometr.app.domain.model.DisplayUnit
 import cz.fotometr.app.domain.model.DoorSwing
+import cz.fotometr.app.domain.model.JobInfo
 import cz.fotometr.app.domain.model.Room
 import cz.fotometr.app.domain.model.WallElement
 import cz.fotometr.app.domain.model.WallElementType
@@ -296,9 +297,11 @@ class ApartmentRepository(
     fun undo(apartmentId: String): Boolean {
         val stack = undoStacks[apartmentId] ?: return false
         val snapshot = stack.removeLastOrNull()?.before ?: return false
+        val current = _apartments.value.firstOrNull { it.id == apartmentId } ?: return false
         publishUndoStates()
         lastTransformRoomId = null
-        val restored = snapshot.copy(updatedAtEpochMs = System.currentTimeMillis())
+        // The name and the job details are not part of the plan and stay as they are.
+        val restored = snapshot.copy(name = current.name, job = current.job, updatedAtEpochMs = System.currentTimeMillis())
         _apartments.value = _apartments.value
             .map { if (it.id == apartmentId) restored else it }
             .sortedByDescending { it.updatedAtEpochMs }
@@ -352,11 +355,9 @@ class ApartmentRepository(
     }
 
     @Synchronized
-    fun renameApartment(apartmentId: String, newName: String) {
-        val trimmed = newName.trim()
-        if (trimmed.isEmpty()) return
+    fun updateDetails(apartmentId: String, name: String, job: JobInfo) {
         updateApartment(apartmentId) { apt ->
-            apt.copy(name = trimmed, updatedAtEpochMs = System.currentTimeMillis())
+            apt.copy(name = name.trim().ifEmpty { apt.name }, job = job, updatedAtEpochMs = System.currentTimeMillis())
         }
     }
 

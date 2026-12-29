@@ -19,6 +19,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -94,6 +95,7 @@ import androidx.compose.ui.unit.sp
 import cz.fotometr.app.R
 import cz.fotometr.app.domain.export.DxfUnit
 import cz.fotometr.app.domain.export.ExportShareHelper
+import cz.fotometr.app.domain.export.PdfFloorPlanExporter
 import cz.fotometr.app.domain.export.PdfPaperSize
 import cz.fotometr.app.domain.export.PdfScaleOption
 import cz.fotometr.app.domain.geometry.ApartmentPlacement
@@ -109,6 +111,7 @@ import cz.fotometr.app.domain.geometry.RoomTurn
 import cz.fotometr.app.domain.model.Apartment
 import cz.fotometr.app.domain.model.DisplayUnit
 import cz.fotometr.app.domain.model.DoorSwing
+import cz.fotometr.app.domain.model.JobInfo
 import cz.fotometr.app.domain.model.PillarShape
 import cz.fotometr.app.domain.model.Point2D
 import cz.fotometr.app.domain.model.Room
@@ -126,6 +129,7 @@ import cz.fotometr.app.ui.common.labelResOrNull
 import cz.fotometr.app.ui.common.pointToSegmentDistance
 import cz.fotometr.app.ui.common.rememberReduceMotion
 import cz.fotometr.app.ui.icons.FotometrIcons
+import cz.fotometr.app.ui.projects.ProjectDetailsSheet
 import cz.fotometr.app.ui.room.Apartment3DPreview
 import cz.fotometr.app.ui.room.ManualRoomSheet
 import cz.fotometr.app.ui.theme.CanvasBackdropColors
@@ -157,6 +161,7 @@ fun ApartmentEditorScreen(
     onUpdateRoomTransform: (roomId: String, offsetXMm: Double, offsetYMm: Double, rotationDeg: Double) -> Unit,
     onLinkSharedDoors: (roomAId: String, elemAId: String, roomBId: String, elemBId: String) -> Unit,
     onUnlinkSharedDoor: (roomId: String, elemId: String) -> Unit,
+    onUpdateDetails: (name: String, job: JobInfo) -> Unit,
     onBack: () -> Unit,
     /** Opens the form for a manual room right away. */
     startWithManualRoom: Boolean = false,
@@ -173,6 +178,7 @@ fun ApartmentEditorScreen(
     var showDimensions by remember { mutableStateOf(true) }
     var showManualSheet by rememberSaveable { mutableStateOf(startWithManualRoom) }
     var showExportSheet by remember { mutableStateOf(false) }
+    var showDetailsSheet by rememberSaveable { mutableStateOf(false) }
     var showSharedDoorsSheet by remember { mutableStateOf(false) }
     var snapStatusBanner by remember { mutableStateOf<String?>(null) }
     var dragging by remember { mutableStateOf(false) }
@@ -184,7 +190,7 @@ fun ApartmentEditorScreen(
     }
     var isExporting by remember { mutableStateOf(false) }
     // Saveable: Android may destroy the activity while the system file picker is in front.
-    var pendingPdfOptions by rememberSaveable { mutableStateOf<Triple<PdfPaperSize, PdfScaleOption, Boolean>?>(null) }
+    var pendingPdfOptions by rememberSaveable { mutableStateOf<PdfOptions?>(null) }
     var pendingDxfUnit by rememberSaveable { mutableStateOf<DxfUnit?>(null) }
     var showSummarySheet by remember { mutableStateOf(false) }
     // Last successfully exported document (drives the "Export uložen" sheet). Plain strings so the
@@ -239,9 +245,10 @@ fun ApartmentEditorScreen(
                         context = context,
                         uri = uri,
                         apartment = exportApartment,
-                        paperSize = options.first,
-                        scaleOption = options.second,
-                        wallViews = options.third,
+                        paperSize = options.paperSize,
+                        scaleOption = options.scaleOption,
+                        wallViews = options.wallViews,
+                        photoPages = options.photoPages,
                         displayUnit = exportUnit
                     )
                 }.onFailure {
@@ -377,13 +384,33 @@ fun ApartmentEditorScreen(
                     }
                 },
                 title = {
-                    Column {
-                        Text(
-                            text = apartment.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    Column(
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clickable(
+                                onClickLabel = stringResource(R.string.project_details_edit),
+                                role = Role.Button,
+                                onClick = { showDetailsSheet = true }
+                            )
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = apartment.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Icon(
+                                FotometrIcons.Edit,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .padding(start = 6.dp)
+                                    .size(16.dp)
+                            )
+                        }
                         Text(
                             text = pluralStringResource(
                                 R.plurals.apartment_subtitle,
@@ -1303,14 +1330,18 @@ fun ApartmentEditorScreen(
         )
     }
 
+    if (showDetailsSheet) {
+        ProjectDetailsSheet(apartment = apartment, onDismiss = { showDetailsSheet = false }, onSave = onUpdateDetails)
+    }
+
     if (showExportSheet) {
         ExportBottomSheet(
             apartment = apartment,
             displayUnit = displayUnit,
             onDismiss = { showExportSheet = false },
-            onExportPdf = { paperSize, scaleOption, wallViews ->
+            onExportPdf = { options ->
                 showExportSheet = false
-                pendingPdfOptions = Triple(paperSize, scaleOption, wallViews)
+                pendingPdfOptions = options
                 val fileName = "${ExportShareHelper.sanitizeFileName(apartment.name)}.pdf"
                 pdfDocumentLauncher.launch(fileName)
             },
@@ -1339,19 +1370,42 @@ fun ApartmentEditorScreen(
     }
 }
 
+private data class PdfOptions(
+    val paperSize: PdfPaperSize,
+    val scaleOption: PdfScaleOption,
+    val wallViews: Boolean,
+    val photoPages: Boolean
+) : java.io.Serializable
+
+@Composable
+private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ExportBottomSheet(
     apartment: Apartment,
     displayUnit: DisplayUnit,
     onDismiss: () -> Unit,
-    onExportPdf: (PdfPaperSize, PdfScaleOption, wallViews: Boolean) -> Unit,
+    onExportPdf: (PdfOptions) -> Unit,
     onExportDxf: (DxfUnit) -> Unit,
     onExportPng: () -> Unit
 ) {
     var paperSize by remember { mutableStateOf(PdfPaperSize.A4_LANDSCAPE) }
     var scaleOption by remember { mutableStateOf(PdfScaleOption.AUTO) }
     var wallViews by rememberSaveable { mutableStateOf(true) }
+    var photoPages by rememberSaveable { mutableStateOf(true) }
+    val hasPhotoPages = remember(apartment) { PdfFloorPlanExporter.hasPhotoPages(apartment) }
     val hasWallElements = remember(apartment) { apartment.rooms.any { it.wallElements.isNotEmpty() } }
     var dxfUnit by remember { mutableStateOf(DxfUnit.MILLIMETERS) }
 
@@ -1395,19 +1449,13 @@ private fun ExportBottomSheet(
                 )
             }
             if (hasWallElements) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .toggleable(value = wallViews, role = Role.Switch, onValueChange = { wallViews = it }),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(stringResource(R.string.export_wall_views), modifier = Modifier.weight(1f))
-                    Switch(checked = wallViews, onCheckedChange = null)
-                }
+                SwitchRow(stringResource(R.string.export_wall_views), wallViews) { wallViews = it }
+            }
+            if (hasPhotoPages) {
+                SwitchRow(stringResource(R.string.export_photos), photoPages) { photoPages = it }
             }
             Button(
-                onClick = { onExportPdf(paperSize, scaleOption, wallViews) },
+                onClick = { onExportPdf(PdfOptions(paperSize, scaleOption, wallViews, photoPages)) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 52.dp)

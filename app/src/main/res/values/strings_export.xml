@@ -7,6 +7,8 @@
     <string name="pdfdoc_default_apartment_name">Flat</string>
     <string name="pdfdoc_default_room_name">Room %1$d</string>
     <string name="pdfdoc_date">Date</string>
+    <string name="pdfdoc_client">Client</string>
+    <string name="pdfdoc_address">Address</string>
     <string name="pdfdoc_scale">Scale</string>
     <string name="pdfdoc_total_area">Total area</string>
     <string name="pdfdoc_room_count">Rooms</string>
@@ -40,6 +42,7 @@
     <string name="pdfdoc_outlets_in_wall_views">Sockets and outlets: see wall views</string>
     <string name="pdfdoc_wall_views_subtitle">Wall views</string>
     <string name="pdfdoc_wall_views_note">Seen from inside the room, outlets measured to their centre</string>
+    <string name="pdfdoc_photos_subtitle">Photos</string>
     <plurals name="pdfdoc_more_elements">
         <item quantity="one">… and %1$d more element (did not fit on the page)</item>
         <item quantity="other">… and %1$d more elements (did not fit on the page)</item>

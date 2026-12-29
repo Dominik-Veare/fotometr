@@ -94,7 +94,8 @@ object ExportShareHelper {
         paperSize: PdfPaperSize = PdfPaperSize.A4_LANDSCAPE,
         scaleOption: PdfScaleOption = PdfScaleOption.AUTO,
         displayUnit: DisplayUnit = DisplayUnit.METERS,
-        wallViews: Boolean = true
+        wallViews: Boolean = true,
+        photoPages: Boolean = true
     ) {
         val tempFile = buildExportFile(context, apartment.name, "pdf")
         val photoStore = RoomPhotoStore(context)
@@ -107,7 +108,8 @@ object ExportShareHelper {
                 displayUnit = displayUnit,
                 photoLoader = { fileName -> photoStore.load(fileName, PDF_PHOTO_MAX_SIZE_PX) },
                 labels = pdfLabels(context),
-                wallViews = wallViews
+                wallViews = wallViews,
+                photoPages = photoPages
             )
             if (!tempFile.isFile || tempFile.length() == 0L) {
                 throw IOException(context.getString(R.string.pdfdoc_error_open_output))
@@ -135,6 +137,8 @@ object ExportShareHelper {
             defaultApartmentName = context.getString(R.string.pdfdoc_default_apartment_name),
             defaultRoomName = { number -> context.getString(R.string.pdfdoc_default_room_name, number) },
             date = context.getString(R.string.pdfdoc_date),
+            client = context.getString(R.string.pdfdoc_client),
+            address = context.getString(R.string.pdfdoc_address),
             scale = context.getString(R.string.pdfdoc_scale),
             totalArea = context.getString(R.string.pdfdoc_total_area),
             roomCount = context.getString(R.string.pdfdoc_room_count),
@@ -167,6 +171,7 @@ object ExportShareHelper {
             outletsInWallViews = context.getString(R.string.pdfdoc_outlets_in_wall_views),
             wallViewsSubtitle = context.getString(R.string.pdfdoc_wall_views_subtitle),
             wallViewsNote = context.getString(R.string.pdfdoc_wall_views_note),
+            photosSubtitle = context.getString(R.string.pdfdoc_photos_subtitle),
             pillarsTitle = context.getString(R.string.pdfdoc_pillars_title),
             columnName = context.getString(R.string.pdfdoc_column_name),
             columnShape = context.getString(R.string.pdfdoc_column_shape),

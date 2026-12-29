@@ -121,6 +121,10 @@ fun RoomEditorScreen(
         }
     }
 
+    val photoCapture = rememberPhotoCapture { added ->
+        commitRoomEdit(latestRoom.copy(photos = latestRoom.photos + added))
+    }
+
     fun undo() {
         val restored = onUndo() ?: return
         val progress = measuringBefore.removeLastOrNull()
@@ -284,7 +288,7 @@ fun RoomEditorScreen(
                     Box(modifier = Modifier.fillMaxWidth()) {
                         if (measuring == null) {
                             NotesButton(
-                                filled = room.note.isNotBlank() || room.photoFileName != null,
+                                filled = room.note.isNotBlank() || room.photos.isNotEmpty(),
                                 onClick = { showNotesSheet = true },
                                 modifier = Modifier.align(Alignment.CenterStart)
                             )
@@ -325,21 +329,19 @@ fun RoomEditorScreen(
         sheet = sheet,
         room = room,
         displayUnit = displayUnit,
+        photoCapture = photoCapture,
         onShow = { sheet = it },
         onUpdateRoom = ::commitRoomEdit,
         onDeleteRoom = onDeleteRoom
     )
 
-    // Notes + photo sheet (one undoable commit on save)
     if (showNotesSheet) {
         RoomNotesSheet(
-            note = room.note,
-            photoFileName = room.photoFileName,
+            room = room,
+            displayUnit = displayUnit,
+            capture = photoCapture,
             onDismiss = { showNotesSheet = false },
-            onSave = { note, photoFileName ->
-                commitRoomEdit(room.copy(note = note, photoFileName = photoFileName))
-                showNotesSheet = false
-            }
+            onUpdateRoom = ::commitRoomEdit
         )
     }
 }
@@ -349,6 +351,7 @@ private fun RoomEditorSheets(
     sheet: RoomEditorSheet?,
     room: Room,
     displayUnit: DisplayUnit,
+    photoCapture: PhotoCapture,
     onShow: (RoomEditorSheet?) -> Unit,
     onUpdateRoom: (Room) -> Unit,
     onDeleteRoom: () -> Unit
@@ -372,6 +375,7 @@ private fun RoomEditorSheets(
                 room = room,
                 wallIndex = sheet.index,
                 displayUnit = displayUnit,
+                photoCapture = photoCapture,
                 onDismiss = close,
                 onUpdateRoom = onUpdateRoom,
                 onOpenElement = { onShow(RoomEditorSheet.Element(sheet.index, it, fromWall = true)) }

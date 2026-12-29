@@ -69,6 +69,7 @@ import cz.fotometr.app.domain.geometry.ApartmentPlacement
 import cz.fotometr.app.domain.geometry.RoomGeometry
 import cz.fotometr.app.domain.model.Apartment
 import cz.fotometr.app.domain.model.DisplayUnit
+import cz.fotometr.app.domain.model.JobInfo
 import cz.fotometr.app.ui.common.ChipFlow
 import cz.fotometr.app.ui.icons.FotometrIcons
 import cz.fotometr.app.ui.common.Motion
@@ -87,7 +88,7 @@ fun ProjectsScreen(
     onCreateApartment: (String) -> Unit,
     onCreateTestProject: () -> Unit,
     onOpenApartment: (String) -> Unit,
-    onRenameApartment: (String, String) -> Unit,
+    onUpdateDetails: (apartmentId: String, name: String, job: JobInfo) -> Unit,
     onDeleteApartment: (String) -> Unit,
     /** Takes back [onDeleteApartment]. */
     onRestoreApartment: (Apartment) -> Unit,
@@ -98,7 +99,7 @@ fun ProjectsScreen(
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
-    var renamingApartment by remember { mutableStateOf<Apartment?>(null) }
+    var editedApartment by remember { mutableStateOf<Apartment?>(null) }
     var deletingApartment by remember { mutableStateOf<Apartment?>(null) }
 
     val scope = rememberCoroutineScope()
@@ -201,7 +202,7 @@ fun ProjectsScreen(
                             ),
                             apartment = apartment,
                             onClick = { onOpenApartment(apartment.id) },
-                            onRename = { renamingApartment = apartment },
+                            onEditDetails = { editedApartment = apartment },
                             onDelete = { deletingApartment = apartment }
                         )
                     }
@@ -328,10 +329,8 @@ fun ProjectsScreen(
             ApartmentPlacement.nextFreeName(apartments.map { it.name }) { context.getString(R.string.projects_default_name_numbered, it) }
         }
         val defaultProjectName = stringResource(R.string.default_project_name)
-        ProjectNameDialog(
-            title = stringResource(R.string.projects_new_project),
+        NewProjectDialog(
             initialName = nextProjectName,
-            confirmLabel = stringResource(R.string.projects_create),
             onDismiss = { showCreateDialog = false },
             onConfirm = { name ->
                 showCreateDialog = false
@@ -340,16 +339,11 @@ fun ProjectsScreen(
         )
     }
 
-    renamingApartment?.let { apt ->
-        ProjectNameDialog(
-            title = stringResource(R.string.projects_rename_title),
-            initialName = apt.name,
-            confirmLabel = stringResource(R.string.action_save),
-            onDismiss = { renamingApartment = null },
-            onConfirm = { name ->
-                renamingApartment = null
-                onRenameApartment(apt.id, name)
-            }
+    editedApartment?.let { apt ->
+        ProjectDetailsSheet(
+            apartment = apt,
+            onDismiss = { editedApartment = null },
+            onSave = { name, job -> onUpdateDetails(apt.id, name, job) }
         )
     }
 
@@ -386,7 +380,7 @@ fun ProjectsScreen(
 private fun ProjectCard(
     apartment: Apartment,
     onClick: () -> Unit,
-    onRename: () -> Unit,
+    onEditDetails: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -427,6 +421,16 @@ private fun ProjectCard(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                val place = apartment.job.address.ifBlank { apartment.job.client }
+                if (place.isNotBlank()) {
+                    Text(
+                        text = place,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             Box {
                 var menuOpen by remember { mutableStateOf(false) }
@@ -438,11 +442,11 @@ private fun ProjectCard(
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     DropdownMenuItem(
-                        text = { Text(stringResource(R.string.action_rename)) },
+                        text = { Text(stringResource(R.string.project_details_edit)) },
                         leadingIcon = { Icon(FotometrIcons.Edit, contentDescription = null) },
                         onClick = {
                             menuOpen = false
-                            onRename()
+                            onEditDetails()
                         }
                     )
                     DropdownMenuItem(
@@ -532,17 +536,15 @@ private fun ProjectFloorPlanThumbnail(
 }
 
 @Composable
-private fun ProjectNameDialog(
-    title: String,
+private fun NewProjectDialog(
     initialName: String,
-    confirmLabel: String,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
     var name by remember(initialName) { mutableStateOf(initialName) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
+        title = { Text(stringResource(R.string.projects_new_project)) },
         text = {
             OutlinedTextField(
                 value = name,
@@ -558,7 +560,7 @@ private fun ProjectNameDialog(
                 enabled = name.isNotBlank(),
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text(confirmLabel)
+                Text(stringResource(R.string.projects_create))
             }
         },
         dismissButton = {

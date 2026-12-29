@@ -7,13 +7,16 @@ import cz.fotometr.app.domain.geometry.RoomGeometry
 import cz.fotometr.app.domain.model.Apartment
 import cz.fotometr.app.domain.model.DisplayUnit
 import cz.fotometr.app.domain.model.DoorSwing
+import cz.fotometr.app.domain.model.JobInfo
 import cz.fotometr.app.domain.model.InteriorElement
 import cz.fotometr.app.domain.model.PillarShape
 import cz.fotometr.app.domain.model.Point2D
 import cz.fotometr.app.domain.model.Room
+import cz.fotometr.app.domain.model.RoomPhoto
 import cz.fotometr.app.domain.model.WallElement
 import cz.fotometr.app.domain.model.WallElementType
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -106,7 +109,7 @@ class PdfFloorPlanExporterTest {
         photoLoader: ((String) -> Bitmap?)? = null
     ): List<Int> {
         val pages = PdfFloorPlanExporter.pageCount(apartment, paper, wallViews)
-        assertEquals(1 + apartment.rooms.size, PdfFloorPlanExporter.pageCount(apartment, paper, wallViews = false))
+        assertEquals(1 + apartment.rooms.size, PdfFloorPlanExporter.pageCount(apartment, paper, wallViews = false, photoPages = false))
         // Every room with wall elements has at least one page with views of its walls.
         if (wallViews) assertTrue(pages >= 1 + apartment.rooms.size + apartment.rooms.count { it.wallElements.isNotEmpty() })
         return (0 until pages).map { pageIndex ->
@@ -200,7 +203,7 @@ class PdfFloorPlanExporterTest {
         fullApartment().let { apt ->
             apt.copy(
                 rooms = apt.rooms.map { room ->
-                    room.copy(note = note, photoFileName = if (withPhoto) "${room.id}.jpg" else null)
+                    room.copy(note = note, photos = if (withPhoto) listOf(RoomPhoto("${room.id}.jpg")) else emptyList())
                 }
             )
         }
@@ -294,7 +297,7 @@ class PdfFloorPlanExporterTest {
             name = "Rozbitá",
             vertices = listOf(Point2D(0.0, 0.0), Point2D(1000.0, 0.0)),
             note = longNote,
-            photoFileName = "x.jpg"
+            photos = listOf(RoomPhoto("x.jpg"), RoomPhoto("y.jpg", wallIndex = 7))
         )
         for (paper in PdfPaperSize.values()) {
             exportAndCheck(Apartment(name = "Vadná data", rooms = listOf(broken)), paper) { photoBitmap(300, 400) }
@@ -468,5 +471,43 @@ class PdfFloorPlanExporterTest {
             vertices = listOf(Point2D(0.0, 0.0), Point2D(1000.0, 0.0), Point2D(2000.0, 0.0))
         )
         exportAndCheck(Apartment(name = "Vadná data", rooms = listOf(broken, zeroArea)))
+    }
+
+    @Test
+    fun photosOfWallsGetPagesOfTheirOwn() {
+        val photos = listOf(RoomPhoto("wall3.jpg", 3), RoomPhoto("room1.jpg"), RoomPhoto("room2.jpg")) +
+            (1..5).map { RoomPhoto("wall1-$it.jpg", 1) }
+        val apartment = fullApartment().let { apt -> apt.copy(rooms = apt.rooms.take(1).map { it.copy(photos = photos) }) }
+        val requested = mutableListOf<String>()
+        val pages = exportAndCheck(apartment, wallViews = false) { requested += it; photoBitmap(1600, 1200) }
+        // Overview, room with its first photo, then seven photos on two pages
+        assertEquals(4, pages.size)
+        assertEquals(
+            listOf("room1.jpg", "room2.jpg") + (1..5).map { "wall1-$it.jpg" } + "wall3.jpg",
+            requested
+        )
+        assertEquals(2, PdfFloorPlanExporter.pageCount(apartment, wallViews = false, photoPages = false))
+        assertTrue(PdfFloorPlanExporter.hasPhotoPages(apartment))
+        assertFalse(PdfFloorPlanExporter.hasPhotoPages(apartmentWithExtras("", withPhoto = true)))
+        // A missing file leaves an empty frame instead of breaking the export.
+        for (paper in PdfPaperSize.values()) exportAndCheck(apartment, paper) { null }
+    }
+
+    @Test
+    fun jobDetailsArePrintedOnEveryPage() {
+        val plain = fullApartment()
+        val longText = "Rekonstrukce bytu po celkové výměně elektroinstalace a rozvodů vody. ".repeat(12)
+        val job = JobInfo(client = "Jana Nováková", address = "Dlouhá 12, Praha 1", dateEpochDay = 20_000, note = longText)
+        for (paper in PdfPaperSize.values()) {
+            val before = exportAndCheck(plain, paper, darkOnly = true)
+            val after = exportAndCheck(plain.copy(job = job), paper, darkOnly = true)
+            assertEquals(before.size, after.size)
+            for (page in before.indices) assertTrue("Page ${page + 1} ($paper)", after[page] > before[page] + 50)
+            exportAndCheck(plain.copy(job = job.copy(client = longText, address = longText)), paper)
+        }
+        assertEquals("04.10.2024", job.dateText)
+        // With more rooms than fit on the page
+        val rooms = (0 until 60).map { RoomGeometry.createRectangleRoom("Místnost $it", 3000, 2500).copy(offsetXMm = it * 3400.0) }
+        exportAndCheck(Apartment(name = "Velký objekt", rooms = rooms, job = job))
     }
 }

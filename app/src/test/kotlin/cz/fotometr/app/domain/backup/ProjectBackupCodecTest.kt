@@ -3,6 +3,8 @@ package cz.fotometr.app.domain.backup
 import cz.fotometr.app.domain.geometry.Outlets
 import cz.fotometr.app.domain.geometry.RoomGeometry
 import cz.fotometr.app.domain.model.Apartment
+import cz.fotometr.app.domain.model.JobInfo
+import cz.fotometr.app.domain.model.RoomPhoto
 import cz.fotometr.app.domain.model.WallElementType
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -133,5 +135,32 @@ class ProjectBackupCodecTest {
         )
         assertEquals(InvalidBackupException.Reason.NOT_A_BACKUP, streamReasonOf(valid, valid.size - 1L))
         assertEquals(InvalidBackupException.Reason.NOT_A_BACKUP, streamReasonOf(valid, 16L))
+    }
+
+    @Test
+    fun photosCanBeReadOneByOne() {
+        val photos = (1..5).associate { "$it.jpg" to "QUJD".repeat(it * 1000) }
+        val backup = ProjectBackup(exportedAtEpochMs = 123L, apartments = listOf(apartment), photos = photos)
+        fun read(bytes: ByteArray): Pair<ProjectBackup, Map<String, String>> {
+            val received = LinkedHashMap<String, String>()
+            return ProjectBackupCodec.decodeFromStream(ByteArrayInputStream(bytes)) { name, data -> received[name] = data } to received
+        }
+        assertEquals(backup.copy(photos = emptyMap()) to photos, read(streamBytesOf(backup)))
+        val withUnknownField = ProjectBackupCodec.encode(backup).replaceFirst("{", "{\"somethingNew\":[1,{\"a\":2}],")
+        assertEquals(backup.copy(photos = emptyMap()) to photos, read(withUnknownField.toByteArray()))
+        assertEquals(backup.copy(photos = emptyMap()) to emptyMap<String, String>(), read(streamBytesOf(backup.copy(photos = emptyMap()))))
+    }
+
+    @Test
+    fun projectsOfOlderVersionsAreRead() {
+        val text = ProjectBackupCodec.encode(ProjectBackup(apartments = listOf(apartment)))
+        val old = text
+            .replace(Regex(",\"job\":\\{[^}]*\\}"), "")
+            .replace(",\"photos\":[]", "")
+        assertFalse(old.contains("\"job\"") || old.contains("\"photos\":[]"))
+        val read = ProjectBackupCodec.decode(old).apartments.single()
+        assertEquals(JobInfo(), read.job)
+        assertEquals("a.jpg", read.rooms.first().photoFileName)
+        assertEquals(listOf(RoomPhoto("a.jpg")), RoomGeometry.repairStoredApartment(read).rooms.first().photos)
     }
 }

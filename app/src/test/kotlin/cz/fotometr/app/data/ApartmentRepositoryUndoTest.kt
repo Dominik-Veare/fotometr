@@ -3,6 +3,7 @@ package cz.fotometr.app.data
 import cz.fotometr.app.data.local.FotometrDatabase
 import cz.fotometr.app.domain.geometry.RoomGeometry
 import cz.fotometr.app.domain.model.Apartment
+import cz.fotometr.app.domain.model.JobInfo
 import cz.fotometr.app.domain.model.Room
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -61,5 +62,21 @@ class ApartmentRepositoryUndoTest {
         repository.restoreApartment(before)
         repository.restoreApartment(before)
         assertEquals(before, apartment)
+    }
+
+    @Test
+    fun undoOfThePlanKeepsTheProjectDetails() {
+        val job = JobInfo(client = "Jana", address = "Dlouhá 12", dateEpochDay = 20_000, note = "2. patro")
+        repository.upsertRoom(id, kitchen)
+        repository.updateDetails(id, "  Byt Jana ", job)
+        assertEquals("Details are no step of the plan", 1, repository.undoStates.value[id]?.depth)
+
+        repository.undo(id)
+        assertEquals(emptyList<Room>(), apartment.rooms)
+        assertEquals("Byt Jana", apartment.name)
+        assertEquals(job, apartment.job)
+
+        repository.updateDetails(id, "  ", job)
+        assertEquals("Byt Jana", apartment.name)
     }
 }

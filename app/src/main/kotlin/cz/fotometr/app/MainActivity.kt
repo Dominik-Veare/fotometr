@@ -188,6 +188,8 @@ private fun FotometrApp(repository: ApartmentRepository) {
         return
     }
 
+    // Photos of a project that cannot be read now must not be taken for unused ones.
+    val everyProjectLoaded = remember { corruptedCount == 0 }
     LaunchedEffect(corruptedCount) {
         if (corruptedCount > 0) {
             Toast.makeText(
@@ -236,10 +238,10 @@ private fun FotometrApp(repository: ApartmentRepository) {
     // Photos of deleted rooms / replaced photos are only removed once per process launch, so that
     // undo can still bring a room and its photo back even across configuration changes (e.g. dark mode).
     LaunchedEffect(Unit) {
-        if (!orphanPhotosCleaned.compareAndSet(false, true)) return@LaunchedEffect
+        if (!everyProjectLoaded || !orphanPhotosCleaned.compareAndSet(false, true)) return@LaunchedEffect
         val referenced = repository.apartments.value
             .flatMap { it.rooms }
-            .mapNotNull { it.photoFileName }
+            .flatMap { room -> room.photos.map { it.fileName } }
             .toSet()
         withContext(Dispatchers.IO) { runCatching { photoStore.deleteOrphans(referenced) } }
     }
@@ -375,9 +377,7 @@ private fun FotometrApp(repository: ApartmentRepository) {
                         onOpenApartment = { id ->
                             currentScreen = Screen.ApartmentDetail(id)
                         },
-                        onRenameApartment = { id, newName ->
-                            repository.renameApartment(id, newName)
-                        },
+                        onUpdateDetails = repository::updateDetails,
                         onDeleteApartment = { id ->
                             repository.deleteApartment(id)
                         },
@@ -452,6 +452,7 @@ private fun FotometrApp(repository: ApartmentRepository) {
                                     repository.duplicateRoom(apartment.id, roomId, context.getString(R.string.app_room_copy_name, source.name))
                                 }
                             },
+                            onUpdateDetails = { name, job -> repository.updateDetails(apartment.id, name, job) },
                             onBack = { currentScreen = Screen.Projects }
                         )
                     }

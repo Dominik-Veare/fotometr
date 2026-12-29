@@ -88,14 +88,15 @@ class RoomPhotoStore(context: Context) {
         return target to uri
     }
 
-    fun delete(fileName: String) {
-        file(fileName).delete()
-    }
-
-    /** Removes photos no room refers to any more (deleted rooms, replaced photos). */
+    /**
+     * Removes photos no room refers to any more (deleted rooms and photos). Fresh files are left
+     * alone: one of them may be a photo just coming back from the camera app.
+     */
     fun deleteOrphans(referencedFileNames: Set<String>) {
-        dir.listFiles()?.forEach { if (it.name !in referencedFileNames) it.delete() }
-        File(appContext.cacheDir, CAPTURE_DIR_NAME).listFiles()?.forEach { it.delete() }
+        val freshSince = System.currentTimeMillis() - FRESH_MS
+        val unused = dir.listFiles().orEmpty().filter { it.name !in referencedFileNames }
+        val captures = File(appContext.cacheDir, CAPTURE_DIR_NAME).listFiles().orEmpty()
+        (unused + captures).forEach { if (it.lastModified() < freshSince) it.delete() }
     }
 
     fun readBase64(fileName: String): String? {
@@ -109,7 +110,7 @@ class RoomPhotoStore(context: Context) {
         val clean = safeName(fileName) ?: return
         val target = File(dir, clean)
         if (target.exists()) return
-        val bytes = runCatching { Base64.decode(base64, Base64.DEFAULT) }.getOrNull() ?: return
+        val bytes = runCatching { Base64.decode(base64, Base64.DEFAULT) }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return
         dir.mkdirs()
         target.writeBytes(bytes)
     }
@@ -125,5 +126,6 @@ class RoomPhotoStore(context: Context) {
         private const val CAPTURE_DIR_NAME = "photo_capture"
         private const val MAX_SIZE_PX = 1600
         private const val JPEG_QUALITY = 85
+        private const val FRESH_MS = 24 * 60 * 60 * 1000L
     }
 }

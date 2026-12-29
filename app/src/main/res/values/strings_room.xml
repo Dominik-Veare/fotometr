@@ -99,20 +99,17 @@
     <string name="room_save_changes">Save changes</string>
     <string name="room_pillar_delete">Delete pillar</string>
 
-    <!-- Notes and photo sheet -->
-    <string name="notes_title">Notes &amp; photo</string>
-    <string name="notes_cd_filled">Notes &amp; photo (filled in)</string>
+    <!-- Notes and photos -->
+    <string name="notes_title">Notes &amp; photos</string>
+    <string name="notes_cd_filled">Notes &amp; photos (filled in)</string>
     <string name="notes_note_label">Room note</string>
-    <string name="notes_photo_title">Room photo</string>
-    <string name="notes_photo_loading">Loading photo…</string>
-    <string name="notes_photo_load_failed">Couldn\'t load the photo.</string>
-    <string name="notes_camera_failed">Couldn\'t open the camera. You can pick a photo from the gallery.</string>
-    <string name="notes_camera_denied">Can\'t take photos without camera permission. You can pick a photo from the gallery.</string>
-    <string name="notes_replace">Replace</string>
-    <string name="notes_remove">Remove</string>
-    <string name="notes_take_photo">Camera</string>
-    <string name="notes_pick_gallery">From gallery</string>
-    <string name="notes_saving_photo">Saving photo…</string>
+    <string name="photo_of_wall">Wall photos</string>
+    <string name="photo_of_room">Room</string>
+    <string name="photo_take">Camera</string>
+    <string name="photo_pick">Gallery</string>
+    <string name="photo_load_failed">Couldn\'t load the photo.</string>
+    <string name="photo_camera_failed">Couldn\'t open the camera. You can pick a photo from the gallery.</string>
+    <string name="photo_camera_denied">Can\'t take photos without camera permission. You can pick a photo from the gallery.</string>
     <string name="room_element_new_title">New element on wall</string>
     <string name="room_element_edit_title">Edit element</string>
     <string name="room_open_wall">Edit wall</string>

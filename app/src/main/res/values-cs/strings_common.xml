@@ -11,7 +11,6 @@
     <string name="action_edit">Upravit</string>
     <string name="action_add">Přidat</string>
     <string name="action_undo">Zpět</string>
-    <string name="action_rename">Přejmenovat</string>
     <string name="action_continue">Pokračovat</string>
     <string name="action_skip">Přeskočit</string>
     <string name="action_retry">Zkusit znovu</string>

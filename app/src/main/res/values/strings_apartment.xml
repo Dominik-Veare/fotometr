@@ -32,6 +32,7 @@
     <string name="export_title">Export floor plan – %1$s</string>
     <string name="export_pdf_heading">PDF drawing (p. 1 whole apartment + detail of each room)</string>
     <string name="export_wall_views">Wall views</string>
+    <string name="export_photos">Room photos</string>
     <string name="export_scale_note">If the floor plan does not fit the paper at %1$s, the next smaller scale is used. The actual scale is always shown in the drawing header.</string>
     <string name="export_save_pdf">Save PDF drawing</string>
     <string name="export_dxf_heading">DXF vector drawing (CAD)</string>

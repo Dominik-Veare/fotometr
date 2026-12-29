@@ -99,20 +99,17 @@
     <string name="room_save_changes">Uložit změny</string>
     <string name="room_pillar_delete">Smazat sloup</string>
 
-    <!-- Notes and photo sheet -->
-    <string name="notes_title">Poznámky a foto</string>
-    <string name="notes_cd_filled">Poznámky a foto (vyplněno)</string>
+    <!-- Notes and photos -->
+    <string name="notes_title">Poznámky a fotky</string>
+    <string name="notes_cd_filled">Poznámky a fotky (vyplněno)</string>
     <string name="notes_note_label">Poznámka k místnosti</string>
-    <string name="notes_photo_title">Fotka místnosti</string>
-    <string name="notes_photo_loading">Načítám fotku…</string>
-    <string name="notes_photo_load_failed">Fotku se nepodařilo načíst.</string>
-    <string name="notes_camera_failed">Fotoaparát se nepodařilo spustit. Fotku můžeš vybrat z galerie.</string>
-    <string name="notes_camera_denied">Bez povolení kamery nelze fotit. Fotku můžeš vybrat z galerie.</string>
-    <string name="notes_replace">Vyměnit</string>
-    <string name="notes_remove">Odebrat</string>
-    <string name="notes_take_photo">Vyfotit</string>
-    <string name="notes_pick_gallery">Vybrat z galerie</string>
-    <string name="notes_saving_photo">Ukládám fotku…</string>
+    <string name="photo_of_wall">Fotky stěny</string>
+    <string name="photo_of_room">Místnost</string>
+    <string name="photo_take">Vyfotit</string>
+    <string name="photo_pick">Z galerie</string>
+    <string name="photo_load_failed">Fotku se nepodařilo načíst.</string>
+    <string name="photo_camera_failed">Fotoaparát se nepodařilo spustit. Fotku můžeš vybrat z galerie.</string>
+    <string name="photo_camera_denied">Bez povolení kamery nelze fotit. Fotku můžeš vybrat z galerie.</string>
     <string name="room_element_new_title">Nový prvek na stěně</string>
     <string name="room_element_edit_title">Upravit prvek</string>
     <string name="room_open_wall">Upravit stěnu</string>

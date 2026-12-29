@@ -131,12 +131,13 @@ fun WallLengthDialog(
     )
 }
 
-/** Length, thickness and elements of one wall. */
+/** Length, thickness, elements and photos of one wall. */
 @Composable
 fun WallSheet(
     room: Room,
     wallIndex: Int,
     displayUnit: DisplayUnit,
+    photoCapture: PhotoCapture,
     onDismiss: () -> Unit,
     onUpdateRoom: (Room) -> Unit,
     onOpenElement: (WallElement?) -> Unit
@@ -240,6 +241,10 @@ fun WallSheet(
                 onDelete = { onUpdateRoom(room.copy(wallElements = room.wallElements.filterNot { it.id == elem.id })) }
             )
         }
+
+        HorizontalDivider()
+        Text(stringResource(R.string.photo_of_wall), style = MaterialTheme.typography.titleMedium)
+        PhotoStrip(room = room, wallIndex = wallIndex, displayUnit = displayUnit, capture = photoCapture, onUpdateRoom = onUpdateRoom)
 
         HorizontalDivider()
         OutlinedButton(

@@ -58,6 +58,15 @@ object PdfLayoutMath {
         return max(0, floor(availableHeightPt / rowHeightPt).toInt() - max(0, reservedRows))
     }
 
+    /** Number of columns that gives [count] photos of the usual 4:3 shape the most space on a page. */
+    fun photoColumns(count: Int, widthPt: Float, heightPt: Float, gapPt: Float, captionPt: Float): Int =
+        (1..max(1, count)).maxBy { columns ->
+            val rows = (count + columns - 1) / columns
+            val width = (widthPt - gapPt * (columns - 1)) / columns
+            val height = (heightPt - gapPt * (rows - 1)) / rows - captionPt
+            min(width, height * 4f / 3f)
+        }
+
     /**
      * Word-wraps [text] to lines no wider than [maxWidth] according to [measure]. Explicit line
      * breaks are kept (blank lines too, except leading and trailing ones), words wider than a

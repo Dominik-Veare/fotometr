@@ -20,6 +20,7 @@ import cz.fotometr.app.domain.model.InteriorElement
 import cz.fotometr.app.domain.model.PillarShape
 import cz.fotometr.app.domain.model.Point2D
 import cz.fotometr.app.domain.model.Room
+import cz.fotometr.app.domain.model.RoomPhoto
 import cz.fotometr.app.domain.model.WallElement
 import cz.fotometr.app.domain.model.WallElementType
 import java.io.File
@@ -58,7 +59,7 @@ enum class PdfScaleOption(
  * Multi-page architectural PDF exporter using native Android [PdfDocument].
  * - Page 1: Apartment overview (scaled plan, room summary table, symbol legend, exterior dimensions).
  * - Pages 2..N: Dedicated per-room detail pages with wall dimensions and element tables, each followed
- *   by views of its walls, see [PdfWallViews].
+ *   by views of its walls, see [PdfWallViews], and by its photos.
  */
 object PdfFloorPlanExporter {
 
@@ -90,14 +91,21 @@ object PdfFloorPlanExporter {
     private const val NOTE_PHOTO_GAP_PT = 8f
     private const val SECTION_GAP_PT = 14f
 
-    /** Longer side of an embedded photo; about 240 dpi at the largest photo box. */
+    /** Longer side of an embedded photo. */
     private const val PHOTO_MAX_PX = 900
+    /** Enough for print and keeps a PDF with many photos small enough to send. */
+    private const val PHOTO_PAGE_DPI = 150f
+    private const val PHOTOS_PER_PAGE = 6
+    private const val PHOTO_CELL_GAP_PT = 12f
+    private const val PHOTO_CAPTION_PT = 16f
 
     /** Rows below the room rows of the overview table: floor area, perimeter and wall area totals. */
     private const val SUMMARY_TOTAL_ROWS = 3
+    private const val SUMMARY_ROW_PT = 16f
+    private const val JOB_NOTE_MIN_LINES = 3
 
     /**
-     * @param photoLoader decodes the photo stored under [Room.photoFileName]; may return `null` or
+     * @param photoLoader decodes the photo stored under [RoomPhoto.fileName]; may return `null` or
      * throw (the page is then drawn without a photo). Each file is requested at most once per
      * export and the returned bitmap is owned by the exporter, which recycles it when done.
      */
@@ -110,10 +118,12 @@ object PdfFloorPlanExporter {
         photoLoader: (fileName: String) -> Bitmap? = { null },
         labels: PdfLabels = PdfLabels.Default,
         /** Adds pages with views of the walls that have something on them. */
-        wallViews: Boolean = true
+        wallViews: Boolean = true,
+        /** Adds pages with the photos that are not next to the plan of their room. */
+        photoPages: Boolean = true
     ): File {
         val document = PdfDocument()
-        val pages = pagesOf(apartment, paperSize, wallViews)
+        val pages = pagesOf(apartment, paperSize, wallViews, photoPages)
         // PdfDocument.close() refuses to run while a page is still open, which would mask the
         // real drawing error and leak the native document.
         var openPage: PdfDocument.Page? = null
@@ -155,12 +165,12 @@ object PdfFloorPlanExporter {
     private class PhotoSession(private val loader: (String) -> Bitmap?) {
         private val cache = HashMap<String, Bitmap?>()
 
-        fun get(fileName: String): Bitmap? {
+        fun get(fileName: String, maxPx: Int = PHOTO_MAX_PX): Bitmap? {
             if (cache.containsKey(fileName)) return cache[fileName]
             val bitmap = try {
                 loader(fileName)
                     ?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
-                    ?.let(::downscale)
+                    ?.let { downscale(it, min(maxPx, PHOTO_MAX_PX)) }
             } catch (e: Exception) {
                 null
             } catch (e: OutOfMemoryError) {
@@ -175,10 +185,10 @@ object PdfFloorPlanExporter {
             cache.clear()
         }
 
-        private fun downscale(source: Bitmap): Bitmap {
+        private fun downscale(source: Bitmap, maxPx: Int): Bitmap {
             val longer = max(source.width, source.height)
-            if (longer <= PHOTO_MAX_PX) return source
-            val factor = PHOTO_MAX_PX.toFloat() / longer
+            if (longer <= maxPx) return source
+            val factor = maxPx.toFloat() / longer
             val scaled = Bitmap.createScaledBitmap(
                 source,
                 max(1, Math.round(source.width * factor)),
@@ -200,25 +210,49 @@ object PdfFloorPlanExporter {
         /** [listsOutlets] is false when they are drawn in the wall views, so the table can leave them out. */
         class RoomDetail(val roomIndex: Int, val listsOutlets: Boolean) : PageContent
         class Walls(val roomIndex: Int, val sheets: WallViewSheets, val sheetIndex: Int) : PageContent
+        class Photos(val roomIndex: Int, val photos: List<RoomPhoto>, val pageIndex: Int, val pageCount: Int) : PageContent
     }
 
-    /** The apartment overview, then every room followed by the views of its walls. */
-    private fun pagesOf(apartment: Apartment, paperSize: PdfPaperSize, wallViews: Boolean): List<PageContent> = buildList {
+    /** The photo printed next to the plan of the room; the other ones have pages of their own. */
+    private fun panelPhoto(room: Room): RoomPhoto? = room.photos.firstOrNull { it.wallIndex == null }
+
+    /** The apartment overview, then every room followed by the views of its walls and its photos. */
+    private fun pagesOf(
+        apartment: Apartment,
+        paperSize: PdfPaperSize,
+        wallViews: Boolean,
+        photoPages: Boolean
+    ): List<PageContent> = buildList {
         add(PageContent.Overview)
         apartment.rooms.forEachIndexed { index, room ->
             add(PageContent.RoomDetail(index, listsOutlets = !wallViews))
-            if (!wallViews || room.vertices.size < 3) return@forEachIndexed
-            val sheets = WallViewSheets.layout(
-                views = WallViews.of(room),
-                widthPt = paperSize.widthPt - 2 * PAGE_MARGIN_PT,
-                heightPt = paperSize.heightPt - 2 * PAGE_MARGIN_PT - HEADER_HEIGHT_PT - 10f - LEGEND_LINE_PT
-            )
-            sheets.pages.indices.forEach { add(PageContent.Walls(index, sheets, it)) }
+            if (wallViews && room.vertices.size >= 3) {
+                val sheets = WallViewSheets.layout(
+                    views = WallViews.of(room),
+                    widthPt = paperSize.widthPt - 2 * PAGE_MARGIN_PT,
+                    heightPt = paperSize.heightPt - 2 * PAGE_MARGIN_PT - HEADER_HEIGHT_PT - 10f - LEGEND_LINE_PT
+                )
+                sheets.pages.indices.forEach { add(PageContent.Walls(index, sheets, it)) }
+            }
+            if (photoPages) {
+                val sheets = photosOnPages(room).chunked(PHOTOS_PER_PAGE)
+                sheets.forEachIndexed { page, photos -> add(PageContent.Photos(index, photos, page, sheets.size)) }
+            }
         }
     }
 
-    internal fun pageCount(apartment: Apartment, paperSize: PdfPaperSize = PdfPaperSize.A4_LANDSCAPE, wallViews: Boolean = true): Int =
-        pagesOf(apartment, paperSize, wallViews).size
+    /** Photos of the whole room first, then wall by wall. */
+    private fun photosOnPages(room: Room): List<RoomPhoto> = (room.photos - setOfNotNull(panelPhoto(room))).sortedBy { it.wallIndex ?: -1 }
+
+    /** Whether [export] has any photo to put on pages of their own. */
+    fun hasPhotoPages(apartment: Apartment): Boolean = apartment.rooms.any { photosOnPages(it).isNotEmpty() }
+
+    internal fun pageCount(
+        apartment: Apartment,
+        paperSize: PdfPaperSize = PdfPaperSize.A4_LANDSCAPE,
+        wallViews: Boolean = true,
+        photoPages: Boolean = true
+    ): Int = pagesOf(apartment, paperSize, wallViews, photoPages).size
 
     /**
      * Draws page [pageIndex] onto [canvas] (sized [paperSize] in PostScript points). Separate from
@@ -235,11 +269,13 @@ object PdfFloorPlanExporter {
         dateStr: String,
         photoLoader: (fileName: String) -> Bitmap? = { null },
         labels: PdfLabels = PdfLabels.Default,
-        wallViews: Boolean = true
+        wallViews: Boolean = true,
+        photoPages: Boolean = true
     ) {
         val photos = PhotoSession(photoLoader)
         try {
-            drawPageContent(canvas, apartment, pagesOf(apartment, paperSize, wallViews)[pageIndex], paperSize, scaleOption, displayUnit, dateStr, photos, labels)
+            val content = pagesOf(apartment, paperSize, wallViews, photoPages)[pageIndex]
+            drawPageContent(canvas, apartment, content, paperSize, scaleOption, displayUnit, dateStr, photos, labels)
         } finally {
             photos.close()
         }
@@ -252,10 +288,11 @@ object PdfFloorPlanExporter {
         paperSize: PdfPaperSize,
         scaleOption: PdfScaleOption,
         displayUnit: DisplayUnit,
-        dateStr: String,
+        today: String,
         photos: PhotoSession,
         labels: PdfLabels
     ) {
+        val dateStr = apartment.job.dateText ?: today
         when (content) {
             PageContent.Overview -> drawOverviewPage(canvas, apartment, paperSize, scaleOption, displayUnit, dateStr, labels)
             is PageContent.RoomDetail -> drawRoomDetailPage(
@@ -272,8 +309,78 @@ object PdfFloorPlanExporter {
                 listsOutlets = content.listsOutlets
             )
             is PageContent.Walls -> drawWallViewsPage(canvas, apartment, content, paperSize, displayUnit, dateStr, labels)
+            is PageContent.Photos -> drawPhotosPage(canvas, apartment, content, paperSize, displayUnit, dateStr, photos, labels)
         }
     }
+
+    private fun drawPhotosPage(
+        canvas: Canvas,
+        apartment: Apartment,
+        content: PageContent.Photos,
+        paperSize: PdfPaperSize,
+        displayUnit: DisplayUnit,
+        dateStr: String,
+        photos: PhotoSession,
+        labels: PdfLabels
+    ) {
+        val room = apartment.rooms[content.roomIndex]
+        canvas.drawColor(Color.WHITE)
+        drawTitleBlock(
+            canvas = canvas,
+            left = PAGE_MARGIN_PT,
+            top = PAGE_MARGIN_PT,
+            right = paperSize.widthPt - PAGE_MARGIN_PT,
+            title = room.name.ifBlank { labels.defaultRoomName(content.roomIndex + 1) },
+            subtitle = "${labels.photosSubtitle}${if (content.pageCount > 1) " (${content.pageIndex + 1}/${content.pageCount})" else ""}" +
+                " — ${apartment.name.ifBlank { labels.defaultApartmentName }}",
+            rightLines = listOf("${labels.date}: $dateStr"),
+            jobLine = jobLine(apartment, labels)
+        )
+        val top = PAGE_MARGIN_PT + HEADER_HEIGHT_PT + 10f
+        val width = paperSize.widthPt - 2 * PAGE_MARGIN_PT
+        val height = paperSize.heightPt - PAGE_MARGIN_PT - top
+        val columns = PdfLayoutMath.photoColumns(content.photos.size, width, height, PHOTO_CELL_GAP_PT, PHOTO_CAPTION_PT)
+        val rows = (content.photos.size + columns - 1) / columns
+        val cellWidth = (width - PHOTO_CELL_GAP_PT * (columns - 1)) / columns
+        val cellHeight = (height - PHOTO_CELL_GAP_PT * (rows - 1)) / rows
+        val captionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_INK
+            textSize = 9f
+        }
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_BORDER
+            style = Paint.Style.STROKE
+            strokeWidth = 0.6f
+        }
+        content.photos.forEachIndexed { index, photo ->
+            val left = PAGE_MARGIN_PT + (index % columns) * (cellWidth + PHOTO_CELL_GAP_PT)
+            val cellTop = top + (index / columns) * (cellHeight + PHOTO_CELL_GAP_PT)
+            val boxHeight = cellHeight - PHOTO_CAPTION_PT
+            val bitmap = photos.get(photo.fileName, (max(cellWidth, boxHeight) / 72f * PHOTO_PAGE_DPI).toInt())
+            val size = bitmap?.let { PdfLayoutMath.aspectFit(it.width.toFloat(), it.height.toFloat(), cellWidth, boxHeight) }
+            val photoBottom = if (bitmap != null && size != null) {
+                val target = RectF(left, cellTop, left + size.width, cellTop + size.height)
+                canvas.drawBitmap(bitmap, null, target, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+                target.bottom
+            } else {
+                canvas.drawRect(left, cellTop, left + cellWidth, cellTop + boxHeight, borderPaint)
+                cellTop + boxHeight
+            }
+            val wall = photo.wallIndex?.takeIf { it in room.vertices.indices }
+            val caption = if (wall == null) {
+                labels.columnRoom
+            } else {
+                "${labels.wallPrefix}${wall + 1}: ${formatLength(RoomGeometry.wallLengthMm(room, wall), displayUnit)}"
+            }
+            canvas.drawText(caption, left, photoBottom + 11f, captionPaint)
+        }
+    }
+
+    /** Client and address, printed in the header of every page so that a single one can be handed over. */
+    private fun jobLine(apartment: Apartment, labels: PdfLabels): String = listOf(
+        labels.client to apartment.job.client,
+        labels.address to apartment.job.address
+    ).filter { it.second.isNotBlank() }.joinToString("   |   ") { (label, value) -> "$label: ${value.trim()}" }
 
     private fun drawWallViewsPage(
         canvas: Canvas,
@@ -296,7 +403,8 @@ object PdfFloorPlanExporter {
             title = room.name.ifBlank { labels.defaultRoomName(content.roomIndex + 1) },
             subtitle = "${labels.wallViewsSubtitle}${if (sheets.pages.size > 1) " (${content.sheetIndex + 1}/${sheets.pages.size})" else ""}" +
                 " — ${apartment.name.ifBlank { labels.defaultApartmentName }}",
-            rightLines = listOf("${labels.date}: $dateStr   |   ${labels.scale} 1 : ${sheets.scaleDenominator}", labels.wallViewsNote)
+            rightLines = listOf("${labels.date}: $dateStr   |   ${labels.scale} 1 : ${sheets.scaleDenominator}", labels.wallViewsNote),
+            jobLine = jobLine(apartment, labels)
         )
         for (placed in sheets.pages[content.sheetIndex]) {
             PdfWallViews.drawView(
@@ -403,7 +511,8 @@ object PdfFloorPlanExporter {
             rightLines = listOf(
                 "${labels.date}: $dateStr   |   ${labels.scale} 1 : $scaleDenom",
                 "${labels.totalArea}: ${formatCzech(totalAreaM2, 2)} m²   |   ${labels.roomCount}: ${apartment.rooms.size}"
-            )
+            ),
+            jobLine = jobLine(apartment, labels)
         )
 
         // Frame around drawing viewport
@@ -484,8 +593,22 @@ object PdfFloorPlanExporter {
             )
         }
 
-        // Right/Bottom panel: Room summary table + Legend
+        // Right/Bottom panel: Room summary table + Legend, with the note about the job between them
+        // or, on a portrait page, below the legend.
+        val notePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_INK
+            textSize = 8f
+        }
+        fun noteLines(width: Float, availableHeight: Float): List<String> = PdfLayoutMath.wrapText(
+            text = apartment.job.note.trim(),
+            maxWidth = width,
+            maxLines = ((availableHeight - NOTE_HEADER_HEIGHT_PT) / NOTE_LINE_HEIGHT_PT).toInt().coerceIn(JOB_NOTE_MIN_LINES, NOTE_MAX_LINES),
+            measure = notePaint::measureText
+        )
         if (isLandscape) {
+            val tableHeight = 32f + SUMMARY_ROW_PT * (apartment.rooms.size + SUMMARY_TOTAL_ROWS)
+            val lines = noteLines(panelRect.width(), panelRect.height() - 115f - tableHeight - SECTION_GAP_PT)
+            val noteHeight = if (lines.isEmpty()) 0f else NOTE_HEADER_HEIGHT_PT + lines.size * NOTE_LINE_HEIGHT_PT + SECTION_GAP_PT
             val tableBottom = drawRoomSummaryTable(
                 canvas = canvas,
                 rooms = apartment.rooms,
@@ -493,17 +616,18 @@ object PdfFloorPlanExporter {
                 left = panelRect.left,
                 top = panelRect.top,
                 right = panelRect.right,
-                maxBottom = panelRect.bottom - 115f,
+                maxBottom = panelRect.bottom - 115f - noteHeight,
                 labels = labels
             )
             drawSymbolLegend(
                 canvas = canvas,
                 left = panelRect.left,
-                top = max(tableBottom + 12f, panelRect.bottom - 108f),
+                top = max(tableBottom + 12f + noteHeight, panelRect.bottom - 108f),
                 right = panelRect.right,
                 labels = labels,
                 outlets = outletCounts(apartment.rooms, labels)
             )
+            drawNote(canvas, lines, notePaint, panelRect.left, tableBottom + 12f, labels.noteTitle)
         } else {
             val splitX = panelRect.left + panelRect.width() * 0.66f
             drawRoomSummaryTable(
@@ -524,6 +648,9 @@ object PdfFloorPlanExporter {
                 labels = labels,
                 outlets = outletCounts(apartment.rooms, labels)
             )
+            val noteTop = panelRect.top + 103f + SECTION_GAP_PT
+            val lines = noteLines(panelRect.right - splitX - 4f, panelRect.bottom - noteTop)
+            drawNote(canvas, lines, notePaint, splitX + 4f, noteTop, labels.noteTitle)
         }
     }
 
@@ -602,7 +729,8 @@ object PdfFloorPlanExporter {
             rightLines = listOf(
                 "${labels.date}: $dateStr   |   ${labels.scale} 1 : $scaleDenom   |   ${labels.ceilingHeight}: ${formatCzech(room.ceilingHeightMm / 1000.0, 2)} m",
                 "${labels.area}: ${formatCzech(areaM2, 2)} m²   |   ${labels.perimeter}: ${formatCzech(perimeterMm / 1000.0, 2)} m   |   ${labels.wallArea}: ${formatCzech(RoomGeometry.wallAreaSqM(room), 2)} m²"
-            )
+            ),
+            jobLine = jobLine(apartment, labels)
         )
 
         val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -654,7 +782,7 @@ object PdfFloorPlanExporter {
         // They only ever take space from this panel, never from the floor plan: in landscape
         // they sit under the table in the side column, in portrait in a column next to it.
         val note = room.note.trim()
-        val photo = room.photoFileName?.takeIf { it.isNotBlank() }?.let { photos.get(it) }
+        val photo = panelPhoto(room)?.let { photos.get(it.fileName) }
         var tableRight = tableRect.right
         var tableBottom = tableRect.bottom
         var extras: NotePhotoBlock? = null
@@ -751,21 +879,8 @@ object PdfFloorPlanExporter {
     }
 
     private fun drawNoteAndPhoto(canvas: Canvas, block: NotePhotoBlock, top: Float, right: Float, noteTitle: String) {
-        var y = top
-        if (block.noteLines.isNotEmpty()) {
-            val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = COLOR_INK
-                textSize = 10f
-                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            }
-            canvas.drawText(noteTitle, block.left, y + 10f, titlePaint)
-            y += NOTE_HEADER_HEIGHT_PT
-            for (line in block.noteLines) {
-                canvas.drawText(line, block.left, y + 8f, block.notePaint)
-                y += NOTE_LINE_HEIGHT_PT
-            }
-            y += NOTE_PHOTO_GAP_PT
-        }
+        var y = drawNote(canvas, block.noteLines, block.notePaint, block.left, top, noteTitle)
+        if (y > top) y += NOTE_PHOTO_GAP_PT
 
         val photo = block.photo ?: return
         if (photo.isRecycled) return
@@ -785,6 +900,23 @@ object PdfFloorPlanExporter {
         canvas.drawRect(target, borderPaint)
     }
 
+    /** Returns the bottom of the note, which is [top] when there are no [lines]. */
+    private fun drawNote(canvas: Canvas, lines: List<String>, notePaint: Paint, left: Float, top: Float, title: String): Float {
+        if (lines.isEmpty()) return top
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_INK
+            textSize = 10f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        canvas.drawText(title, left, top + 10f, titlePaint)
+        var y = top + NOTE_HEADER_HEIGHT_PT
+        for (line in lines) {
+            canvas.drawText(line, left, y + 8f, notePaint)
+            y += NOTE_LINE_HEIGHT_PT
+        }
+        return y
+    }
+
     // -------------------------------------------------------------------------
     // Shared Drawing Primitives
     // -------------------------------------------------------------------------
@@ -796,7 +928,8 @@ object PdfFloorPlanExporter {
         right: Float,
         title: String,
         subtitle: String,
-        rightLines: List<String>
+        rightLines: List<String>,
+        jobLine: String
     ) {
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_INK
@@ -825,6 +958,11 @@ object PdfFloorPlanExporter {
         for (line in rightLines) {
             canvas.drawText(line, right, ry, rightPaint)
             ry += 14f
+        }
+
+        if (jobLine.isNotEmpty()) {
+            val jobPaint = Paint(subtitlePaint).apply { color = COLOR_INK }
+            canvas.drawText(fitText(jobLine, jobPaint, right - left), left, top + 42f, jobPaint)
         }
 
         val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1547,7 +1685,7 @@ object PdfFloorPlanExporter {
         canvas.drawText(labels.summaryTitle, left, y, titlePaint)
         y += 6f
 
-        val rowH = 16f
+        val rowH = SUMMARY_ROW_PT
         val col1 = left + 4f
         val col2 = left + width * 0.44f
         val col3 = left + width * 0.65f

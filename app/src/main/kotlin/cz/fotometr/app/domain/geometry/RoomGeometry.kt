@@ -5,6 +5,7 @@ import cz.fotometr.app.domain.model.DisplayUnit
 import cz.fotometr.app.domain.model.PillarShape
 import cz.fotometr.app.domain.model.Point2D
 import cz.fotometr.app.domain.model.Room
+import cz.fotometr.app.domain.model.RoomPhoto
 import cz.fotometr.app.domain.model.WallElement
 import cz.fotometr.app.domain.model.WallElementType
 import java.util.Locale
@@ -225,7 +226,7 @@ object RoomGeometry {
 
     /**
      * Independent copy of [room]: new ids for the room and all its elements, shared-door links
-     * and the photo dropped (they belong to the original).
+     * and the photos dropped (they belong to the original).
      */
     fun duplicateRoom(room: Room, newName: String): Room = room.copy(
         id = java.util.UUID.randomUUID().toString(),
@@ -234,7 +235,7 @@ object RoomGeometry {
             it.copy(id = java.util.UUID.randomUUID().toString(), linkedElementId = null)
         },
         interiorElements = room.interiorElements.map { it.copy(id = java.util.UUID.randomUUID().toString()) },
-        photoFileName = null
+        photos = emptyList()
     )
 
     /**
@@ -739,7 +740,12 @@ object RoomGeometry {
         }
 
         return fitWallElementsToWalls(
-            room.copy(vertices = newVertices, wallElements = newElements, wallThicknessMm = newThickness)
+            room.copy(
+                vertices = newVertices,
+                wallElements = newElements,
+                wallThicknessMm = newThickness,
+                photos = room.photos.map { photo -> photo.copy(wallIndex = photo.wallIndex?.let(::remapWall)) }
+            )
         )
     }
 
@@ -792,7 +798,14 @@ object RoomGeometry {
         }
 
         return fitWallElementsToWalls(
-            room.copy(vertices = newVertices, wallElements = newElements, wallThicknessMm = newThickness)
+            room.copy(
+                vertices = newVertices,
+                wallElements = newElements,
+                wallThicknessMm = newThickness,
+                photos = room.photos.map { photo ->
+                    if (photo.wallIndex != null && photo.wallIndex > wallIndex) photo.copy(wallIndex = photo.wallIndex + 1) else photo
+                }
+            )
         )
     }
 
@@ -822,10 +835,17 @@ object RoomGeometry {
     /**
      * Repairs a project saved by an older version or read from a backup: elements stored behind the
      * end of their wall, where no drawing showed them, and links between doors that do not meet.
+     * The single photo of older versions becomes the first one in [Room.photos].
      */
     fun repairStoredApartment(apartment: Apartment): Apartment {
-        val fitted = apartment.copy(rooms = apartment.rooms.map(::fitWallElementsToWalls))
+        val fitted = apartment.copy(rooms = apartment.rooms.map { fitWallElementsToWalls(withPhotosInList(it)) })
         return clearSeparatedDoorLinks(clearDanglingDoorLinks(fitted))
+    }
+
+    private fun withPhotosInList(room: Room): Room {
+        val single = room.photoFileName ?: return room
+        val known = single.isBlank() || room.photos.any { it.fileName == single }
+        return room.copy(photoFileName = null, photos = if (known) room.photos else listOf(RoomPhoto(single)) + room.photos)
     }
 
     fun roomLocalToWorld(point: Point2D, room: Room): Point2D {

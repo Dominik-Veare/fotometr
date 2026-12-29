@@ -34,6 +34,7 @@
     <string name="export_title">Export půdorysu – %1$s</string>
     <string name="export_pdf_heading">PDF výkres (str. 1 celý byt + detail každé místnosti)</string>
     <string name="export_wall_views">Pohledy na stěny</string>
+    <string name="export_photos">Fotky místností</string>
     <string name="export_scale_note">Pokud se půdorys v měřítku %1$s na papír nevejde, použije se nejbližší menší měřítko. Skutečné měřítko je vždy uvedeno v záhlaví výkresu.</string>
     <string name="export_save_pdf">Uložit PDF výkres</string>
     <string name="export_dxf_heading">DXF vektorový výkres (CAD)</string>

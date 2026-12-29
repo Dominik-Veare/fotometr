@@ -19,6 +19,8 @@ data class PdfLabels(
     val defaultApartmentName: String = "Flat",
     val defaultRoomName: (number: Int) -> String = { "Room $it" },
     val date: String = "Date",
+    val client: String = "Client",
+    val address: String = "Address",
     /** Printed as `"<scale> 1 : 50"`. */
     val scale: String = "Scale",
     val totalArea: String = "Total area",
@@ -66,6 +68,7 @@ data class PdfLabels(
     val outletsInWallViews: String = "Sockets and outlets: see wall views",
     val wallViewsSubtitle: String = "Wall views",
     val wallViewsNote: String = "Seen from inside the room, outlets measured to their centre",
+    val photosSubtitle: String = "Photos",
     val pillarsTitle: String = "Free-standing elements (pillars)",
     val columnName: String = "Name",
     val columnShape: String = "Shape",

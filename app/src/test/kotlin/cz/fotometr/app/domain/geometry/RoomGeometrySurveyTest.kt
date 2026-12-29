@@ -3,6 +3,8 @@ package cz.fotometr.app.domain.geometry
 import cz.fotometr.app.domain.model.Apartment
 import cz.fotometr.app.domain.model.InteriorElement
 import cz.fotometr.app.domain.model.Point2D
+import cz.fotometr.app.domain.model.Room
+import cz.fotometr.app.domain.model.RoomPhoto
 import cz.fotometr.app.domain.model.WallElement
 import cz.fotometr.app.domain.model.WallElementType
 import org.junit.Assert.assertEquals
@@ -107,7 +109,7 @@ class RoomGeometrySurveyTest {
             ),
             interiorElements = listOf(InteriorElement(id = "p", center = Point2D(1000.0, 1000.0))),
             note = "okno netěsní",
-            photoFileName = "photo.jpg"
+            photos = listOf(RoomPhoto("photo.jpg"))
         )
         val copy = RoomGeometry.duplicateRoom(original, "Pokoj 2")
 
@@ -116,9 +118,35 @@ class RoomGeometrySurveyTest {
         assertNotEquals("d", copy.wallElements.single().id)
         assertNull(copy.wallElements.single().linkedElementId)
         assertNotEquals("p", copy.interiorElements.single().id)
-        assertNull(copy.photoFileName)
+        assertEquals(emptyList<RoomPhoto>(), copy.photos)
         assertEquals(original.vertices, copy.vertices)
         assertEquals(original.note, copy.note)
         assertEquals(original.wallElements.single().widthMm, copy.wallElements.single().widthMm)
+    }
+
+    @Test
+    fun photosStayWithTheirWall() {
+        val photos = listOf(RoomPhoto("room"), RoomPhoto("w0", 0), RoomPhoto("w1", 1), RoomPhoto("w2", 2), RoomPhoto("w3", 3))
+        val room = RoomGeometry.createRectangleRoom("A", 4000, 3000).copy(photos = photos)
+
+        val split = RoomGeometry.splitWall(room, 1)
+        assertEquals(listOf(null, 0, 1, 3, 4), split.photos.map { it.wallIndex })
+        assertEquals("The added corner is taken out again", photos, RoomGeometry.removeVertex(split, 2).photos)
+
+        val triangle = RoomGeometry.removeVertex(room, 0)
+        assertEquals(3, triangle.vertices.size)
+        assertEquals(listOf(null, 2, 0, 1, 2), triangle.photos.map { it.wallIndex })
+    }
+
+    @Test
+    fun onlyPhotoOfOlderVersionsIsKept() {
+        val old = RoomGeometry.createRectangleRoom("A", 4000, 3000).copy(photoFileName = "old.jpg")
+        fun repaired(room: Room) = RoomGeometry.repairStoredApartment(Apartment(name = "Byt", rooms = listOf(room))).rooms.single()
+
+        assertEquals(listOf(RoomPhoto("old.jpg")), repaired(old).photos)
+        assertNull(repaired(old).photoFileName)
+        assertEquals(repaired(old), repaired(repaired(old)))
+        val both = old.copy(photos = listOf(RoomPhoto("old.jpg", 1), RoomPhoto("new.jpg")))
+        assertEquals(both.photos, repaired(both).photos)
     }
 }

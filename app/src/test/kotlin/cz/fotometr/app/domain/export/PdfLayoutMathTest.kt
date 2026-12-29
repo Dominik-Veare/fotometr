@@ -196,4 +196,12 @@ class PdfLayoutMathTest {
         val nothing = noteAndPhoto(400f, lines = 0, hasPhoto = false)
         assertEquals(0f, nothing.totalHeightPt, 0.01f)
     }
+
+    @Test
+    fun `photos fill the page`() {
+        fun columns(count: Int, width: Float, height: Float) = PdfLayoutMath.photoColumns(count, width, height, gapPt = 12f, captionPt = 16f)
+        assertEquals(listOf(1, 2, 2, 2, 3, 3), (1..6).map { columns(it, 786f, 483f) })
+        assertEquals(listOf(1, 1, 1, 2, 2, 2), (1..6).map { columns(it, 539f, 730f) })
+        assertEquals(1, columns(0, 539f, 730f))
+    }
 }

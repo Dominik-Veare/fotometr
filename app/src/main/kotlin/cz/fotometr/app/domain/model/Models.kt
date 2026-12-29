@@ -1,6 +1,8 @@
 package cz.fotometr.app.domain.model
 
 import kotlinx.serialization.Serializable
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.util.UUID
 
 @Serializable
@@ -101,6 +103,14 @@ data class InteriorElement(
     val rotationDeg: Double = 0.0
 )
 
+/** Photo taken in a room, stored under [fileName] in the app's private photo folder. */
+@Serializable
+data class RoomPhoto(
+    val fileName: String,
+    /** The wall it shows, null for a photo of the whole room. */
+    val wallIndex: Int? = null
+)
+
 /**
  * A single measured room. Vertices represent the inner face of walls (světlé rozměry) in mm.
  */
@@ -122,8 +132,9 @@ data class Room(
     val rotationDeg: Double = 0.0,
     /** Free-text note from the survey (shown in the room editor and printed in the PDF). */
     val note: String = "",
-    /** File name of the room photo inside the app's private photo folder, if any. */
-    val photoFileName: String? = null
+    /** The only photo in projects saved before [photos] existed, moved there when they are loaded. */
+    val photoFileName: String? = null,
+    val photos: List<RoomPhoto> = emptyList()
 ) {
     fun thicknessForWall(wallIndex: Int): Int = wallThicknessMm[wallIndex] ?: DEFAULT_WALL_THICKNESS_MM
 
@@ -137,6 +148,22 @@ data class Room(
     }
 }
 
+/** Who and where the project is measured for, printed in the header of the PDF. */
+@Serializable
+data class JobInfo(
+    val client: String = "",
+    val address: String = "",
+    /** Day of the measuring as days since 1970-01-01; null prints the day of the export. */
+    val dateEpochDay: Long? = null,
+    val note: String = ""
+) {
+    val dateText: String? get() = dateEpochDay?.let { LocalDate.ofEpochDay(it).format(DATE_FORMAT) }
+
+    companion object {
+        private val DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy")
+    }
+}
+
 /**
  * An apartment / building project containing multiple rooms.
  */
@@ -146,5 +173,6 @@ data class Apartment(
     val name: String,
     val rooms: List<Room> = emptyList(),
     val createdAtEpochMs: Long = System.currentTimeMillis(),
-    val updatedAtEpochMs: Long = System.currentTimeMillis()
+    val updatedAtEpochMs: Long = System.currentTimeMillis(),
+    val job: JobInfo = JobInfo()
 )
