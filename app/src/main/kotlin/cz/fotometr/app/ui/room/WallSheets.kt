@@ -9,11 +9,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -35,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cz.fotometr.app.R
@@ -46,6 +50,7 @@ import cz.fotometr.app.domain.model.DoorSwing
 import cz.fotometr.app.domain.model.Room
 import cz.fotometr.app.domain.model.WallElement
 import cz.fotometr.app.domain.model.WallElementType
+import cz.fotometr.app.ui.common.ChipFlow
 import cz.fotometr.app.ui.common.ChipRow
 import cz.fotometr.app.ui.common.EditSheet
 import cz.fotometr.app.ui.common.LengthField
@@ -90,7 +95,7 @@ fun WallLengthDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.room_wall_length_title, wallIndex + 1)) },
+        title = { Text(stringResource(R.string.room_wall_length)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 LengthField(
@@ -110,12 +115,12 @@ fun WallLengthDialog(
             }
         },
         confirmButton = {
-            Button(onClick = ::save, enabled = lengthMm != null, modifier = Modifier.height(48.dp)) {
+            Button(onClick = ::save, enabled = lengthMm != null, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(stringResource(R.string.action_save))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(stringResource(R.string.action_cancel))
             }
         }
@@ -137,6 +142,7 @@ fun WallSheet(
     val currentThicknessMm = room.thicknessForWall(wallIndex)
     var lengthMm by remember(currentLengthMm) { mutableStateOf<Int?>(currentLengthMm) }
     var thicknessMm by remember(currentThicknessMm) { mutableStateOf<Int?>(currentThicknessMm) }
+    var allWalls by remember { mutableStateOf(false) }
     val elements = room.wallElements.filter { it.wallIndex == wallIndex }.sortedBy { it.offsetFromStartMm }
     val startIsLeft = RoomGeometry.isClockwise(room.vertices)
 
@@ -145,13 +151,17 @@ fun WallSheet(
         val resized = resizeWallOrExplain(context, room, wallIndex, lengthMm ?: currentLengthMm) ?: return false
         val thickness = thicknessMm ?: currentThicknessMm
         onUpdateRoom(
-            if (thickness == currentThicknessMm) resized else resized.copy(wallThicknessMm = resized.wallThicknessMm + (wallIndex to thickness))
+            when {
+                allWalls -> resized.withWallThickness(thickness)
+                thickness == currentThicknessMm -> resized
+                else -> resized.copy(wallThicknessMm = resized.wallThicknessMm + (wallIndex to thickness))
+            }
         )
         return true
     }
 
     EditSheet(
-        title = stringResource(R.string.room_wall_title, wallIndex + 1, RoomGeometry.formatLength(currentLengthMm.toDouble(), displayUnit)),
+        title = stringResource(R.string.room_wall_title, RoomGeometry.formatLength(currentLengthMm.toDouble(), displayUnit)),
         onDismiss = onDismiss,
         buttons = {
             Button(
@@ -159,7 +169,7 @@ fun WallSheet(
                 enabled = lengthMm != null && thicknessMm != null,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .heightIn(min = 56.dp)
             ) {
                 Text(stringResource(R.string.action_save))
             }
@@ -183,15 +193,17 @@ fun WallSheet(
                 modifier = Modifier.weight(1f)
             )
         }
-        ChipRow {
-            listOf(PARTITION_MM to R.string.room_thickness_partition, BEARING_MM to R.string.room_thickness_bearing).forEach { (mm, text) ->
-                FilterChip(
-                    selected = thicknessMm == mm,
-                    onClick = { thicknessMm = mm },
-                    label = { Text(stringResource(text)) },
-                    modifier = Modifier.height(48.dp)
-                )
-            }
+        WallThicknessChips(selectedMm = thicknessMm, displayUnit = displayUnit, onSelect = { thicknessMm = it })
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .toggleable(value = allWalls, role = Role.Checkbox, onValueChange = { allWalls = it }),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Checkbox(checked = allWalls, onCheckedChange = null)
+            Text(stringResource(R.string.room_thickness_all_walls))
         }
 
         HorizontalDivider()
@@ -200,10 +212,14 @@ fun WallSheet(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(stringResource(R.string.room_wall_elements_title, elements.size), style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = stringResource(R.string.room_wall_elements_title, elements.size),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f)
+            )
             FilledTonalButton(
                 onClick = { if (save()) onOpenElement(null) },
-                modifier = Modifier.height(48.dp)
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Icon(FotometrIcons.AddElement, contentDescription = null)
                 Spacer(Modifier.width(4.dp))
@@ -229,11 +245,26 @@ fun WallSheet(
             },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
+                .heightIn(min = 48.dp)
         ) {
             Icon(FotometrIcons.Add, contentDescription = null)
             Spacer(Modifier.width(6.dp))
             Text(stringResource(R.string.room_split_wall))
+        }
+    }
+}
+
+/** The two usual wall thicknesses. */
+@Composable
+fun WallThicknessChips(selectedMm: Int?, displayUnit: DisplayUnit, onSelect: (Int) -> Unit) {
+    ChipFlow {
+        listOf(PARTITION_MM to R.string.room_thickness_partition, BEARING_MM to R.string.room_thickness_bearing).forEach { (mm, text) ->
+            FilterChip(
+                selected = selectedMm == mm,
+                onClick = { onSelect(mm) },
+                label = { Text(stringResource(text, RoomGeometry.formatLength(mm.toDouble(), displayUnit))) },
+                modifier = Modifier.height(48.dp)
+            )
         }
     }
 }
@@ -401,7 +432,7 @@ fun WallElementSheet(
                             contentPadding = PaddingValues(horizontal = 8.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(56.dp)
+                                .heightIn(min = 56.dp)
                         ) {
                             Text(stringResource(text), maxLines = 1, softWrap = false)
                         }
@@ -413,7 +444,7 @@ fun WallElementSheet(
                     enabled = canSave,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(56.dp)
+                        .heightIn(min = 56.dp)
                 ) {
                     Text(stringResource(if (existing == null) R.string.room_add_to_wall else R.string.action_save))
                 }
@@ -424,7 +455,7 @@ fun WallElementSheet(
                         onClick = onDelete,
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp)
+                            .heightIn(min = 48.dp)
                     ) {
                         Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error)
                     }
@@ -433,9 +464,9 @@ fun WallElementSheet(
                             onClick = onOpenWall,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .heightIn(min = 48.dp)
                         ) {
-                            Text(stringResource(R.string.room_open_wall, wallIndex + 1))
+                            Text(stringResource(R.string.room_open_wall))
                         }
                     }
                 }

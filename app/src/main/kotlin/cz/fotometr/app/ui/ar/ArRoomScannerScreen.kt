@@ -161,6 +161,7 @@ private val QuickRoomNames = listOf(
  */
 @Composable
 fun ArRoomScannerScreen(
+    defaultRoomName: String,
     displayUnit: DisplayUnit,
     onRoomCaptured: (Room) -> Unit,
     onSwitchToManual: () -> Unit,
@@ -362,6 +363,7 @@ fun ArRoomScannerScreen(
                 ArScannerActiveContent(
                     session = activeSession,
                     displayUnit = displayUnit,
+                    defaultRoomName = defaultRoomName,
                     onRoomCaptured = onRoomCaptured,
                     onSwitchToManual = onSwitchToManual,
                     onBack = onBack
@@ -374,6 +376,7 @@ fun ArRoomScannerScreen(
 @Composable
 private fun ArScannerActiveContent(
     session: Session,
+    defaultRoomName: String,
     displayUnit: DisplayUnit,
     onRoomCaptured: (Room) -> Unit,
     onSwitchToManual: () -> Unit,
@@ -416,7 +419,7 @@ private fun ArScannerActiveContent(
     val wallElements = remember { mutableStateListOf<WallElement>() }
     var openingFeedback by remember { mutableStateOf<String?>(null) }
 
-    var roomName by remember { mutableStateOf(context.getString(R.string.ar_default_room_name)) }
+    var roomName by remember { mutableStateOf(defaultRoomName) }
     var orthogonalizeAngles by remember { mutableStateOf(true) }
 
     /** Whether the active camera config has a flash unit (queried once before the session runs). */
@@ -1133,7 +1136,7 @@ private fun ArScannerActiveContent(
                             onBackStep = ::stepBack,
                             onSave = {
                                 val finalRoom = Room(
-                                    name = roomName.trim().ifEmpty { context.getString(R.string.ar_default_room_name) },
+                                    name = roomName.trim().ifEmpty { defaultRoomName },
                                     vertices = previewVertices,
                                     ceilingHeightMm = ceilingHeightMm,
                                     wallElements = wallElements.toList()
@@ -1652,7 +1655,7 @@ private fun OpeningsStepBottomControls(
                     contentPadding = PaddingValues(horizontal = 8.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(54.dp)
+                        .heightIn(min = 54.dp)
                 ) {
                     Text(stringResource(R.string.ar_door_place_left, doorWidthPresetMm / 10), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 }
@@ -1669,7 +1672,7 @@ private fun OpeningsStepBottomControls(
                     contentPadding = PaddingValues(horizontal = 8.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(54.dp)
+                        .heightIn(min = 54.dp)
                 ) {
                     Text(stringResource(R.string.ar_door_place_right, doorWidthPresetMm / 10), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 }

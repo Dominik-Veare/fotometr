@@ -9,10 +9,11 @@
     <string name="room_action_ceiling">Strop</string>
     <string name="room_action_pillar">Sloup</string>
     <string name="room_action_measure">Přeměřit</string>
+    <string name="room_action_square">Srovnat</string>
 
     <!-- Measuring wall by wall with a laser or tape -->
     <string name="measure_stop">Ukončit</string>
-    <string name="measure_wall">Změř stěnu #%1$d</string>
+    <string name="measure_wall">Změř stěnu %1$d</string>
     <string name="measure_remaining">Zvýrazněná v plánu • Zbývá stěn: %1$d</string>
     <string name="measure_changes_other">Pozor, změní i už změřené: %1$s</string>
     <string name="measure_last">Poslední krok</string>
@@ -24,17 +25,17 @@
 
     <!-- Room editor: canvas controls -->
     <string name="room_change_backdrop_cd">Změnit pozadí (%1$s)</string>
-    <string name="room_snap_on">Snap 90°: ZAP</string>
-    <string name="room_snap_off">Snap 90°: VYP</string>
-    <string name="room_reset_view">Reset</string>
+    <string name="room_snap_on">Pravé úhly: zap.</string>
+    <string name="room_snap_off">Pravé úhly: vyp.</string>
+    <string name="room_reset_view">Celý plán</string>
     <string name="room_diagonals">Úhlopříčky</string>
     <string name="room_diagonals_square">Úhlopříčky sedí – místnost je pravoúhlá</string>
     <string name="room_diagonals_equal">Úhlopříčky jsou stejné</string>
     <string name="room_diagonals_differ">Úhlopříčky se liší o %1$s – místnost není pravoúhlá, přeměř ji</string>
-    <string name="room_hint">Klepni na kótu (délka) • Na stěnu nebo prvek • Táhni rohy</string>
+    <string name="room_hint">Klepni na kótu, stěnu nebo prvek • Táhni rohy</string>
 
     <!-- Corner dialog -->
-    <string name="room_corner_title">Roh #%1$d</string>
+    <string name="room_corner_title">Roh místnosti</string>
     <string name="room_corner_message">Roh můžeš na plátně přímo přetáhnout prstem, nebo ho smazat.</string>
     <string name="room_corner_delete">Smazat roh</string>
 
@@ -44,15 +45,15 @@
 
     <!-- Wall length -->
     <string name="room_wall_length_impossible">Tuto délku nelze nastavit, stěny místnosti by se překřížily. Uprav nejdřív sousední stěny.</string>
-    <string name="room_wall_length_title">Délka stěny #%1$d</string>
     <string name="room_wall_length">Délka stěny</string>
     <string name="room_length_ortho_hint">U pravoúhlé místnosti se automaticky srovná i protější stěna.</string>
 
     <!-- Wall sheet -->
-    <string name="room_wall_title">Stěna #%1$d (%2$s)</string>
+    <string name="room_wall_title">Stěna %1$s</string>
     <string name="room_wall_thickness">Tloušťka</string>
-    <string name="room_thickness_partition">Příčka 150</string>
-    <string name="room_thickness_bearing">Nosná 400</string>
+    <string name="room_thickness_partition">Příčka %1$s</string>
+    <string name="room_thickness_bearing">Nosná %1$s</string>
+    <string name="room_thickness_all_walls">Použít pro všechny stěny místnosti</string>
     <string name="room_split_wall">Rozdělit stěnu (přidat roh uprostřed)</string>
     <string name="room_wall_elements_title">Prvky na stěně (%1$d)</string>
     <string name="room_add_element">Přidat prvek</string>
@@ -112,7 +113,7 @@
     <string name="notes_saving_photo">Ukládám fotku…</string>
     <string name="room_element_new_title">Nový prvek na stěně</string>
     <string name="room_element_edit_title">Upravit prvek</string>
-    <string name="room_open_wall">Stěna #%1$d</string>
+    <string name="room_open_wall">Upravit stěnu</string>
     <string name="room_from_left_corner">Od levého rohu</string>
     <string name="room_from_right_corner">Od pravého rohu</string>
     <string name="room_seen_from_inside">Vlevo a vpravo je při pohledu na stěnu zevnitř místnosti.</string>

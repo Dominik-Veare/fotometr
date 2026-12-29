@@ -40,7 +40,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -60,6 +59,7 @@ import cz.fotometr.app.domain.model.InteriorElement
 import cz.fotometr.app.domain.model.Point2D
 import cz.fotometr.app.domain.model.Room
 import cz.fotometr.app.domain.model.WallElement
+import cz.fotometr.app.ui.common.FitText
 import cz.fotometr.app.ui.common.Motion
 import cz.fotometr.app.ui.common.PlanView
 import cz.fotometr.app.ui.common.labelRes
@@ -67,8 +67,6 @@ import cz.fotometr.app.ui.common.rememberReduceMotion
 import cz.fotometr.app.ui.icons.FotometrIcons
 import cz.fotometr.app.ui.theme.CanvasBackdropTheme
 import kotlin.math.abs
-
-private const val UNDO_LIMIT = 30
 
 /** The one sheet or dialog that is open over the plan. */
 private sealed interface RoomEditorSheet {
@@ -83,9 +81,6 @@ private sealed interface RoomEditorSheet {
     data object DeleteRoom : RoomEditorSheet
 }
 
-/** State before an edit. With [measuring] also undo returns to the wall that was being measured. */
-private data class UndoStep(val room: Room, val measuring: MeasureProgress?)
-
 @Composable
 fun RoomEditorScreen(
     room: Room,
@@ -93,6 +88,10 @@ fun RoomEditorScreen(
     backdrop: CanvasBackdropTheme = CanvasBackdropTheme.ARCHITECT,
     onCycleBackdrop: () -> Unit = {},
     onUpdateRoom: (Room) -> Unit,
+    /** Whether [onUndo] would take back an edit of this room. */
+    canUndo: Boolean,
+    /** Takes back the last edit and returns the room as it is then. */
+    onUndo: () -> Room?,
     onDeleteRoom: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -104,7 +103,8 @@ fun RoomEditorScreen(
     // Saveable: the notes sheet must still be there when the activity is recreated behind the camera app.
     var showNotesSheet by rememberSaveable { mutableStateOf(false) }
     var showDiagonals by rememberSaveable { mutableStateOf(false) }
-    val undoStack = remember { mutableStateListOf<UndoStep>() }
+    // The wall that was being measured before each edit made here, so that undo returns to it.
+    val measuringBefore = remember { ArrayDeque<MeasureProgress?>() }
     val plan = remember { RoomPlanState() }
 
     val latestRoom by rememberUpdatedState(room)
@@ -116,16 +116,15 @@ fun RoomEditorScreen(
         // so doors/windows can never end up past a shortened wall or on top of each other.
         val fitted = RoomGeometry.fitWallElementsToWalls(updated)
         if (fitted != latestRoom) {
-            if (undoStack.size >= UNDO_LIMIT) undoStack.removeAt(0)
-            undoStack.add(UndoStep(latestRoom, measuring))
+            measuringBefore.addLast(measuring)
             onUpdateRoom(fitted)
         }
     }
 
     fun undo() {
-        val step = undoStack.removeLastOrNull() ?: return
-        onUpdateRoom(step.room)
-        if (measuring != null) measuring = step.measuring ?: MeasureProgress.start(step.room)
+        val restored = onUndo() ?: return
+        val progress = measuringBefore.removeLastOrNull()
+        if (measuring != null) measuring = progress ?: MeasureProgress.start(restored)
     }
 
     BackHandler(enabled = measuring != null) { measuring = null }
@@ -172,7 +171,7 @@ fun RoomEditorScreen(
                             plan.view = PlanView()
                             measuring = MeasureProgress.start(room)
                         }
-                        BarButton(FotometrIcons.Wand, "90°", enabled = !is3DMode) {
+                        BarButton(FotometrIcons.Wand, stringResource(R.string.room_action_square), enabled = !is3DMode) {
                             commitRoomEdit(room.copy(vertices = RoomGeometry.autoOrthogonalize(room.vertices)))
                         }
                         BarButton(FotometrIcons.Height, stringResource(R.string.room_action_ceiling)) { sheet = RoomEditorSheet.Ceiling }
@@ -301,12 +300,12 @@ fun RoomEditorScreen(
                                 )
                             }
                         }
-                        if (undoStack.isNotEmpty()) {
+                        if (canUndo) {
                             FilledTonalButton(
                                 onClick = ::undo,
                                 modifier = Modifier
                                     .align(Alignment.Center)
-                                    .height(48.dp)
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Icon(FotometrIcons.Undo, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -410,7 +409,7 @@ private fun RoomEditorSheets(
         is RoomEditorSheet.Corner -> if (sheet.index in room.vertices.indices) {
             AlertDialog(
                 onDismissRequest = close,
-                title = { Text(stringResource(R.string.room_corner_title, sheet.index + 1)) },
+                title = { Text(stringResource(R.string.room_corner_title)) },
                 text = { Text(stringResource(R.string.room_corner_message)) },
                 confirmButton = {
                     if (room.vertices.size > 3) {
@@ -419,14 +418,15 @@ private fun RoomEditorSheets(
                                 // Re-indexes elements & wall thicknesses of all later walls
                                 onUpdateRoom(RoomGeometry.removeVertex(room, sheet.index))
                                 close()
-                            }
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Text(stringResource(R.string.room_corner_delete), color = MaterialTheme.colorScheme.error)
                         }
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = close) { Text(stringResource(R.string.action_close)) }
+                    TextButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.action_close)) }
                 }
             )
         }
@@ -482,13 +482,14 @@ private fun RoomEditorSheets(
                     onClick = {
                         close()
                         onDeleteRoom()
-                    }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
-                TextButton(onClick = close) { Text(stringResource(R.string.action_cancel)) }
+                TextButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.action_cancel)) }
             }
         )
     }
@@ -580,7 +581,7 @@ private fun BarButtonContent(icon: ImageVector, text: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
         Spacer(Modifier.height(2.dp))
-        Text(text, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+        FitText(text, style = MaterialTheme.typography.labelMedium)
     }
 }
 
@@ -627,7 +628,7 @@ private fun ResetViewButton(plan: RoomPlanState, modifier: Modifier = Modifier) 
     // Flips only when the view crosses the threshold, not on every pinch event.
     val visible by remember { derivedStateOf { !plan.view.isDefault } }
     if (!visible) return
-    FilledTonalButton(onClick = { plan.view = PlanView() }, modifier = modifier.height(48.dp)) {
+    FilledTonalButton(onClick = { plan.view = PlanView() }, modifier = modifier.heightIn(min = 48.dp)) {
         Icon(FotometrIcons.FocusCenter, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
         Text(stringResource(R.string.room_reset_view))
@@ -648,12 +649,10 @@ private fun RoomSubtitle(
     val areaLabel by remember(liveRoom) {
         derivedStateOf { RoomGeometry.formatArea(RoomGeometry.netFloorAreaSqM(liveRoom())) }
     }
-    Text(
+    FitText(
         text = stringResource(R.string.room_subtitle, areaLabel, RoomGeometry.formatLength(ceilingHeightMm.toDouble(), displayUnit)),
         style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis
+        color = MaterialTheme.colorScheme.onSurfaceVariant
     )
 }
 

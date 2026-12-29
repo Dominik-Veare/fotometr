@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -28,7 +30,7 @@ import cz.fotometr.app.domain.model.DisplayUnit
 import cz.fotometr.app.domain.model.InteriorElement
 import cz.fotometr.app.domain.model.PillarShape
 import cz.fotometr.app.domain.model.Point2D
-import cz.fotometr.app.ui.common.ChipRow
+import cz.fotometr.app.ui.common.ChipFlow
 import cz.fotometr.app.ui.common.EditSheet
 import cz.fotometr.app.ui.common.LengthField
 import cz.fotometr.app.ui.common.RoomNameField
@@ -49,13 +51,13 @@ fun RenameRoomDialog(currentName: String, onDismiss: () -> Unit, onRename: (Stri
             Button(
                 onClick = { onRename(name.trim()) },
                 enabled = name.isNotBlank(),
-                modifier = Modifier.height(48.dp)
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Text(stringResource(R.string.action_save))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) { Text(stringResource(R.string.action_cancel)) }
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.action_cancel)) }
         }
     )
 }
@@ -72,13 +74,13 @@ fun CeilingHeightSheet(currentHeightMm: Int, displayUnit: DisplayUnit, onDismiss
                 enabled = heightMm != null,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .heightIn(min = 56.dp)
             ) {
                 Text(stringResource(R.string.room_ceiling_save))
             }
         }
     ) {
-        ChipRow {
+        ChipFlow {
             CeilingPresetsMm.forEach { mm ->
                 FilterChip(
                     selected = heightMm == mm,
@@ -139,7 +141,7 @@ fun PillarSheet(
                 enabled = result() != null,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .heightIn(min = 56.dp)
             ) {
                 Text(stringResource(if (existing == null) R.string.room_pillar_add else R.string.room_save_changes))
             }
@@ -148,7 +150,7 @@ fun PillarSheet(
                     onClick = onDelete,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                 ) {
                     Text(stringResource(R.string.room_pillar_delete), color = MaterialTheme.colorScheme.error)
                 }
@@ -162,15 +164,13 @@ fun PillarSheet(
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ChipFlow {
             PillarShape.entries.forEach { s ->
                 FilterChip(
                     selected = shape == s,
                     onClick = { shape = s },
                     label = { Text(stringResource(s.labelRes())) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
+                    modifier = Modifier.height(48.dp)
                 )
             }
         }
@@ -196,14 +196,14 @@ fun PillarSheet(
         }
         if (!circular) {
             Text(stringResource(R.string.room_rotation, rotationDeg.roundToInt()), style = MaterialTheme.typography.labelLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            ChipFlow {
                 listOf(0f, 45f, 90f, 135f).forEach { deg ->
                     FilterChip(
                         selected = abs(rotationDeg - deg) < 2f,
                         onClick = { rotationDeg = deg },
                         label = { Text("${deg.toInt()}°") },
                         modifier = Modifier
-                            .weight(1f)
+                            .widthIn(min = 48.dp)
                             .height(48.dp)
                     )
                 }

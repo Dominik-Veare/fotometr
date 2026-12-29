@@ -1,5 +1,6 @@
 package cz.fotometr.app
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -42,6 +43,7 @@ import cz.fotometr.app.data.photo.RoomPhotoStore
 import cz.fotometr.app.domain.backup.InvalidBackupException
 import cz.fotometr.app.domain.backup.ProjectBackup
 import cz.fotometr.app.domain.export.ExportShareHelper
+import cz.fotometr.app.domain.model.Apartment
 import cz.fotometr.app.ui.welcome.OnboardingGuideScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -68,7 +70,7 @@ private sealed interface Screen {
     data object Welcome : Screen
     data object Guide : Screen
     data object Projects : Screen
-    data class ApartmentDetail(val apartmentId: String) : Screen
+    data class ApartmentDetail(val apartmentId: String, val addManually: Boolean = false) : Screen
     data class RoomEdit(val apartmentId: String, val roomId: String) : Screen
     data class ArScan(val apartmentId: String) : Screen
 }
@@ -133,6 +135,10 @@ private fun <T : Any> retainWhileLeaving(live: T?, isCurrent: Boolean): T? {
     @Suppress("UNCHECKED_CAST")
     return live ?: if (isCurrent) null else last[0] as T?
 }
+
+/** Name for a new room that no other room of the apartment has. */
+private fun nextRoomName(context: Context, apartment: Apartment): String =
+    ApartmentPlacement.nextFreeName(apartment.rooms.map { it.name }) { context.getString(R.string.manual_default_room_name, it) }
 
 /** Leaves a screen whose entity no longer exists; runs after composition, never during it. */
 @Composable
@@ -221,7 +227,7 @@ private fun FotometrApp(repository: ApartmentRepository) {
     // `apartments` must not be read in this root scope: every repository emission would re-run the
     // whole body. It is read only inside the screen slots below (and in click-time lambdas), so an
     // emission recomposes just the screen that shows the data.
-    val undoDepth by repository.undoDepth.collectAsState()
+    val undoStates by repository.undoStates.collectAsState()
 
     val scope = rememberCoroutineScope()
     val photoStore = remember { RoomPhotoStore(context) }
@@ -375,6 +381,7 @@ private fun FotometrApp(repository: ApartmentRepository) {
                         onDeleteApartment = { id ->
                             repository.deleteApartment(id)
                         },
+                        onRestoreApartment = { repository.restoreApartment(it) },
                         onOpenAbout = { showAboutSheet = true },
                         onBackupProjects = {
                             val stamp = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
@@ -435,7 +442,9 @@ private fun FotometrApp(repository: ApartmentRepository) {
                             onUnlinkSharedDoor = { rId, eId ->
                                 repository.unlinkSharedDoor(apartment.id, rId, eId)
                             },
-                            canUndo = (undoDepth[apartment.id] ?: 0) > 0,
+                            startWithManualRoom = screen.addManually,
+                            nextRoomName = nextRoomName(context, apartment),
+                            canUndo = apartment.id in undoStates,
                             onUndo = { repository.undo(apartment.id) },
                             onDuplicateRoom = { roomId ->
                                 val source = apartment.rooms.firstOrNull { it.id == roomId }
@@ -464,6 +473,11 @@ private fun FotometrApp(repository: ApartmentRepository) {
                             onUpdateRoom = { updated ->
                                 repository.upsertRoom(apartment.id, updated)
                             },
+                            canUndo = undoStates[apartment.id]?.editedRoomId == room.id,
+                            onUndo = {
+                                repository.undo(apartment.id)
+                                repository.apartments.value.firstOrNull { it.id == apartment.id }?.rooms?.firstOrNull { it.id == room.id }
+                            },
                             onDeleteRoom = {
                                 repository.deleteRoom(apartment.id, room.id)
                                 currentScreen = Screen.ApartmentDetail(apartment.id)
@@ -480,6 +494,7 @@ private fun FotometrApp(repository: ApartmentRepository) {
                         if (isCurrent) RedirectEffect(screen) { currentScreen = Screen.Projects }
                     } else {
                         ArRoomScannerScreen(
+                            defaultRoomName = nextRoomName(context, apartment),
                             displayUnit = displayUnit,
                             onRoomCaptured = { rawRoom ->
                                 val placed = ApartmentPlacement.besideOthers(apartment, rawRoom)
@@ -487,7 +502,7 @@ private fun FotometrApp(repository: ApartmentRepository) {
                                 currentScreen = Screen.RoomEdit(apartment.id, placed.id)
                             },
                             onSwitchToManual = {
-                                currentScreen = Screen.ApartmentDetail(apartment.id)
+                                currentScreen = Screen.ApartmentDetail(apartment.id, addManually = true)
                             },
                             onBack = {
                                 currentScreen = Screen.ApartmentDetail(apartment.id)

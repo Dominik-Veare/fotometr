@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -231,7 +232,7 @@ fun RoomNotesSheet(
                         enabled = !isImporting,
                         modifier = Modifier
                             .weight(1f)
-                            .height(52.dp)
+                            .heightIn(min = 52.dp)
                     ) {
                         Text(stringResource(R.string.notes_replace))
                     }
@@ -243,7 +244,7 @@ fun RoomNotesSheet(
                         enabled = !isImporting,
                         modifier = Modifier
                             .weight(1f)
-                            .height(52.dp)
+                            .heightIn(min = 52.dp)
                     ) {
                         Text(stringResource(R.string.notes_remove), color = MaterialTheme.colorScheme.error)
                     }
@@ -260,7 +261,7 @@ fun RoomNotesSheet(
                         enabled = !isImporting,
                         modifier = Modifier
                             .weight(1f)
-                            .height(52.dp)
+                            .heightIn(min = 52.dp)
                     ) {
                         Icon(FotometrIcons.Camera, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -271,7 +272,7 @@ fun RoomNotesSheet(
                         enabled = !isImporting,
                         modifier = Modifier
                             .weight(1.4f)
-                            .height(52.dp)
+                            .heightIn(min = 52.dp)
                     ) {
                         Icon(FotometrIcons.Gallery, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -293,7 +294,7 @@ fun RoomNotesSheet(
                 enabled = !isImporting,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .heightIn(min = 56.dp)
             ) {
                 Text(stringResource(R.string.action_save))
             }

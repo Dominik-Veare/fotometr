@@ -21,6 +21,7 @@ object FotometrIcons {
     val Add: ImageVector by icon(FotometrIconData.add)
     val AddElement: ImageVector by icon(FotometrIconData.addElement)
     val Edit: ImageVector by icon(FotometrIconData.edit)
+    val More: ImageVector by icon(FotometrIconData.more)
     val Delete: ImageVector by icon(FotometrIconData.delete)
     val Check: ImageVector by icon(FotometrIconData.check)
     val CheckCircle: ImageVector by icon(FotometrIconData.checkCircle)

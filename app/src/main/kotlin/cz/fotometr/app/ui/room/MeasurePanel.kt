@@ -4,7 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -95,7 +95,7 @@ fun MeasurePanel(
                         if (changed.isEmpty()) {
                             stringResource(R.string.measure_remaining, remaining.coerceAtLeast(1))
                         } else {
-                            stringResource(R.string.measure_changes_other, changed.sorted().joinToString { "#${it + 1}" })
+                            stringResource(R.string.measure_changes_other, changed.sorted().joinToString { "${it + 1}" })
                         }
                     },
                     label = stringResource(R.string.room_wall_length),
@@ -143,7 +143,7 @@ fun MeasurePanel(
                         stringResource(
                             R.string.measure_done_check,
                             given.joinToString {
-                                "#${it + 1} = ${RoomGeometry.formatLength(RoomGeometry.wallLengthMm(room, it), displayUnit)}"
+                                "${it + 1}: ${RoomGeometry.formatLength(RoomGeometry.wallLengthMm(room, it), displayUnit)}"
                             }
                         )
                     },
@@ -153,7 +153,7 @@ fun MeasurePanel(
                     onClick = onFinish,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(56.dp)
+                        .heightIn(min = 56.dp)
                 ) {
                     Text(stringResource(R.string.action_done))
                 }
@@ -188,7 +188,7 @@ private fun MeasureStep(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        TextButton(onClick = onFinish, modifier = Modifier.height(48.dp)) {
+        TextButton(onClick = onFinish, modifier = Modifier.heightIn(min = 48.dp)) {
             Text(stringResource(R.string.measure_stop))
         }
     }
@@ -208,7 +208,7 @@ private fun MeasureStep(
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedButton(
             onClick = onSkip,
-            modifier = Modifier.height(56.dp)
+            modifier = Modifier.heightIn(min = 56.dp)
         ) {
             Text(stringResource(R.string.measure_skip), maxLines = 1, softWrap = false)
         }
@@ -217,7 +217,7 @@ private fun MeasureStep(
             enabled = valueMm != null,
             modifier = Modifier
                 .weight(1f)
-                .height(56.dp)
+                .heightIn(min = 56.dp)
         ) {
             Text(stringResource(R.string.measure_next))
         }

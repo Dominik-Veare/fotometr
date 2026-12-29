@@ -91,7 +91,7 @@
     <string name="ar_feedback_start_cancelled">Start cancelled</string>
     <string name="ar_feedback_last_removed">Last element removed</string>
     <string name="ar_feedback_elements_removed">Elements on the changed walls were removed</string>
-    <string name="ar_feedback_start_on_wall">Start on wall #%1$d</string>
+    <string name="ar_feedback_start_on_wall">Start on wall %1$d</string>
     <string name="ar_feedback_too_narrow">Too narrow (&lt; 15 cm), try again</string>
     <string name="ar_feedback_element_added">%1$s added (%2$s × %3$s)</string>
 
@@ -116,7 +116,6 @@
     <string name="ar_finish">Finish</string>
 
     <!-- AR scanner: save room card -->
-    <string name="ar_default_room_name">Room 1</string>
     <string name="ar_room_name_label">Room name</string>
     <string name="ar_room_living">Living room</string>
     <string name="ar_room_bedroom">Bedroom</string>

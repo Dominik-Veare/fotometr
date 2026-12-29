@@ -5,12 +5,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -22,6 +24,7 @@ import cz.fotometr.app.domain.geometry.LengthLimits
 import cz.fotometr.app.domain.geometry.RoomGeometry
 import cz.fotometr.app.domain.model.DisplayUnit
 import cz.fotometr.app.domain.model.Room
+import cz.fotometr.app.ui.common.ChipFlow
 import cz.fotometr.app.ui.common.EditSheet
 import cz.fotometr.app.ui.common.LengthField
 import cz.fotometr.app.ui.common.RoomNameField
@@ -37,13 +40,12 @@ private const val MIN_ARM_MM = 300
 
 @Composable
 fun ManualRoomSheet(
-    defaultRoomNumber: Int,
+    /** Stored in the room, so already in the language of the user. */
+    defaultRoomName: String,
     displayUnit: DisplayUnit,
     onDismiss: () -> Unit,
     onCreateRoom: (Room) -> Unit
 ) {
-    // Stored in the room: resolved in the user's language at creation time.
-    val defaultRoomName = stringResource(R.string.manual_default_room_name, defaultRoomNumber)
     var template by remember { mutableStateOf(RoomTemplate.RECTANGLE) }
     var name by remember { mutableStateOf(defaultRoomName) }
     var widthMm by remember { mutableStateOf<Int?>(4000) }
@@ -51,6 +53,7 @@ fun ManualRoomSheet(
     var cutWidthMm by remember { mutableStateOf<Int?>(1800) }
     var cutLengthMm by remember { mutableStateOf<Int?>(1500) }
     var ceilingMm by remember { mutableStateOf<Int?>(2500) }
+    var thicknessMm by remember { mutableIntStateOf(Room.DEFAULT_WALL_THICKNESS_MM) }
 
     fun cutRange(sideMm: Int?) = MIN_ARM_MM..((sideMm ?: LengthLimits.ROOM_SIDE.last) - MIN_ARM_MM).coerceAtLeast(MIN_ARM_MM)
     val hasCut = template != RoomTemplate.RECTANGLE
@@ -75,11 +78,11 @@ fun ManualRoomSheet(
         onDismiss = onDismiss,
         buttons = {
             Button(
-                onClick = { result()?.let(onCreateRoom) },
+                onClick = { result()?.let { onCreateRoom(it.withWallThickness(thicknessMm)) } },
                 enabled = result() != null,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .heightIn(min = 56.dp)
             ) {
                 Text(stringResource(R.string.manual_create))
             }
@@ -88,15 +91,13 @@ fun ManualRoomSheet(
         RoomNameField(name = name, onNameChange = { name = it })
 
         Text(stringResource(R.string.manual_template_heading), style = MaterialTheme.typography.labelLarge)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ChipFlow {
             RoomTemplate.entries.forEach { t ->
                 FilterChip(
                     selected = template == t,
                     onClick = { template = t },
                     label = { Text(stringResource(t.labelRes)) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
+                    modifier = Modifier.height(48.dp)
                 )
             }
         }
@@ -148,5 +149,7 @@ fun ManualRoomSheet(
             allowedMm = LengthLimits.CEILING,
             modifier = Modifier.fillMaxWidth()
         )
+        Text(stringResource(R.string.manual_wall_thickness), style = MaterialTheme.typography.labelLarge)
+        WallThicknessChips(selectedMm = thicknessMm, displayUnit = displayUnit, onSelect = { thicknessMm = it })
     }
 }

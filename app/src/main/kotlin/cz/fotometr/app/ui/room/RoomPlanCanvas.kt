@@ -227,7 +227,8 @@ fun RoomPlanCanvas(
         dimensionPaint.textSize = 14.sp.toPx()
         smallPaint.textSize = 12.sp.toPx()
         smallPaint.color = labelColor.toArgb()
-        cache.ensure(shown, displayUnit)
+        // While measuring, the walls carry the numbers used in the panel.
+        cache.ensure(shown, displayUnit, numbered = !editable)
 
         // 1. Mitered outer wall polygon with the floor on top of it
         outerWallPath.setPolygon(cache.outerVertices, transform)
@@ -261,7 +262,7 @@ fun RoomPlanCanvas(
         }
 
         // 3. Wall lengths, drawn after all walls so that none of them is covered
-        cache.ensurePills(shown, transform, highlightedWall, this) { dimensionPaint.measureText(it) + PILL_PADDING.toPx() }
+        cache.ensurePills(shown, transform, highlightedWall, size.width, this) { dimensionPaint.measureText(it) + PILL_PADDING.toPx() }
         for (i in 0 until n) {
             val box = cache.pills[i] ?: continue
             val measured = i in measuredWalls
@@ -643,6 +644,7 @@ private fun DrawScope.drawSnapGuides(
 private class RoomDrawCache {
     private var room: Room? = null
     private var unit: DisplayUnit? = null
+    private var numbered = false
     private var pillTransform: PlanTransform? = null
     private var pillPriorityWall: Int? = null
 
@@ -661,15 +663,18 @@ private class RoomDrawCache {
     var pills: List<LabelBox?> = emptyList()
         private set
 
-    fun ensure(target: Room, displayUnit: DisplayUnit) {
-        if (room === target && unit == displayUnit) return
+    fun ensure(target: Room, displayUnit: DisplayUnit, numbered: Boolean) {
+        if (room === target && unit == displayUnit && this.numbered == numbered) return
         val vertices = target.vertices
         val n = vertices.size
         outerVertices = RoomGeometry.miteredOuterVertices(vertices, target)
         normals = List(n) { RoomGeometry.outwardNormal(vertices, it) }
         val byWall = target.wallElements.groupBy { it.wallIndex }
         elementsByWall = List(n) { byWall[it].orEmpty() }
-        wallLabels = List(n) { RoomGeometry.formatLength(RoomGeometry.wallLengthMm(target, it), displayUnit) }
+        wallLabels = List(n) {
+            val length = RoomGeometry.formatLength(RoomGeometry.wallLengthMm(target, it), displayUnit)
+            if (numbered) "${it + 1}: $length" else length
+        }
         diagonalLabels = if (n == 4) {
             List(2) { RoomGeometry.formatLength(RoomGeometry.distanceMm(vertices[it], vertices[it + 2]), displayUnit) }
         } else {
@@ -677,11 +682,12 @@ private class RoomDrawCache {
         }
         room = target
         unit = displayUnit
+        this.numbered = numbered
         pillTransform = null
     }
 
     /** The length of [priorityWall] and of long walls keeps its place, the others give way to them. */
-    fun ensurePills(target: Room, transform: PlanTransform, priorityWall: Int?, density: Density, widthOf: (String) -> Float) {
+    fun ensurePills(target: Room, transform: PlanTransform, priorityWall: Int?, canvasWidth: Float, density: Density, widthOf: (String) -> Float) {
         if (pillTransform == transform && pillPriorityWall == priorityWall) return
         val n = target.vertices.size
         val order = (0 until n)
@@ -692,7 +698,10 @@ private class RoomDrawCache {
                 val outward = transform.worldDirToScreen(normals[i].xMm, normals[i].yMm)
                 val middle = (transform.worldToScreen(target.vertices[i]) + transform.worldToScreen(target.vertices[(i + 1) % n])) / 2f +
                     outward * DIMENSION_DISTANCE.toPx()
-                LabelBox(middle.x, middle.y, widthOf(wallLabels[i]), PILL_HEIGHT.toPx(), outward.x, outward.y)
+                val width = widthOf(wallLabels[i])
+                // A long label at the edge moves inwards; a wall outside the canvas keeps its own out of sight.
+                val x = if (middle.x in 0f..canvasWidth && width < canvasWidth) middle.x.coerceIn(width / 2f, canvasWidth - width / 2f) else middle.x
+                LabelBox(x, middle.y, width, PILL_HEIGHT.toPx(), outward.x, outward.y)
             }
             LabelLayout.arrange(boxes, gap = 2.dp.toPx())
         }

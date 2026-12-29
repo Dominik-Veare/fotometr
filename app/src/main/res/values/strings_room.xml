@@ -9,10 +9,11 @@
     <string name="room_action_ceiling">Ceiling</string>
     <string name="room_action_pillar">Pillar</string>
     <string name="room_action_measure">Measure</string>
+    <string name="room_action_square">Square</string>
 
     <!-- Measuring wall by wall with a laser or tape -->
     <string name="measure_stop">End</string>
-    <string name="measure_wall">Measure wall #%1$d</string>
+    <string name="measure_wall">Measure wall %1$d</string>
     <string name="measure_remaining">Highlighted in the plan • Walls left: %1$d</string>
     <string name="measure_changes_other">Careful, this also changes measured walls: %1$s</string>
     <string name="measure_last">Last step</string>
@@ -24,17 +25,17 @@
 
     <!-- Room editor: canvas controls -->
     <string name="room_change_backdrop_cd">Change backdrop (%1$s)</string>
-    <string name="room_snap_on">Snap 90°: ON</string>
-    <string name="room_snap_off">Snap 90°: OFF</string>
-    <string name="room_reset_view">Reset</string>
+    <string name="room_snap_on">Right angles: on</string>
+    <string name="room_snap_off">Right angles: off</string>
+    <string name="room_reset_view">Whole plan</string>
     <string name="room_diagonals">Diagonals</string>
     <string name="room_diagonals_square">Diagonals match – the room is square</string>
     <string name="room_diagonals_equal">Diagonals are equal</string>
     <string name="room_diagonals_differ">Diagonals differ by %1$s – the room is not square, re-measure it</string>
-    <string name="room_hint">Tap a dimension (length) • A wall or element • Drag corners</string>
+    <string name="room_hint">Tap a dimension, wall or element • Drag corners</string>
 
     <!-- Corner dialog -->
-    <string name="room_corner_title">Corner #%1$d</string>
+    <string name="room_corner_title">Room corner</string>
     <string name="room_corner_message">Drag the corner on the canvas with your finger, or delete it.</string>
     <string name="room_corner_delete">Delete corner</string>
 
@@ -44,15 +45,15 @@
 
     <!-- Wall length -->
     <string name="room_wall_length_impossible">This length can\'t be set – the room\'s walls would cross. Adjust the neighbouring walls first.</string>
-    <string name="room_wall_length_title">Wall #%1$d length</string>
     <string name="room_wall_length">Wall length</string>
     <string name="room_length_ortho_hint">In a right-angled room the opposite wall adjusts automatically.</string>
 
     <!-- Wall sheet -->
-    <string name="room_wall_title">Wall #%1$d (%2$s)</string>
+    <string name="room_wall_title">Wall %1$s</string>
     <string name="room_wall_thickness">Thickness</string>
-    <string name="room_thickness_partition">Partition 150</string>
-    <string name="room_thickness_bearing">Bearing 400</string>
+    <string name="room_thickness_partition">Partition %1$s</string>
+    <string name="room_thickness_bearing">Load-bearing %1$s</string>
+    <string name="room_thickness_all_walls">Use for all walls of the room</string>
     <string name="room_split_wall">Split wall (add corner in the middle)</string>
     <string name="room_wall_elements_title">Elements on wall (%1$d)</string>
     <string name="room_add_element">Add element</string>
@@ -112,7 +113,7 @@
     <string name="notes_saving_photo">Saving photo…</string>
     <string name="room_element_new_title">New element on wall</string>
     <string name="room_element_edit_title">Edit element</string>
-    <string name="room_open_wall">Wall #%1$d</string>
+    <string name="room_open_wall">Edit wall</string>
     <string name="room_from_left_corner">From left corner</string>
     <string name="room_from_right_corner">From right corner</string>
     <string name="room_seen_from_inside">Left and right as you face the wall from inside the room.</string>

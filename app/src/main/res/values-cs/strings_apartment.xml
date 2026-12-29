@@ -42,15 +42,14 @@
     <string name="export_share">Sdílet</string>
 
     <!-- Shared doors sheet -->
-    <string name="doors_title">Párování sdílených dveří</string>
-    <string name="doors_hint">Vyber dvoje dveře ze dvou sousedních místností, aby se v PDF a DXF nepočítaly dvakrát.</string>
-    <string name="doors_item_title">%1$s – stěna #%2$d</string>
-    <string name="doors_width">Šířka %1$d mm</string>
-    <string name="doors_width_linked">Šířka %1$d mm • Spárováno</string>
+    <string name="doors_hint">Tyto dveře stojí proti sobě. Sdílené dveře se v PDF a DXF počítají jen jednou.</string>
+    <string name="doors_none">Zatím nestojí žádné dveře proti sobě. Přisuň dvě místnosti dveřmi k sobě.</string>
+    <string name="doors_pair_title">%1$s ↔ %2$s</string>
+    <string name="doors_width">Šířka %1$s</string>
+    <string name="doors_width_linked">Šířka %1$s • Sdílené</string>
     <string name="doors_unlink">Zrušit</string>
-    <string name="doors_selected">Vybráno</string>
-    <string name="doors_select">Vybrat</string>
-    <string name="doors_pair">Spárovat</string>
+    <string name="doors_link">Spárovat</string>
+    <string name="doors_lone">Dveře bez protějšku: %1$s</string>
 
     <!-- Apartment summary sheet -->
     <string name="summary_title">Souhrn – %1$s</string>
@@ -85,10 +84,11 @@
     <string name="manual_wing_width">Křídlo šířka</string>
     <string name="manual_wing_length">Křídlo délka</string>
     <string name="manual_ceiling">Výška stropu</string>
+    <string name="manual_wall_thickness">Tloušťka stěn</string>
     <string name="manual_create">Vytvořit a upravit v 2D</string>
 
     <!-- 3D preview -->
-    <string name="preview3d_reset">Reset 3D</string>
+    <string name="preview3d_reset">Výchozí pohled</string>
     <string name="preview3d_hint">3D náhled • Táhni pro otáčení • 2 prsty pro přiblížení</string>
     <string name="summary_materials_heading">Odhad materiálu</string>
     <string name="summary_floor_with_waste">Podlaha (+10 % prořez)</string>

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -167,7 +168,7 @@ fun OnboardingGuideScreen(onFinish: () -> Unit) {
                             onClick = onFinish,
                             modifier = Modifier
                                 .padding(end = 12.dp)
-                                .height(56.dp)
+                                .heightIn(min = 56.dp)
                         ) {
                             Text(stringResource(R.string.action_skip), maxLines = 1, softWrap = false)
                         }
@@ -184,7 +185,7 @@ fun OnboardingGuideScreen(onFinish: () -> Unit) {
                         },
                         modifier = Modifier
                             .weight(1f)
-                            .height(56.dp)
+                            .heightIn(min = 56.dp)
                     ) {
                         AnimatedContent(
                             targetState = isLastPage,

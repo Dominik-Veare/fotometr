@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -72,6 +73,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -108,6 +110,8 @@ import cz.fotometr.app.domain.model.Point2D
 import cz.fotometr.app.domain.model.Room
 import cz.fotometr.app.domain.model.WallElement
 import cz.fotometr.app.domain.model.WallElementType
+import cz.fotometr.app.ui.common.ChipFlow
+import cz.fotometr.app.ui.common.FitText
 import cz.fotometr.app.ui.common.Motion
 import cz.fotometr.app.ui.common.PlanFit
 import cz.fotometr.app.ui.common.PlanTransform
@@ -124,10 +128,17 @@ import cz.fotometr.app.ui.theme.CanvasBackdropColors
 import cz.fotometr.app.ui.theme.CanvasBackdropTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.sin
+
+/** How long the result of a drag stays readable after the finger is lifted. */
+private const val BANNER_AFTER_DRAG_MS = 1500L
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -143,6 +154,10 @@ fun ApartmentEditorScreen(
     onLinkSharedDoors: (roomAId: String, elemAId: String, roomBId: String, elemBId: String) -> Unit,
     onUnlinkSharedDoor: (roomId: String, elemId: String) -> Unit,
     onBack: () -> Unit,
+    /** Opens the form for a manual room right away. */
+    startWithManualRoom: Boolean = false,
+    /** Name offered for the next room. */
+    nextRoomName: String,
     canUndo: Boolean = false,
     onUndo: () -> Unit = {},
     onDuplicateRoom: (roomId: String) -> Unit = {}
@@ -152,10 +167,17 @@ fun ApartmentEditorScreen(
     var is3DMode by remember { mutableStateOf(false) }
     var selectedRoomId by remember { mutableStateOf<String?>(null) }
     var showDimensions by remember { mutableStateOf(true) }
-    var showManualSheet by remember { mutableStateOf(false) }
+    var showManualSheet by rememberSaveable { mutableStateOf(startWithManualRoom) }
     var showExportSheet by remember { mutableStateOf(false) }
     var showSharedDoorsSheet by remember { mutableStateOf(false) }
     var snapStatusBanner by remember { mutableStateOf<String?>(null) }
+    var dragging by remember { mutableStateOf(false) }
+    LaunchedEffect(snapStatusBanner, dragging) {
+        if (snapStatusBanner != null && !dragging) {
+            delay(BANNER_AFTER_DRAG_MS)
+            snapStatusBanner = null
+        }
+    }
     var isExporting by remember { mutableStateOf(false) }
     // Saveable: Android may destroy the activity while the system file picker is in front.
     var pendingPdfOptions by rememberSaveable { mutableStateOf<Pair<PdfPaperSize, PdfScaleOption>?>(null) }
@@ -445,11 +467,11 @@ fun ApartmentEditorScreen(
                                         contentPadding = roomActionPadding,
                                         modifier = Modifier
                                             .width(68.dp)
-                                            .height(52.dp)
+                                            .heightIn(min = 52.dp)
                                     ) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                             Icon(FotometrIcons.Rotate90, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Text("90°", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                                            FitText("90°", style = MaterialTheme.typography.labelMedium)
                                         }
                                     }
                                     FilledTonalButton(
@@ -457,11 +479,11 @@ fun ApartmentEditorScreen(
                                         contentPadding = roomActionPadding,
                                         modifier = Modifier
                                             .width(68.dp)
-                                            .height(52.dp)
+                                            .heightIn(min = 52.dp)
                                     ) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                             Icon(FotometrIcons.Copy, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Text(stringResource(R.string.apartment_action_copy), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                                            FitText(stringResource(R.string.apartment_action_copy), style = MaterialTheme.typography.labelMedium)
                                         }
                                     }
                                     FilledTonalButton(
@@ -472,11 +494,11 @@ fun ApartmentEditorScreen(
                                         contentPadding = roomActionPadding,
                                         modifier = Modifier
                                             .width(68.dp)
-                                            .height(52.dp)
+                                            .heightIn(min = 52.dp)
                                     ) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                             Icon(FotometrIcons.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Text(stringResource(R.string.action_edit), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                                            FitText(stringResource(R.string.action_edit), style = MaterialTheme.typography.labelMedium)
                                         }
                                     }
                                 }
@@ -500,7 +522,7 @@ fun ApartmentEditorScreen(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(FotometrIcons.ArScan, contentDescription = null, modifier = Modifier.size(20.dp))
                                 Spacer(Modifier.height(2.dp))
-                                Text(stringResource(R.string.apartment_action_ar), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                                FitText(stringResource(R.string.apartment_action_ar), style = MaterialTheme.typography.labelMedium)
                             }
                         }
                         FilledTonalButton(
@@ -513,7 +535,7 @@ fun ApartmentEditorScreen(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(FotometrIcons.AddElement, contentDescription = null, modifier = Modifier.size(20.dp))
                                 Spacer(Modifier.height(2.dp))
-                                Text(stringResource(R.string.apartment_action_manual), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                                FitText(stringResource(R.string.apartment_action_manual), style = MaterialTheme.typography.labelMedium)
                             }
                         }
                         FilledTonalButton(
@@ -527,7 +549,7 @@ fun ApartmentEditorScreen(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(FotometrIcons.Download, contentDescription = null, modifier = Modifier.size(20.dp))
                                 Spacer(Modifier.height(2.dp))
-                                Text(stringResource(R.string.apartment_action_export), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                                FitText(stringResource(R.string.apartment_action_export), style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
@@ -678,6 +700,19 @@ fun ApartmentEditorScreen(
                                 textSize = 11.sp.toPx()
                                 textAlign = Paint.Align.CENTER
                             },
+                            smallNamePaint = Paint().apply {
+                                isAntiAlias = true
+                                color = roomTitleColorInt
+                                textSize = 10.5.sp.toPx()
+                                textAlign = Paint.Align.CENTER
+                                isFakeBoldText = true
+                            },
+                            smallMetaPaint = Paint().apply {
+                                isAntiAlias = true
+                                color = roomSubColorInt
+                                textSize = 9.5.sp.toPx()
+                                textAlign = Paint.Align.CENTER
+                            },
                             // Colour is set right before each use (white on pills, onSurface on totals).
                             dimPaint = Paint().apply {
                                 isAntiAlias = true
@@ -729,6 +764,7 @@ fun ApartmentEditorScreen(
                             }
 
                             fun commitRoomDrag() {
+                                dragging = false
                                 roomGesture.move = null
                                 roomGesture.turn = null
                                 val drag = roomDragState.value ?: return
@@ -777,6 +813,7 @@ fun ApartmentEditorScreen(
                                     roomGesture.move = selectedRoomAt(position)?.let { room ->
                                         RoomDrag(room, latestApartment.rooms.filterNot { it.id == room.id })
                                     }
+                                    dragging = roomGesture.move != null
                                 },
                                 onDrag = { delta ->
                                     val move = roomGesture.move
@@ -843,8 +880,6 @@ fun ApartmentEditorScreen(
                         if (drag != null && dragRender != null) drag.frozenBox else cache.box
                     )
                     val scale = transform.scale
-                    val roomNamePaint = canvasTools.roomNamePaint
-                    val roomMetaPaint = canvasTools.roomMetaPaint
                     val dimPaint = canvasTools.dimPaint
                     val path = canvasTools.path
                     val nativeCanvas = drawContext.canvas.nativeCanvas
@@ -992,11 +1027,18 @@ fun ApartmentEditorScreen(
                             }
                         }
 
-                        // Room label
-                        val center = transform.worldToScreen(r.labelPoint)
-                        nativeCanvas.drawText(r.nameLabel, center.x, center.y - 6f, roomNamePaint)
-                        nativeCanvas.drawText(r.metaLabel, center.x, center.y + 22f, roomMetaPaint)
                     }
+
+                    // Room names on top of all rooms, so that no wall or door covers them
+                    val occupied = canvasTools.occupied
+                    occupied.clear()
+                    canvasTools.tightRooms.clear()
+                    canvasTools.tightLabels.clear()
+                    for (k in renders.indices) {
+                        val r = if (k == dragIdx && dragRender != null) dragRender else renders[k]
+                        if (r.drawable) drawRoomLabel(r, transform, canvasTools)
+                    }
+                    drawTightRoomLabels(canvasTools, surfaceColor, roomFill)
 
                     // Overall apartment bounding dimensions aligned to the dominant wall direction
                     val liveObb = if (dragRender != null) {
@@ -1008,62 +1050,33 @@ fun ApartmentEditorScreen(
                     } else {
                         cache.obb
                     }
-                    val overallPills = ArrayList<LabelBox>(2)
-                    if (showDimensions && liveObb != null) {
-                        if (liveObb.widthMm > 10.0 && liveObb.heightMm > 10.0) {
-                            val sTL = transform.worldToScreen(liveObb.topLeft)
-                            val sTR = transform.worldToScreen(liveObb.topRight)
-                            val sBL = transform.worldToScreen(liveObb.bottomLeft)
-
-                            val upDir = transform.worldDirToScreen(liveObb.upDirX, liveObb.upDirY)
-                            val leftDir = transform.worldDirToScreen(liveObb.leftDirX, liveObb.leftDirY)
-                            val dimOffset = 34.dp.toPx()
-                            val extStart = 10.dp.toPx()
-                            val extOver = 6.dp.toPx()
-                            val tick = 4.dp.toPx()
-                            val pillStroke = canvasTools.pillOutlineStroke
-                            val liveBox = dragRender != null
-
-                            // 1) Top overall width dimension
-                            val wA = Offset(sTL.x + upDir.x * dimOffset, sTL.y + upDir.y * dimOffset)
-                            val wB = Offset(sTR.x + upDir.x * dimOffset, sTR.y + upDir.y * dimOffset)
-                            drawLine(outlineColor.copy(alpha = 0.6f), Offset(sTL.x + upDir.x * extStart, sTL.y + upDir.y * extStart), Offset(wA.x + upDir.x * extOver, wA.y + upDir.y * extOver), strokeWidth = 1.dp.toPx())
-                            drawLine(outlineColor.copy(alpha = 0.6f), Offset(sTR.x + upDir.x * extStart, sTR.y + upDir.y * extStart), Offset(wB.x + upDir.x * extOver, wB.y + upDir.y * extOver), strokeWidth = 1.dp.toPx())
-                            drawLine(outlineColor, wA, wB, strokeWidth = 1.6.dp.toPx())
-                            drawLine(outlineColor, Offset(wA.x - tick, wA.y - tick), Offset(wA.x + tick, wA.y + tick), strokeWidth = 2.dp.toPx())
-                            drawLine(outlineColor, Offset(wB.x - tick, wB.y - tick), Offset(wB.x + tick, wB.y + tick), strokeWidth = 2.dp.toPx())
-
-                            val wLabel = if (liveBox) RoomGeometry.formatLength(liveObb.widthMm, displayUnit) else cache.boxWidthLabel
-                            val wPillW = dimPaint.measureText(wLabel) + 16.dp.toPx()
-                            val wPillH = 24.dp.toPx()
-                            val wMidX = (wA.x + wB.x) / 2f
-                            val wMidY = (wA.y + wB.y) / 2f
-                            drawRoundRect(surfaceColor, Offset(wMidX - wPillW / 2f, wMidY - wPillH / 2f), Size(wPillW, wPillH), CornerRadius(wPillH / 2f, wPillH / 2f))
-                            drawRoundRect(outlineColor, Offset(wMidX - wPillW / 2f, wMidY - wPillH / 2f), Size(wPillW, wPillH), CornerRadius(wPillH / 2f, wPillH / 2f), style = pillStroke)
-                            dimPaint.color = onSurfaceColor.toArgb()
-                            nativeCanvas.drawText(wLabel, wMidX, wMidY - (dimPaint.descent() + dimPaint.ascent()) / 2f, dimPaint)
-                            overallPills += LabelBox(wMidX, wMidY, wPillW, wPillH)
-
-                            // 2) Left overall length dimension
-                            val hA = Offset(sTL.x + leftDir.x * dimOffset, sTL.y + leftDir.y * dimOffset)
-                            val hB = Offset(sBL.x + leftDir.x * dimOffset, sBL.y + leftDir.y * dimOffset)
-                            drawLine(outlineColor.copy(alpha = 0.6f), Offset(sTL.x + leftDir.x * extStart, sTL.y + leftDir.y * extStart), Offset(hA.x + leftDir.x * extOver, hA.y + leftDir.y * extOver), strokeWidth = 1.dp.toPx())
-                            drawLine(outlineColor.copy(alpha = 0.6f), Offset(sBL.x + leftDir.x * extStart, sBL.y + leftDir.y * extStart), Offset(hB.x + leftDir.x * extOver, hB.y + leftDir.y * extOver), strokeWidth = 1.dp.toPx())
-                            drawLine(outlineColor, hA, hB, strokeWidth = 1.6.dp.toPx())
-                            drawLine(outlineColor, Offset(hA.x - tick, hA.y - tick), Offset(hA.x + tick, hA.y + tick), strokeWidth = 2.dp.toPx())
-                            drawLine(outlineColor, Offset(hB.x - tick, hB.y - tick), Offset(hB.x + tick, hB.y + tick), strokeWidth = 2.dp.toPx())
-
-                            val hLabel = if (liveBox) RoomGeometry.formatLength(liveObb.heightMm, displayUnit) else cache.boxHeightLabel
-                            val hPillW = dimPaint.measureText(hLabel) + 16.dp.toPx()
-                            val hPillH = 24.dp.toPx()
-                            val hMidX = (hA.x + hB.x) / 2f
-                            val hMidY = (hA.y + hB.y) / 2f
-                            drawRoundRect(surfaceColor, Offset(hMidX - hPillW / 2f, hMidY - hPillH / 2f), Size(hPillW, hPillH), CornerRadius(hPillH / 2f, hPillH / 2f))
-                            drawRoundRect(outlineColor, Offset(hMidX - hPillW / 2f, hMidY - hPillH / 2f), Size(hPillW, hPillH), CornerRadius(hPillH / 2f, hPillH / 2f), style = pillStroke)
-                            dimPaint.color = onSurfaceColor.toArgb()
-                            nativeCanvas.drawText(hLabel, hMidX, hMidY - (dimPaint.descent() + dimPaint.ascent()) / 2f, dimPaint)
-                            overallPills += LabelBox(hMidX, hMidY, hPillW, hPillH)
-                        }
+                    if (showDimensions && liveObb != null && liveObb.widthMm > 10.0 && liveObb.heightMm > 10.0) {
+                        val topLeft = transform.worldToScreen(liveObb.topLeft)
+                        // Clear of the drawn walls, but still inside the space kept around the plan
+                        val distance = (cache.maxWallMm * scale + 20.dp.toPx()).coerceIn(34.dp.toPx(), 42.dp.toPx())
+                        val moved = dragRender != null
+                        drawOverallDimension(
+                            from = topLeft,
+                            to = transform.worldToScreen(liveObb.topRight),
+                            outward = transform.worldDirToScreen(liveObb.upDirX, liveObb.upDirY),
+                            distance = distance,
+                            label = if (moved) RoomGeometry.formatLength(liveObb.widthMm, displayUnit) else cache.boxWidthLabel,
+                            lineColor = outlineColor,
+                            fill = surfaceColor,
+                            textColor = onSurfaceColor,
+                            tools = canvasTools
+                        )
+                        drawOverallDimension(
+                            from = topLeft,
+                            to = transform.worldToScreen(liveObb.bottomLeft),
+                            outward = transform.worldDirToScreen(liveObb.leftDirX, liveObb.leftDirY),
+                            distance = distance,
+                            label = if (moved) RoomGeometry.formatLength(liveObb.heightMm, displayUnit) else cache.boxHeightLabel,
+                            lineColor = outlineColor,
+                            fill = surfaceColor,
+                            textColor = onSurfaceColor,
+                            tools = canvasTools
+                        )
                     }
 
                     // Wall lengths of the selected room only, to keep the plan clean. On top of everything else.
@@ -1071,7 +1084,7 @@ fun ApartmentEditorScreen(
                         val selectedIdx = renders.indexOfFirst { it.room.id == selectedRoomId }
                         val selectedRender = if (selectedIdx == dragIdx && dragRender != null) dragRender else renders.getOrNull(selectedIdx)
                         if (selectedRender != null && selectedRender.drawable) {
-                            drawWallLengths(selectedRender, transform, displayUnit, dimPaint, primaryColor, overallPills)
+                            drawWallLengths(selectedRender, transform, displayUnit, dimPaint, primaryColor, occupied)
                         }
                     }
                 }
@@ -1101,14 +1114,18 @@ fun ApartmentEditorScreen(
                     }
                 }
 
-                // Floating compact canvas toolbar (top-left) so TopAppBar title always has full width!
+                // Floating controls over the plan. The chips on the right take only what the toolbar leaves them.
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(12.dp)
+                ) {
                 Surface(
                     tonalElevation = 4.dp,
                     shadowElevation = 4.dp,
                     shape = MaterialTheme.shapes.large,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(12.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = onCycleBackdrop, modifier = Modifier.size(48.dp)) {
@@ -1141,14 +1158,13 @@ fun ApartmentEditorScreen(
                 Column(
                     horizontalAlignment = Alignment.End,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(12.dp)
+                    modifier = Modifier.weight(1f)
                 ) {
                     if (roomsWithDoors >= 2) {
                         FilledTonalButton(
                             onClick = { showSharedDoorsSheet = true },
-                            modifier = Modifier.height(48.dp)
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Icon(FotometrIcons.Door, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
@@ -1157,12 +1173,14 @@ fun ApartmentEditorScreen(
                     }
                     FilledTonalButton(
                         onClick = { showSummarySheet = true },
-                        modifier = Modifier.height(48.dp)
+                        contentPadding = PaddingValues(horizontal = 14.dp),
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Icon(FotometrIcons.Calculate, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(stringResource(R.string.apartment_summary))
                     }
+                }
                 }
                 AnimatedVisibility(
                     visible = isExporting,
@@ -1264,7 +1282,7 @@ fun ApartmentEditorScreen(
 
     if (showManualSheet) {
         ManualRoomSheet(
-            defaultRoomNumber = apartment.rooms.size + 1,
+            defaultRoomName = nextRoomName,
             displayUnit = displayUnit,
             onDismiss = { showManualSheet = false },
             onCreateRoom = { room ->
@@ -1302,6 +1320,7 @@ fun ApartmentEditorScreen(
     if (showSharedDoorsSheet) {
         SharedDoorsBottomSheet(
             apartment = apartment,
+            displayUnit = displayUnit,
             onDismiss = { showSharedDoorsSheet = false },
             onLink = { rA, eA, rB, eB -> onLinkSharedDoors(rA, eA, rB, eB) },
             onUnlink = { rId, eId -> onUnlinkSharedDoor(rId, eId) }
@@ -1335,7 +1354,7 @@ private fun ExportBottomSheet(
             Text(stringResource(R.string.export_title, apartment.name), style = MaterialTheme.typography.titleLarge)
 
             Text(stringResource(R.string.export_pdf_heading), style = MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ChipFlow {
                 PdfPaperSize.entries.forEach { size ->
                     FilterChip(
                         selected = paperSize == size,
@@ -1345,7 +1364,7 @@ private fun ExportBottomSheet(
                     )
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ChipFlow {
                 PdfScaleOption.entries.forEach { sc ->
                     FilterChip(
                         selected = scaleOption == sc,
@@ -1366,7 +1385,7 @@ private fun ExportBottomSheet(
                 onClick = { onExportPdf(paperSize, scaleOption) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .heightIn(min = 52.dp)
             ) {
                 Text(stringResource(R.string.export_save_pdf))
             }
@@ -1378,7 +1397,7 @@ private fun ExportBottomSheet(
                 onClick = onExportPng,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .heightIn(min = 52.dp)
             ) {
                 Text(stringResource(R.string.export_save_png))
             }
@@ -1386,15 +1405,13 @@ private fun ExportBottomSheet(
             HorizontalDivider()
 
             Text(stringResource(R.string.export_dxf_heading), style = MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ChipFlow {
                 DxfUnit.entries.forEach { u ->
                     FilterChip(
                         selected = dxfUnit == u,
                         onClick = { dxfUnit = u },
                         label = { Text(stringResource(u.labelRes())) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
+                        modifier = Modifier.height(48.dp)
                     )
                 }
             }
@@ -1402,7 +1419,7 @@ private fun ExportBottomSheet(
                 onClick = { onExportDxf(dxfUnit) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .heightIn(min = 52.dp)
             ) {
                 Text(stringResource(R.string.export_save_dxf))
             }
@@ -1447,7 +1464,7 @@ private fun ExportResultSheet(
                     onClick = onOpen,
                     modifier = Modifier
                         .weight(1f)
-                        .height(52.dp)
+                        .heightIn(min = 52.dp)
                 ) {
                     Icon(FotometrIcons.OpenExternal, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -1457,7 +1474,7 @@ private fun ExportResultSheet(
                     onClick = onShare,
                     modifier = Modifier
                         .weight(1f)
-                        .height(52.dp)
+                        .heightIn(min = 52.dp)
                 ) {
                     Icon(FotometrIcons.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -1468,7 +1485,7 @@ private fun ExportResultSheet(
                 onClick = onDismiss,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .heightIn(min = 48.dp)
             ) {
                 Text(stringResource(R.string.action_done))
             }
@@ -1477,18 +1494,24 @@ private fun ExportResultSheet(
     }
 }
 
+/** Doors that stand opposite each other, one row per pair, so that nothing has to be matched by hand. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SharedDoorsBottomSheet(
     apartment: Apartment,
+    displayUnit: DisplayUnit,
     onDismiss: () -> Unit,
     onLink: (String, String, String, String) -> Unit,
     onUnlink: (String, String) -> Unit
 ) {
-    val allDoors: List<Pair<Room, WallElement>> = apartment.rooms.flatMap { r ->
-        r.wallElements.filter { it.type == WallElementType.DOOR }.map { r to it }
+    val pairs = remember(apartment.rooms) { ApartmentPlacement.doorPairs(apartment) }
+    val lone = remember(apartment.rooms) {
+        val paired = pairs.flatMap { listOf(it.first.door.id, it.second.door.id) }.toSet()
+        apartment.rooms.flatMap { room ->
+            room.wallElements.filter { it.type == WallElementType.DOOR && it.id !in paired }.map { room.name to it.widthMm }
+        }
     }
-    var firstSelection by remember { mutableStateOf<Pair<String, String>?>(null) }
+    fun length(mm: Int) = RoomGeometry.formatLength(mm.toDouble(), displayUnit)
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -1499,18 +1522,16 @@ private fun SharedDoorsBottomSheet(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(stringResource(R.string.doors_title), style = MaterialTheme.typography.titleLarge)
+            Text(stringResource(R.string.apartment_shared_doors), style = MaterialTheme.typography.titleLarge)
             Text(
-                text = stringResource(R.string.doors_hint),
+                text = stringResource(if (pairs.isEmpty()) R.string.doors_none else R.string.doors_hint),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            allDoors.forEach { (room, door) ->
-                val isSelectedFirst = firstSelection == (room.id to door.id)
-                val isLinked = door.linkedElementId != null
+            pairs.forEach { (first, second, linked) ->
                 Surface(
-                    tonalElevation = if (isSelectedFirst) 6.dp else 2.dp,
+                    tonalElevation = 2.dp,
                     shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -1518,49 +1539,42 @@ private fun SharedDoorsBottomSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(stringResource(R.string.doors_item_title, room.name, door.wallIndex + 1), fontWeight = FontWeight.SemiBold)
+                            Text(stringResource(R.string.doors_pair_title, first.room.name, second.room.name), fontWeight = FontWeight.SemiBold)
+                            val width = listOf(first, second).map { it.door.widthMm }.distinct().joinToString(" / ", transform = ::length)
                             Text(
-                                text = stringResource(if (isLinked) R.string.doors_width_linked else R.string.doors_width, door.widthMm),
+                                text = stringResource(if (linked) R.string.doors_width_linked else R.string.doors_width, width),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        if (isLinked) {
+                        if (linked) {
                             OutlinedButton(
-                                onClick = { onUnlink(room.id, door.id) },
-                                modifier = Modifier.height(48.dp)
+                                onClick = { onUnlink(first.room.id, first.door.id) },
+                                modifier = Modifier.heightIn(min = 48.dp)
                             ) {
                                 Text(stringResource(R.string.doors_unlink))
                             }
                         } else {
                             FilledTonalButton(
-                                onClick = {
-                                    val first = firstSelection
-                                    if (first == null) {
-                                        firstSelection = room.id to door.id
-                                    } else if (first.first == room.id) {
-                                        firstSelection = room.id to door.id
-                                    } else {
-                                        onLink(first.first, first.second, room.id, door.id)
-                                        firstSelection = null
-                                    }
-                                },
-                                modifier = Modifier.height(48.dp)
+                                onClick = { onLink(first.room.id, first.door.id, second.room.id, second.door.id) },
+                                modifier = Modifier.heightIn(min = 48.dp)
                             ) {
-                                Text(
-                                    stringResource(
-                                        if (isSelectedFirst) R.string.doors_selected
-                                        else if (firstSelection == null) R.string.doors_select
-                                        else R.string.doors_pair
-                                    )
-                                )
+                                Text(stringResource(R.string.doors_link))
                             }
                         }
                     }
                 }
+            }
+            if (lone.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.doors_lone, lone.joinToString { (name, widthMm) -> "$name ${length(widthMm)}" }),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             Spacer(Modifier.height(12.dp))
         }
@@ -1600,11 +1614,37 @@ private class RoomGesture {
 private class PlanCanvasTools(
     val roomNamePaint: Paint,
     val roomMetaPaint: Paint,
+    val smallNamePaint: Paint,
+    val smallMetaPaint: Paint,
     val dimPaint: Paint,
     val doorArcStroke: Stroke,
     val pillOutlineStroke: Stroke
 ) {
     val path = Path()
+
+    /** Places of the texts drawn so far in this frame. */
+    val occupied = ArrayList<LabelBox>()
+
+    /** Rooms too small for their name, and where it would be. Drawn once all other names have their place. */
+    val tightRooms = ArrayList<RoomRender>()
+    val tightLabels = ArrayList<LabelBox>()
+
+    var xs = FloatArray(16)
+        private set
+    var ys = FloatArray(16)
+        private set
+
+    fun setOutline(points: List<Point2D>, transform: PlanTransform) {
+        if (points.size > xs.size) {
+            xs = FloatArray(points.size)
+            ys = FloatArray(points.size)
+        }
+        for (i in points.indices) {
+            val p = transform.worldToScreen(points[i])
+            xs[i] = p.x
+            ys[i] = p.y
+        }
+    }
 }
 
 /** Per-room drawing data that depends only on the room itself (not on the camera). */
@@ -1620,6 +1660,10 @@ private class RoomRender(
     /** Formatted wall lengths, filled on first use (only the selected room shows them). */
     val wallLabels: Array<String?>
 ) {
+    /** The name on two lines, broken at the space closest to its middle. Null for a single word. */
+    val nameHalves: Pair<String, String>? = nameLabel.indices.filter { nameLabel[it] == ' ' }
+        .minByOrNull { abs(it - nameLabel.length / 2) }
+        ?.let { nameLabel.substring(0, it) to nameLabel.substring(it + 1) }
     val worldVerts: List<Point2D> = RoomGeometry.roomWorldVertices(room)
     val labelPoint: Point2D = RoomGeometry.roomLocalToWorld(labelPointInRoom, room)
     val drawable: Boolean = worldVerts.size >= 3
@@ -1674,6 +1718,109 @@ private class RoomRender(
     )
 }
 
+/**
+ * Name and area of a room inside its walls. When they do not fit, the name breaks into two lines,
+ * gets smaller and finally loses the area. A name that still does not fit is left for [drawTightRoomLabels].
+ */
+private fun DrawScope.drawRoomLabel(render: RoomRender, transform: PlanTransform, tools: PlanCanvasTools) {
+    val center = transform.worldToScreen(render.labelPoint)
+    tools.setOutline(render.worldVerts, transform)
+    val margin = 3.dp.toPx()
+    val halves = render.nameHalves
+    for (variant in 0 until 6) {
+        val twoLines = variant % 2 == 1
+        if (twoLines && halves == null) continue
+        val namePaint = if (variant < 2) tools.roomNamePaint else tools.smallNamePaint
+        val metaPaint = if (variant < 2) tools.roomMetaPaint else tools.smallMetaPaint
+        val withArea = variant < 4
+        val lineHeight = namePaint.textSize * 1.2f
+        val nameHeight = if (twoLines) lineHeight * 2 else lineHeight
+        val height = nameHeight + if (withArea) metaPaint.textSize * 1.25f else 0f
+        val nameWidth = if (twoLines && halves != null) {
+            max(namePaint.measureText(halves.first), namePaint.measureText(halves.second))
+        } else {
+            namePaint.measureText(render.nameLabel)
+        }
+        val width = if (withArea) max(nameWidth, metaPaint.measureText(render.metaLabel)) else nameWidth
+        val top = center.y - height / 2f
+        val free = LabelLayout.freeHalfWidth(tools.xs, tools.ys, render.worldVerts.size, center.x, top - margin, top + height + margin)
+        if (free < width / 2f + margin) continue
+
+        if (twoLines && halves != null) {
+            drawCentered(halves.first, center.x, top + lineHeight / 2f, namePaint)
+            drawCentered(halves.second, center.x, top + lineHeight * 1.5f, namePaint)
+        } else {
+            drawCentered(render.nameLabel, center.x, top + lineHeight / 2f, namePaint)
+        }
+        if (withArea) drawCentered(render.metaLabel, center.x, top + nameHeight + metaPaint.textSize * 0.6f, metaPaint)
+        tools.occupied += LabelBox(center.x, center.y, width, height)
+        return
+    }
+    val paint = tools.smallNamePaint
+    tools.tightRooms += render
+    tools.tightLabels += LabelBox(center.x, center.y, paint.measureText(render.nameLabel) + 8.dp.toPx(), paint.textSize * 1.35f)
+}
+
+/** Names of the rooms that are smaller than their name: on a plate over the walls, next to each other. */
+private fun DrawScope.drawTightRoomLabels(tools: PlanCanvasTools, surface: Color, fill: Color) {
+    if (tools.tightRooms.isEmpty()) return
+    val placed = LabelLayout.arrange(tools.tightLabels, tools.occupied, gap = 1.dp.toPx())
+    placed.forEachIndexed { i, box ->
+        val topLeft = Offset(box.centerX - box.width / 2f, box.centerY - box.height / 2f)
+        val corner = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+        drawRoundRect(surface, topLeft, Size(box.width, box.height), corner)
+        drawRoundRect(fill, topLeft, Size(box.width, box.height), corner)
+        drawCentered(tools.tightRooms[i].nameLabel, box.centerX, box.centerY, tools.smallNamePaint)
+    }
+    tools.occupied += placed
+}
+
+private fun DrawScope.drawCentered(text: String, x: Float, centerY: Float, paint: Paint) =
+    drawContext.canvas.nativeCanvas.drawText(text, x, centerY - (paint.descent() + paint.ascent()) / 2f, paint)
+
+/** Dimension line of the whole plan next to the side [from]–[to]. Its text runs along the line, so it needs little space. */
+private fun DrawScope.drawOverallDimension(
+    from: Offset,
+    to: Offset,
+    outward: Offset,
+    distance: Float,
+    label: String,
+    lineColor: Color,
+    fill: Color,
+    textColor: Color,
+    tools: PlanCanvasTools
+) {
+    val a = from + outward * distance
+    val b = to + outward * distance
+    val over = outward * 6.dp.toPx()
+    val start = outward * 10.dp.toPx()
+    val tick = Offset(4.dp.toPx(), 4.dp.toPx())
+    drawLine(lineColor.copy(alpha = 0.6f), from + start, a + over, strokeWidth = 1.dp.toPx())
+    drawLine(lineColor.copy(alpha = 0.6f), to + start, b + over, strokeWidth = 1.dp.toPx())
+    drawLine(lineColor, a, b, strokeWidth = 1.6.dp.toPx())
+    drawLine(lineColor, a - tick, a + tick, strokeWidth = 2.dp.toPx())
+    drawLine(lineColor, b - tick, b + tick, strokeWidth = 2.dp.toPx())
+
+    val paint = tools.dimPaint
+    val pill = Size(paint.measureText(label) + 16.dp.toPx(), max(24.dp.toPx(), paint.textSize * 1.5f))
+    val middle = (a + b) / 2f
+    // Readable from below or from the right, as usual in drawings
+    var angle = Math.toDegrees(atan2((b.y - a.y).toDouble(), (b.x - a.x).toDouble())).toFloat()
+    if (angle >= 89f) angle -= 180f else if (angle < -91f) angle += 180f
+    rotate(angle, pivot = middle) {
+        val topLeft = Offset(middle.x - pill.width / 2f, middle.y - pill.height / 2f)
+        val corner = CornerRadius(pill.height / 2f, pill.height / 2f)
+        drawRoundRect(fill, topLeft, pill, corner)
+        drawRoundRect(lineColor, topLeft, pill, corner, style = tools.pillOutlineStroke)
+        paint.color = textColor.toArgb()
+        drawCentered(label, middle.x, middle.y, paint)
+    }
+    val rad = Math.toRadians(angle.toDouble())
+    val c = abs(cos(rad)).toFloat()
+    val s = abs(sin(rad)).toFloat()
+    tools.occupied += LabelBox(middle.x, middle.y, pill.width * c + pill.height * s, pill.width * s + pill.height * c)
+}
+
 /** Lengths of all walls of a room as pills that cover neither each other nor the [occupied] places. */
 private fun DrawScope.drawWallLengths(
     render: RoomRender,
@@ -1720,7 +1867,8 @@ private class ApartmentRenderCache(
     /** Oriented bounding box aligned to the dominant wall direction for overall dimension rulers. */
     val obb: OrientedBoundingBox?,
     val boxWidthLabel: String,
-    val boxHeightLabel: String
+    val boxHeightLabel: String,
+    val maxWallMm: Int
 )
 
 /** Keeps the dragged room's geometry between redraws that did not move it. */
@@ -1791,7 +1939,8 @@ private fun buildApartmentRenderCache(
         box = box,
         obb = obb,
         boxWidthLabel = if (obb != null) RoomGeometry.formatLength(obb.widthMm, displayUnit) else "",
-        boxHeightLabel = if (obb != null) RoomGeometry.formatLength(obb.heightMm, displayUnit) else ""
+        boxHeightLabel = if (obb != null) RoomGeometry.formatLength(obb.heightMm, displayUnit) else "",
+        maxWallMm = rooms.maxOfOrNull { room -> room.vertices.indices.maxOfOrNull(room::thicknessForWall) ?: 0 } ?: 0
     )
 }
 

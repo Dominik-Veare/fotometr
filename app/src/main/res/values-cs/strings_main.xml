@@ -46,6 +46,9 @@
     <string name="projects_rename_title">Přejmenovat projekt</string>
     <string name="projects_delete_title">Smazat projekt?</string>
     <string name="projects_delete_message">Opravdu chceš smazat „%1$s“ včetně všech jeho místností?</string>
+    <string name="projects_deleted">„%1$s“ smazán</string>
+    <string name="projects_delete_undo">Vrátit</string>
+    <string name="projects_more_cd">Další možnosti: %1$s</string>
     <string name="projects_name_label">Název projektu</string>
     <plurals name="projects_room_count">
         <item quantity="one">%1$d místnost</item>

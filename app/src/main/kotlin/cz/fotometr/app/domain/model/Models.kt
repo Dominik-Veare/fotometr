@@ -114,6 +114,11 @@ data class Room(
 ) {
     fun thicknessForWall(wallIndex: Int): Int = wallThicknessMm[wallIndex] ?: DEFAULT_WALL_THICKNESS_MM
 
+    /** The same room with one thickness of all its walls. */
+    fun withWallThickness(thicknessMm: Int): Room = copy(
+        wallThicknessMm = if (thicknessMm == DEFAULT_WALL_THICKNESS_MM) emptyMap() else vertices.indices.associateWith { thicknessMm }
+    )
+
     companion object {
         const val DEFAULT_WALL_THICKNESS_MM = 400
     }

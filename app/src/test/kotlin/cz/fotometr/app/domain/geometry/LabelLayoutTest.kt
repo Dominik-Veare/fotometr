@@ -24,4 +24,22 @@ class LabelLayoutTest {
             assertFalse("$i covers the room name", placed[i].overlaps(occupied[0]))
         }
     }
+
+    @Test
+    fun freeWidthIsMeasuredOnlyWhereTheLabelIs() {
+        // L-shape: 100 wide at the top, 40 wide below y = 50
+        val xs = floatArrayOf(0f, 100f, 100f, 40f, 40f, 0f)
+        val ys = floatArrayOf(0f, 0f, 50f, 50f, 100f, 100f)
+        assertEquals(30f, LabelLayout.freeHalfWidth(xs, ys, 6, 30f, 20f, 40f), 0.01f)
+        assertEquals("The notch is in the way", 10f, LabelLayout.freeHalfWidth(xs, ys, 6, 30f, 60f, 80f), 0.01f)
+        assertEquals("Crossed by a wall", 0f, LabelLayout.freeHalfWidth(xs, ys, 6, 30f, 90f, 110f), 0.01f)
+    }
+
+    @Test
+    fun freeWidthFollowsASlantedWall() {
+        val xs = floatArrayOf(0f, 100f, 0f)
+        val ys = floatArrayOf(0f, 100f, 100f)
+        assertEquals(20f, LabelLayout.freeHalfWidth(xs, ys, 3, 20f, 60f, 80f), 0.01f)
+        assertEquals(10f, LabelLayout.freeHalfWidth(xs, ys, 3, 50f, 60f, 80f), 0.01f)
+    }
 }

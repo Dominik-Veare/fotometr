@@ -72,6 +72,8 @@ object FotometrIconData {
         listOf("M15 4.5L19.5 9L9 19.5L4 20L4.5 15Z", "M12.5 7L17 11.5")
     )
 
+    val more = IconSpec("more", emptyList(), listOf(circle(12.0, 5.5, 1.6), circle(12.0, 12.0, 1.6), circle(12.0, 18.5, 1.6)))
+
     val delete = IconSpec(
         "delete",
         listOf(
@@ -458,7 +460,7 @@ object FotometrIconData {
 
     /** Every icon of the set, in display order. */
     val ALL: List<IconSpec> = listOf(
-        back, forward, undo, add, addElement, edit, delete, check, checkCircle, close,
+        back, forward, undo, add, addElement, edit, more, delete, check, checkCircle, close,
         copy, save, share, openExternal, download, settings,
         info, help, warning,
         home, room, apartment,

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -25,6 +26,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
@@ -37,6 +40,10 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -44,11 +51,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -56,13 +65,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cz.fotometr.app.R
+import cz.fotometr.app.domain.geometry.ApartmentPlacement
 import cz.fotometr.app.domain.geometry.RoomGeometry
 import cz.fotometr.app.domain.model.Apartment
 import cz.fotometr.app.domain.model.DisplayUnit
+import cz.fotometr.app.ui.common.ChipFlow
 import cz.fotometr.app.ui.icons.FotometrIcons
 import cz.fotometr.app.ui.common.Motion
 import cz.fotometr.app.ui.common.labelRes
 import cz.fotometr.app.ui.common.rememberReduceMotion
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -77,6 +89,8 @@ fun ProjectsScreen(
     onOpenApartment: (String) -> Unit,
     onRenameApartment: (String, String) -> Unit,
     onDeleteApartment: (String) -> Unit,
+    /** Takes back [onDeleteApartment]. */
+    onRestoreApartment: (Apartment) -> Unit,
     onOpenAbout: () -> Unit = {},
     onBackupProjects: () -> Unit = {},
     onRestoreProjects: () -> Unit = {},
@@ -87,8 +101,14 @@ fun ProjectsScreen(
     var renamingApartment by remember { mutableStateOf<Apartment?>(null) }
     var deletingApartment by remember { mutableStateOf<Apartment?>(null) }
 
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val deletedMessage = deletingApartment?.let { stringResource(R.string.projects_deleted, it.name) }.orEmpty()
+    val undoLabel = stringResource(R.string.projects_delete_undo)
+
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -115,9 +135,10 @@ fun ProjectsScreen(
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = { showCreateDialog = true },
-                icon = { Icon(FotometrIcons.Add, contentDescription = null) },
+                // The button hides its text from screen readers, so the icon carries the name.
+                icon = { Icon(FotometrIcons.Add, contentDescription = stringResource(R.string.projects_new_project)) },
                 text = { Text(stringResource(R.string.projects_new_project)) },
-                modifier = Modifier.height(56.dp)
+                modifier = Modifier.heightIn(min = 56.dp)
             )
         }
     ) { innerPadding ->
@@ -156,7 +177,7 @@ fun ProjectsScreen(
                         Spacer(Modifier.height(4.dp))
                         OutlinedButton(
                             onClick = onRestoreProjects,
-                            modifier = Modifier.height(48.dp)
+                            modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Icon(FotometrIcons.Restore, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
@@ -202,18 +223,13 @@ fun ProjectsScreen(
                 Text(stringResource(R.string.projects_settings), style = MaterialTheme.typography.titleLarge)
 
                 Text(stringResource(R.string.projects_length_units), style = MaterialTheme.typography.titleMedium)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                ChipFlow {
                     DisplayUnit.entries.forEach { unit ->
                         FilterChip(
                             selected = unit == displayUnit,
                             onClick = { onSelectUnit(unit) },
                             label = { Text(stringResource(unit.labelRes())) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
+                            modifier = Modifier.height(48.dp)
                         )
                     }
                 }
@@ -234,7 +250,7 @@ fun ProjectsScreen(
                     enabled = apartments.isNotEmpty(),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
+                        .heightIn(min = 52.dp)
                 ) {
                     Icon(FotometrIcons.Save, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
@@ -247,7 +263,7 @@ fun ProjectsScreen(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
+                        .heightIn(min = 52.dp)
                 ) {
                     Icon(FotometrIcons.Restore, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
@@ -265,7 +281,7 @@ fun ProjectsScreen(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
+                        .heightIn(min = 52.dp)
                 ) {
                     Icon(FotometrIcons.Science, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
@@ -280,7 +296,7 @@ fun ProjectsScreen(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                 ) {
                     Icon(FotometrIcons.Help, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
@@ -294,7 +310,7 @@ fun ProjectsScreen(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                 ) {
                     Icon(FotometrIcons.Info, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
@@ -307,10 +323,14 @@ fun ProjectsScreen(
     }
 
     if (showCreateDialog) {
+        val context = LocalContext.current
+        val nextProjectName = remember {
+            ApartmentPlacement.nextFreeName(apartments.map { it.name }) { context.getString(R.string.projects_default_name_numbered, it) }
+        }
         val defaultProjectName = stringResource(R.string.default_project_name)
         ProjectNameDialog(
             title = stringResource(R.string.projects_new_project),
-            initialName = stringResource(R.string.projects_default_name_numbered, apartments.size + 1),
+            initialName = nextProjectName,
             confirmLabel = stringResource(R.string.projects_create),
             onDismiss = { showCreateDialog = false },
             onConfirm = { name ->
@@ -343,13 +363,18 @@ fun ProjectsScreen(
                     onClick = {
                         deletingApartment = null
                         onDeleteApartment(apt.id)
-                    }
+                        scope.launch {
+                            val result = snackbarHostState.showSnackbar(deletedMessage, undoLabel, duration = SnackbarDuration.Long)
+                            if (result == SnackbarResult.ActionPerformed) onRestoreApartment(apt)
+                        }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deletingApartment = null }) {
+                TextButton(onClick = { deletingApartment = null }, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text(stringResource(R.string.action_cancel))
                 }
             }
@@ -393,7 +418,7 @@ private fun ProjectCard(
                 Text(
                     text = apartment.name,
                     style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(4.dp))
@@ -403,21 +428,32 @@ private fun ProjectCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            IconButton(
-                onClick = onRename,
-                modifier = Modifier.size(48.dp)
-            ) {
-                Icon(FotometrIcons.Edit, contentDescription = stringResource(R.string.action_rename))
-            }
-            IconButton(
-                onClick = onDelete,
-                modifier = Modifier.size(48.dp)
-            ) {
-                Icon(
-                    FotometrIcons.Delete,
-                    contentDescription = stringResource(R.string.action_delete),
-                    tint = MaterialTheme.colorScheme.error
-                )
+            Box {
+                var menuOpen by remember { mutableStateOf(false) }
+                IconButton(
+                    onClick = { menuOpen = true },
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(FotometrIcons.More, contentDescription = stringResource(R.string.projects_more_cd, apartment.name))
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_rename)) },
+                        leadingIcon = { Icon(FotometrIcons.Edit, contentDescription = null) },
+                        onClick = {
+                            menuOpen = false
+                            onRename()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = { Icon(FotometrIcons.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                        onClick = {
+                            menuOpen = false
+                            onDelete()
+                        }
+                    )
+                }
             }
         }
     }
@@ -519,13 +555,14 @@ private fun ProjectNameDialog(
         confirmButton = {
             TextButton(
                 onClick = { if (name.isNotBlank()) onConfirm(name.trim()) },
-                enabled = name.isNotBlank()
+                enabled = name.isNotBlank(),
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Text(confirmLabel)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(stringResource(R.string.action_cancel))
             }
         }

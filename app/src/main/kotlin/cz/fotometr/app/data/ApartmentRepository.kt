@@ -23,6 +23,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/** [editedRoomId] is the room whose inside the last change edited, null for any other change. */
+data class UndoState(val depth: Int, val editedRoomId: String?)
+
 class ApartmentRepository(
     private val database: FotometrDatabase
 ) {
@@ -260,37 +263,40 @@ class ApartmentRepository(
 
     // ---- Undo for the apartment canvas (in memory only) ----------------------------------
 
-    private val undoStacks = HashMap<String, ArrayDeque<Apartment>>()
-    private val _undoDepth = MutableStateFlow<Map<String, Int>>(emptyMap())
-    /** Number of steps that [undo] can take back, per apartment id. */
-    val undoDepth: StateFlow<Map<String, Int>> = _undoDepth.asStateFlow()
+    /** The apartment before a change. [editedRoomId] is set when only the inside of that room was edited. */
+    private class UndoStep(val before: Apartment, val editedRoomId: String?)
+
+    private val undoStacks = HashMap<String, ArrayDeque<UndoStep>>()
+    private val _undoStates = MutableStateFlow<Map<String, UndoState>>(emptyMap())
+    /** What [undo] would take back, per apartment id. Apartments without any step are missing. */
+    val undoStates: StateFlow<Map<String, UndoState>> = _undoStates.asStateFlow()
     private var lastTransformRoomId: String? = null
     private var lastTransformAtMs = 0L
 
-    private fun publishUndoDepth() {
-        _undoDepth.value = undoStacks.mapValues { it.value.size }.filterValues { it > 0 }
+    private fun publishUndoStates() {
+        _undoStates.value = undoStacks.filterValues { it.isNotEmpty() }.mapValues { UndoState(it.value.size, it.value.last().editedRoomId) }
     }
 
-    private fun pushUndo(apartmentId: String) {
+    private fun pushUndo(apartmentId: String, editedRoomId: String? = null) {
         val current = _apartments.value.firstOrNull { it.id == apartmentId } ?: return
         val stack = undoStacks.getOrPut(apartmentId) { ArrayDeque() }
-        if (stack.lastOrNull() == current) return
-        stack.addLast(current)
+        if (stack.lastOrNull()?.before == current) return
+        stack.addLast(UndoStep(current, editedRoomId))
         while (stack.size > MAX_UNDO_STEPS) stack.removeFirst()
-        publishUndoDepth()
+        publishUndoStates()
     }
 
     private fun clearUndo(apartmentId: String) {
-        if (undoStacks.remove(apartmentId) != null) publishUndoDepth()
+        if (undoStacks.remove(apartmentId) != null) publishUndoStates()
         lastTransformRoomId = null
     }
 
-    /** Takes back the last move / rotation / delete / duplicate / door link in the apartment. */
+    /** Takes back the last change of the apartment: of its layout, its doors or the inside of a room. */
     @Synchronized
     fun undo(apartmentId: String): Boolean {
         val stack = undoStacks[apartmentId] ?: return false
-        val snapshot = stack.removeLastOrNull() ?: return false
-        publishUndoDepth()
+        val snapshot = stack.removeLastOrNull()?.before ?: return false
+        publishUndoStates()
         lastTransformRoomId = null
         val restored = snapshot.copy(updatedAtEpochMs = System.currentTimeMillis())
         _apartments.value = _apartments.value
@@ -361,13 +367,22 @@ class ApartmentRepository(
         persistDelete(apartmentId)
     }
 
+    /** Brings back an apartment that [deleteApartment] has just removed. */
+    @Synchronized
+    fun restoreApartment(apartment: Apartment) {
+        if (_apartments.value.any { it.id == apartment.id }) return
+        _apartments.value = (_apartments.value + apartment).sortedByDescending { it.updatedAtEpochMs }
+        persist(apartment)
+    }
+
     @Synchronized
     fun upsertRoom(apartmentId: String, rawRoom: Room) {
         // Last line of defence for every caller (editor, AR scan, manual templates).
         val room = RoomGeometry.fitWallElementsToWalls(rawRoom)
-        // Room edits have their own undo in the room editor; an older apartment snapshot would
-        // silently throw them away, so the apartment undo history starts afresh.
-        clearUndo(apartmentId)
+        val saved = _apartments.value.firstOrNull { it.id == apartmentId }?.rooms?.firstOrNull { it.id == room.id }
+        if (saved == room) return
+        pushUndo(apartmentId, editedRoomId = saved?.id)
+        lastTransformRoomId = null
         updateApartment(apartmentId) { apt ->
             val exists = apt.rooms.any { it.id == room.id }
             val updatedRooms = if (exists) {
@@ -535,7 +550,7 @@ class ApartmentRepository(
 
     companion object {
         private const val TAG = "ApartmentRepository"
-        private const val MAX_UNDO_STEPS = 30
+        private const val MAX_UNDO_STEPS = 50
         private const val UNDO_GESTURE_GAP_MS = 600L
 
         @Volatile

@@ -44,6 +44,9 @@
     <string name="projects_rename_title">Rename project</string>
     <string name="projects_delete_title">Delete project?</string>
     <string name="projects_delete_message">Really delete “%1$s” including all its rooms?</string>
+    <string name="projects_deleted">“%1$s” deleted</string>
+    <string name="projects_delete_undo">Undo</string>
+    <string name="projects_more_cd">More options for %1$s</string>
     <string name="projects_name_label">Project name</string>
     <plurals name="projects_room_count">
         <item quantity="one">%1$d room</item>

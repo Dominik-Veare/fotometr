@@ -114,4 +114,39 @@ class ApartmentPlacementTest {
         assertFalse(drag.isBlocked(moving.copy(offsetXMm = 4100.0)))
         assertTrue(drag.isBlocked(moving.copy(offsetXMm = 2000.0)))
     }
+
+    private fun unlinked() = apartment.copy(
+        rooms = listOf(
+            roomA.copy(wallElements = listOf(door("door-a", 1, 1100))),
+            roomB.copy(wallElements = listOf(door("door-b", 3, 1100), door("other", 1, 500)))
+        )
+    )
+
+    @Test
+    fun oppositeDoorsMakeAPair() {
+        val pair = ApartmentPlacement.doorPairs(unlinked()).single()
+        assertEquals(listOf("door-a", "door-b"), listOf(pair.first.door.id, pair.second.door.id))
+        assertFalse(pair.linked)
+        assertTrue(ApartmentPlacement.doorPairs(apartment).single().linked)
+    }
+
+    @Test
+    fun doorsOfSeparatedRoomsMakeNoPair() {
+        val apart = unlinked().let { it.copy(rooms = listOf(it.rooms[0], it.rooms[1].copy(offsetXMm = 9000.0))) }
+        assertTrue(ApartmentPlacement.doorPairs(apart).isEmpty())
+    }
+
+    @Test
+    fun nextNameIsNotUsedYet() {
+        val name = { n: Int -> "Room $n" }
+        assertEquals("Room 1", ApartmentPlacement.nextFreeName(emptyList(), name = name))
+        assertEquals("Room 4", ApartmentPlacement.nextFreeName(listOf("Room 1", "Room 3"), name = name))
+    }
+
+    @Test
+    fun oneThicknessForAllWalls() {
+        val thin = roomA.withWallThickness(150)
+        assertEquals(listOf(150, 150, 150, 150), thin.vertices.indices.map(thin::thicknessForWall))
+        assertTrue(thin.withWallThickness(Room.DEFAULT_WALL_THICKNESS_MM).wallThicknessMm.isEmpty())
+    }
 }

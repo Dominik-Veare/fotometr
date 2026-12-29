@@ -4,18 +4,24 @@ import cz.fotometr.app.domain.model.Apartment
 import cz.fotometr.app.domain.model.Point2D
 import cz.fotometr.app.domain.model.Room
 import cz.fotometr.app.domain.model.WallElement
+import cz.fotometr.app.domain.model.WallElementType
 import kotlin.math.abs
 
 /** Placing rooms in the apartment and keeping both sides of a shared door the same. */
 object ApartmentPlacement {
 
-    /** Puts a new room to the right of the others. */
+    /** The first of the numbered names from [first] on that is not in [used] yet. */
+    fun nextFreeName(used: Collection<String>, first: Int = used.size + 1, name: (Int) -> String): String =
+        generateSequence(first) { it + 1 }.map(name).first { it !in used }
+
+    /** Puts a new room to the right of the others, with room for the thickest wall between them. */
     fun besideOthers(apartment: Apartment, room: Room): Room {
         if (apartment.rooms.isEmpty()) return room
         val box = RoomGeometry.apartmentBoundingBox(apartment)
         val own = RoomGeometry.boundingBox(room.vertices)
+        val gap = (apartment.rooms + room).flatMap { r -> r.vertices.indices.map(r::thicknessForWall) }.maxOrNull() ?: Room.DEFAULT_WALL_THICKNESS_MM
         return room.copy(
-            offsetXMm = box.maxX + Room.DEFAULT_WALL_THICKNESS_MM - own.minX,
+            offsetXMm = box.maxX + gap - own.minX,
             offsetYMm = box.minY - own.minY
         )
     }
@@ -67,6 +73,18 @@ object ApartmentPlacement {
         )
     }
 
+    /** Doors of two rooms that stand opposite each other or are already shared, in the order of the rooms. */
+    fun doorPairs(apartment: Apartment): List<DoorPair> {
+        val doors = apartment.rooms.flatMap { room -> room.wallElements.filter { it.type == WallElementType.DOOR }.map { DoorSide(room, it) } }
+        return doors.flatMapIndexed { i, a ->
+            doors.drop(i + 1).filter { it.room.id != a.room.id }.mapNotNull { b ->
+                val linked = a.door.linkedElementId == b.door.id || b.door.linkedElementId == a.door.id
+                val free = a.door.linkedElementId == null && b.door.linkedElementId == null
+                DoorPair(a, b, linked).takeIf { linked || free && RoomGeometry.areDoorsFacing(a.room, a.door, b.room, b.door) }
+            }
+        }
+    }
+
     private fun mapElements(apartment: Apartment, transform: (WallElement) -> WallElement): Apartment = apartment.copy(
         rooms = apartment.rooms.map { room ->
             val elements = room.wallElements.map(transform)
@@ -74,6 +92,11 @@ object ApartmentPlacement {
         }
     )
 }
+
+data class DoorSide(val room: Room, val door: WallElement)
+
+/** Two doors that are or can be one shared door. */
+data class DoorPair(val first: DoorSide, val second: DoorSide, val linked: Boolean)
 
 /**
  * One finger drag of a room. It follows the finger position without snapping and snaps only the

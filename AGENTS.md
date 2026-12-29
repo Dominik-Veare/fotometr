@@ -23,6 +23,7 @@ This app is used one-handed while walking around a room holding a phone. Treat t
 - **2D Canvas hit areas:** On the 2D room/apartment canvas, use generous touch hit-slop (at least **24–32 dp** screen radius around vertices, walls, and elements) so fingers can grab and snap accurately without frustration.
 - **AR legibility:** Use high-contrast pill badges (dark translucent scrim + crisp white text) for live wall measurements and instructions over the camera feed.
 - **Fast numeric input:** When editing dimensions manually, open a numeric keypad (`KeyboardType.Number`), select/clear easily, and show current units clearly (`m` / `cm` / `mm`). `ui/common/LengthField` is the only length input; it reads and checks values through `LengthInput` and `LengthLimits`.
+- **Large system font:** buttons grow (`heightIn`), choices wrap (`ChipFlow`), and labels in places of a fixed width shrink (`FitText`) – never cut a label off.
 - **Keep screens focused:** Avoid crowded toolbars. Use contextual bottom sheets for editing a selected wall, element, or export options.
 
 ## Icons & Motion
@@ -34,9 +35,9 @@ This app is used one-handed while walking around a room holding a phone. Treat t
 - `domain/model`: Immutable data models (`Apartment`, `Room`, `Wall`, `Point2D`, `WallElement`, `InteriorElement`, `ElementType`) in millimeters.
 - `domain/geometry`: Pure Kotlin math (polygon area, wall lengths, auto-orthogonalize ±5°, orthogonal wall-length edit propagation, room-to-room snapping, bounding boxes) — 100% unit-testable on JVM.
 - `domain/export`: Pure Kotlin `DxfExporter` (JVM unit-testable) + Android `PdfFloorPlanExporter`.
-- `data/local` & `data`: `FotometrDatabase` (`SQLiteOpenHelper` + JSON), `ApartmentRepository` (async IO + `StateFlow`).
+- `data/local` & `data`: `FotometrDatabase` (`SQLiteOpenHelper` + JSON), `ApartmentRepository` (async IO + `StateFlow`). It holds the only undo history: `undoStates` tells whether the last step edited the inside of one room, so the room editor offers it too, also after returning to it.
 - `ui/projects`: Apartment list & creation.
-- `ui/apartment`: Interactive 2D apartment canvas (pan/zoom/rotate/snap rooms, toggle dimensions, shared-door linking, export sheet).
+- `ui/apartment`: Interactive 2D apartment canvas (pan/zoom/rotate/snap rooms, toggle dimensions, shared doors offered in pairs by `ApartmentPlacement.doorPairs`, export sheet). Room names shrink or break to fit inside the walls and lengths give way to them (`LabelLayout`).
 - `ui/ar`: ARCore floor/ceiling/opening scanner with OpenGL ES renderer + step-by-step thumb controls. A corner behind furniture is computed from two points on each of its walls; the heights of windows and other elements are measured, not assumed.
 - `ui/room`: 2D room editor (templates for manual creation, tap wall to edit mm length, add/edit doors/windows/radiators/niches/pillars, drag/add/delete corners). `WallElementSheet` both adds and edits an element. `MeasurePanel` (Přeměřit) leads wall by wall for a laser meter; `RoomMeasuring` keeps measured walls and right angles.
 
