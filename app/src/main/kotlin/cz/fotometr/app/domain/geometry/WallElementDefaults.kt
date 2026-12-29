@@ -12,8 +12,10 @@ fun defaultSizeOf(type: WallElementType, ceilingHeightMm: Int): WallElementSize 
         WallElementType.RADIATOR -> WallElementSize(1000, 600, 150, 120)
         WallElementType.NICHE -> WallElementSize(1000, 2200, 0, 400)
         WallElementType.CUSTOM -> WallElementSize(600, 600, 1000, 100)
+        WallElementType.SOCKET, WallElementType.SWITCH, WallElementType.WATER, WallElementType.DRAIN, WallElementType.GAS ->
+            WallElementSize(Outlets.FRAME_MM, Outlets.FRAME_MM, Outlets.usualHeightsMm(type).first() - Outlets.FRAME_MM / 2, 0)
     }
-    return size.copy(heightMm = size.heightMm.coerceIn(100, (ceilingHeightMm - size.elevationMm).coerceAtLeast(100)))
+    return if (type.isOutlet) size else size.copy(heightMm = size.heightMm.coerceIn(100, (ceilingHeightMm - size.elevationMm).coerceAtLeast(100)))
 }
 
 /**

@@ -1,5 +1,6 @@
 package cz.fotometr.app.domain.export
 
+import cz.fotometr.app.domain.geometry.Outlets
 import cz.fotometr.app.domain.model.Apartment
 import cz.fotometr.app.domain.model.DoorSwing
 import cz.fotometr.app.domain.model.InteriorElement
@@ -305,6 +306,18 @@ class DxfExporterTest {
         val texts = dimensionTexts(DxfExporter.export(Apartment(name = "Byt", rooms = listOf(room)), DxfUnit.MILLIMETERS))
 
         assertEquals(listOf("4000", "1000", "1250", "1750", "3000", "4000", "3000"), texts)
+    }
+
+    @Test
+    fun `outlets are symbols on their own layer with count and height`() {
+        val sockets = Outlets.place(WallElementType.SOCKET, 0, 1000, 300, 2, wallLengthMm = 4000, ceilingHeightMm = 2650)
+        val dxf = DxfExporter.export(Apartment(name = "Byt", rooms = listOf(rectRoom(wallElements = listOf(sockets)))), DxfUnit.MILLIMETERS)
+
+        assertTrue(dxf.contains("0\nCIRCLE\n8\nOUTLETS\n"))
+        assertTrue(dxf.contains("\n1\n2x 300\n"))
+        // Outlets are not openings, the wall is dimensioned only as a whole.
+        assertEquals(listOf("4000", "3000", "4000", "3000"), dimensionTexts(dxf))
+        assertTrue(dxf.all { it.code < 128 })
     }
 
     private fun dimensionTexts(dxf: String): List<String> =

@@ -1,9 +1,12 @@
 package cz.fotometr.app.domain.backup
 
+import cz.fotometr.app.domain.geometry.Outlets
 import cz.fotometr.app.domain.geometry.RoomGeometry
 import cz.fotometr.app.domain.model.Apartment
+import cz.fotometr.app.domain.model.WallElementType
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.fail
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -38,6 +41,18 @@ class ProjectBackupCodecTest {
         val text = ProjectBackupCodec.encode(ProjectBackup(apartments = listOf(apartment)))
             .replaceFirst("{", "{\"somethingNew\":42,")
         assertEquals(listOf(apartment), ProjectBackupCodec.decode(text).apartments)
+    }
+
+    @Test
+    fun outletsSurviveAndElementsFromOlderVersionsCountAsOne() {
+        val double = Outlets.place(WallElementType.SOCKET, 0, 1000, 300, 2, wallLengthMm = 4000, ceilingHeightMm = 2600)
+        val withOutlet = apartment.copy(rooms = apartment.rooms.map { it.copy(wallElements = listOf(double)) })
+        val text = ProjectBackupCodec.encode(ProjectBackup(apartments = listOf(withOutlet)))
+        assertEquals(listOf(withOutlet), ProjectBackupCodec.decode(text).apartments)
+
+        val older = text.replace(Regex(",\\s*\"count\"\\s*:\\s*2"), "")
+        assertFalse(older.contains("\"count\""))
+        assertEquals(1, ProjectBackupCodec.decode(older).apartments.single().rooms.single().wallElements.single().count)
     }
 
     @Test

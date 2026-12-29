@@ -24,6 +24,7 @@ import com.google.ar.core.Session
 import com.google.ar.core.TrackingFailureReason
 import com.google.ar.core.TrackingState
 import com.google.ar.core.exceptions.CameraNotAvailableException
+import cz.fotometr.app.domain.geometry.Outlets
 import cz.fotometr.app.domain.geometry.RoomMeasuring
 import cz.fotometr.app.domain.model.Point2D
 import cz.fotometr.app.domain.model.WallElement
@@ -52,6 +53,9 @@ enum class ArScanMode {
 
 /** Cursor on a measured wall. */
 data class WallPoint(val wallIndex: Int, val offsetMm: Int, val wallLengthMm: Int, val heightMm: Int)
+
+/** Outline that follows the aim on a wall: what one press of the shutter would place there. */
+data class AimPreview(val widthMm: Int, val heightMm: Int, val standsOnFloor: Boolean)
 
 /** Result of capturing one of the four points that define a corner hidden behind furniture. */
 sealed interface HiddenCornerCapture {
@@ -184,6 +188,8 @@ class ArGlRenderer(
     /** Whether the cursor on a wall follows the aimed height instead of staying at the floor. */
     @Volatile
     private var measuresOpeningHeight = false
+    @Volatile
+    private var aimPreview: AimPreview? = null
     private var placedWallElements: List<WallElement> = emptyList()
     private var pendingOpeningFirstCornerWorld: FloatArray? = null
     /** Active wall-locked opening start: (wallIndex, offsetMeters along wall) */
@@ -340,6 +346,10 @@ class ArGlRenderer(
 
     fun setMeasuresOpeningHeight(enabled: Boolean) {
         measuresOpeningHeight = enabled
+    }
+
+    fun setAimPreview(preview: AimPreview?) {
+        aimPreview = preview
     }
 
     /** While on, the cursor moves freely and [captureHiddenCornerPoint] collects points. */
@@ -768,6 +778,7 @@ class ArGlRenderer(
                 openingFirstCorner = openingFirstSnapshot,
                 hiddenPoints = hiddenPointsSnapshot,
                 currentHit = hitWorldPos,
+                aimedWall = wallProj?.wallIndex,
                 floorY = floorY
             )
         } catch (e: CameraNotAvailableException) {
@@ -1179,6 +1190,8 @@ class ArGlRenderer(
         openingFirstCorner: FloatArray?,
         hiddenPoints: List<FloatArray>,
         currentHit: FloatArray?,
+        /** Wall under the aim while elements are being placed. */
+        aimedWall: Int?,
         floorY: Float?
     ) {
         GLES20.glDisable(GLES20.GL_DEPTH_TEST)
@@ -1304,15 +1317,23 @@ class ArGlRenderer(
                     WallElementType.WINDOW -> { r = 0.22f; g = 0.74f; bl = 0.97f }
                     WallElementType.RADIATOR -> { r = 0.96f; g = 0.62f; bl = 0.04f }
                     WallElementType.NICHE, WallElementType.CUSTOM -> { r = 0.66f; g = 0.33f; bl = 0.97f }
+                    else -> {
+                        val argb = Outlets.argb(elem.type)
+                        r = (argb shr 16 and 0xFF) / 255f
+                        g = (argb shr 8 and 0xFF) / 255f
+                        bl = (argb and 0xFF) / 255f
+                    }
                 }
 
                 // Thick floor highlight bar along the wall + 3D rectangular frame on the wall
-                GLES20.glLineWidth(12.0f)
-                drawLine(
-                    x0, baseFloorY + 0.015f, z0,
-                    x1, baseFloorY + 0.015f, z1,
-                    r, g, bl, 1.0f
-                )
+                if (!elem.type.isOutlet) {
+                    GLES20.glLineWidth(12.0f)
+                    drawLine(
+                        x0, baseFloorY + 0.015f, z0,
+                        x1, baseFloorY + 0.015f, z1,
+                        r, g, bl, 1.0f
+                    )
+                }
 
                 val frameLoop = smallVerts
                 frameLoop[0] = x0; frameLoop[1] = y0; frameLoop[2] = z0
@@ -1320,7 +1341,13 @@ class ArGlRenderer(
                 frameLoop[6] = x1; frameLoop[7] = y1; frameLoop[8] = z1
                 frameLoop[9] = x0; frameLoop[10] = y1; frameLoop[11] = z0
                 GLES20.glLineWidth(6.0f)
-                drawPrimitives(frameLoop, 12, GLES20.GL_LINE_LOOP, r, g, bl, 0.95f)
+                if (elem.type.isOutlet) {
+                    // A frame of a few centimetres is found again only when it is filled.
+                    drawPrimitives(frameLoop, 12, GLES20.GL_TRIANGLE_FAN, r, g, bl, 0.85f)
+                    drawPrimitives(frameLoop, 12, GLES20.GL_LINE_LOOP, 1.0f, 1.0f, 1.0f, 0.95f)
+                } else {
+                    drawPrimitives(frameLoop, 12, GLES20.GL_LINE_LOOP, r, g, bl, 0.95f)
+                }
             }
         }
 
@@ -1354,6 +1381,8 @@ class ArGlRenderer(
                     currentHit[0], currentHit[1] + 1.2f, currentHit[2],
                     1.0f, 0.65f, 0.0f, 0.9f
                 )
+            } else if (currentHit != null && aimPreview != null) {
+                aimPreview?.let { drawAimPreview(it, currentHit, aimedWall, corners, floorY) }
             } else if (currentHit != null) {
                 // Single sliding vertical guide on the wall before 1st point is tapped
                 val guideFrom = if (measuresOpeningHeight) floorY ?: currentHit[1] else currentHit[1]
@@ -1399,6 +1428,40 @@ class ArGlRenderer(
         }
 
         GLES20.glDisable(GLES20.GL_BLEND)
+    }
+
+    /** Outline of [preview] around [hit], kept whole on the aimed wall. */
+    private fun drawAimPreview(preview: AimPreview, hit: FloatArray, wallIndex: Int?, corners: List<FloatArray>, floorY: Float?) {
+        if (wallIndex == null || wallIndex !in corners.indices) return
+        val a = corners[wallIndex]
+        val b = corners[(wallIndex + 1) % corners.size]
+        val wallLength = hypot((b[0] - a[0]).toDouble(), (b[2] - a[2]).toDouble()).toFloat()
+        if (wallLength < 0.05f) return
+        val ux = (b[0] - a[0]) / wallLength
+        val uz = (b[2] - a[2]) / wallLength
+        val half = minOf(preview.widthMm / 2000f, wallLength / 2f)
+        val middle = ((hit[0] - a[0]) * ux + (hit[2] - a[2]) * uz).coerceIn(half, wallLength - half)
+        val floor = floorY ?: a[1]
+        val height = preview.heightMm / 1000f
+        val bottom = if (preview.standsOnFloor) floor else maxOf(floor, hit[1] - height / 2f)
+
+        val x0 = a[0] + ux * (middle - half)
+        val z0 = a[2] + uz * (middle - half)
+        val x1 = a[0] + ux * (middle + half)
+        val z1 = a[2] + uz * (middle + half)
+        val outline = smallVerts
+        outline[0] = x0; outline[1] = bottom; outline[2] = z0
+        outline[3] = x1; outline[4] = bottom; outline[5] = z1
+        outline[6] = x1; outline[7] = bottom + height; outline[8] = z1
+        outline[9] = x0; outline[10] = bottom + height; outline[11] = z0
+        drawPrimitives(outline, 12, GLES20.GL_TRIANGLE_FAN, 1.0f, 1.0f, 1.0f, 0.18f)
+        GLES20.glLineWidth(6.0f)
+        drawPrimitives(outline, 12, GLES20.GL_LINE_LOOP, 1.0f, 1.0f, 1.0f, 1.0f)
+        if (!preview.standsOnFloor) {
+            // Shows what the height is measured from
+            GLES20.glLineWidth(3.0f)
+            drawLine(hit[0], floor, hit[2], hit[0], bottom, hit[2], 1.0f, 1.0f, 1.0f, 0.6f)
+        }
     }
 
     /** Returns the growable polyline scratch array with room for at least [floatCount] floats. */

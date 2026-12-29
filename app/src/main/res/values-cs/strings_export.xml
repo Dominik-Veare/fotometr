@@ -38,6 +38,9 @@
     <string name="pdfdoc_column_offset">Od rohu</string>
     <string name="pdfdoc_column_sill">Parapet</string>
     <string name="pdfdoc_no_wall_elements">Žádné prvky na stěnách</string>
+    <string name="pdfdoc_outlets_in_wall_views">Zásuvky a vývody: viz pohledy na stěny</string>
+    <string name="pdfdoc_wall_views_subtitle">Pohledy na stěny</string>
+    <string name="pdfdoc_wall_views_note">Pohled zevnitř místnosti, vývody měřené na střed</string>
     <plurals name="pdfdoc_more_elements">
         <item quantity="one">… a %1$d další prvek (nevešel se na stránku)</item>
         <item quantity="few">… a další %1$d prvky (nevešly se na stránku)</item>

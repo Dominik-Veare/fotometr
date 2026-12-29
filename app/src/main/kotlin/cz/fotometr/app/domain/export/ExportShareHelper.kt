@@ -93,7 +93,8 @@ object ExportShareHelper {
         apartment: Apartment,
         paperSize: PdfPaperSize = PdfPaperSize.A4_LANDSCAPE,
         scaleOption: PdfScaleOption = PdfScaleOption.AUTO,
-        displayUnit: DisplayUnit = DisplayUnit.METERS
+        displayUnit: DisplayUnit = DisplayUnit.METERS,
+        wallViews: Boolean = true
     ) {
         val tempFile = buildExportFile(context, apartment.name, "pdf")
         val photoStore = RoomPhotoStore(context)
@@ -105,7 +106,8 @@ object ExportShareHelper {
                 scaleOption = scaleOption,
                 displayUnit = displayUnit,
                 photoLoader = { fileName -> photoStore.load(fileName, PDF_PHOTO_MAX_SIZE_PX) },
-                labels = pdfLabels(context)
+                labels = pdfLabels(context),
+                wallViews = wallViews
             )
             if (!tempFile.isFile || tempFile.length() == 0L) {
                 throw IOException(context.getString(R.string.pdfdoc_error_open_output))
@@ -162,6 +164,9 @@ object ExportShareHelper {
             columnSill = context.getString(R.string.pdfdoc_column_sill),
             noWallElements = context.getString(R.string.pdfdoc_no_wall_elements),
             moreElements = { count -> res.getQuantityString(R.plurals.pdfdoc_more_elements, count, count) },
+            outletsInWallViews = context.getString(R.string.pdfdoc_outlets_in_wall_views),
+            wallViewsSubtitle = context.getString(R.string.pdfdoc_wall_views_subtitle),
+            wallViewsNote = context.getString(R.string.pdfdoc_wall_views_note),
             pillarsTitle = context.getString(R.string.pdfdoc_pillars_title),
             columnName = context.getString(R.string.pdfdoc_column_name),
             columnShape = context.getString(R.string.pdfdoc_column_shape),

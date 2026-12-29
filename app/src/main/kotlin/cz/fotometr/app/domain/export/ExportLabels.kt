@@ -62,6 +62,10 @@ data class PdfLabels(
         if (it == 1) "… and 1 more element (did not fit on the page)"
         else "… and $it more elements (did not fit on the page)"
     },
+    /** Printed instead of listing outlets that are dimensioned in the wall views. */
+    val outletsInWallViews: String = "Sockets and outlets: see wall views",
+    val wallViewsSubtitle: String = "Wall views",
+    val wallViewsNote: String = "Seen from inside the room, outlets measured to their centre",
     val pillarsTitle: String = "Free-standing elements (pillars)",
     val columnName: String = "Name",
     val columnShape: String = "Shape",
@@ -77,6 +81,11 @@ data class PdfLabels(
             WallElementType.RADIATOR -> "Radiator"
             WallElementType.NICHE -> "Niche"
             WallElementType.CUSTOM -> "Other element"
+            WallElementType.SOCKET -> "Socket"
+            WallElementType.SWITCH -> "Switch"
+            WallElementType.WATER -> "Water"
+            WallElementType.DRAIN -> "Drain"
+            WallElementType.GAS -> "Gas"
         }
     },
     val pillarShapeName: (PillarShape) -> String = { shape ->

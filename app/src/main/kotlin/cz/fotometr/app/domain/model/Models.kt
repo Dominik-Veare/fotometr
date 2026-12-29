@@ -12,12 +12,20 @@ enum class DisplayUnit(val suffix: String) {
 }
 
 @Serializable
-enum class WallElementType {
+enum class WallElementType(
+    /** Connection of electricity, water or gas: a small frame placed by its centre. */
+    val isOutlet: Boolean = false
+) {
     DOOR,
     WINDOW,
     RADIATOR,
     NICHE,
-    CUSTOM
+    CUSTOM,
+    SOCKET(isOutlet = true),
+    SWITCH(isOutlet = true),
+    WATER(isOutlet = true),
+    DRAIN(isOutlet = true),
+    GAS(isOutlet = true)
 }
 
 @Serializable
@@ -68,8 +76,13 @@ data class WallElement(
     /** Swing direction when [type] == [WallElementType.DOOR]. */
     val doorSwing: DoorSwing = DoorSwing.INWARD_LEFT,
     /** Optional ID of a paired door in another room (shared door between two snapped rooms). */
-    val linkedElementId: String? = null
-)
+    val linkedElementId: String? = null,
+    /** Number of outlets side by side in one frame, see [WallElementType.isOutlet]. */
+    val count: Int = 1
+) {
+    val centerOffsetMm: Int get() = offsetFromStartMm + widthMm / 2
+    val centerHeightMm: Int get() = elevationMm + heightMm / 2
+}
 
 /**
  * Freestanding interior element inside a room (e.g. structural pillar/column).

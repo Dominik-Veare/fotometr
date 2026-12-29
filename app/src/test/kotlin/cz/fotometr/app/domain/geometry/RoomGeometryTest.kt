@@ -326,7 +326,7 @@ class RoomGeometryTest {
         assertEquals(200, e1.offsetFromStartMm)
         assertEquals(1100, e2.offsetFromStartMm)
         assertEquals(2000, e2.offsetFromStartMm + e2.widthMm)
-        assertFalse(RoomGeometry.hasWallElementOverlap(updated.wallElements, 0, e1.offsetFromStartMm, e1.widthMm, "e1"))
+        assertFalse(RoomGeometry.hasWallElementOverlap(updated.wallElements, e1))
     }
 
     @Test

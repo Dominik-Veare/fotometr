@@ -37,6 +37,9 @@
     <string name="pdfdoc_column_offset">Offset</string>
     <string name="pdfdoc_column_sill">Sill</string>
     <string name="pdfdoc_no_wall_elements">No wall elements</string>
+    <string name="pdfdoc_outlets_in_wall_views">Sockets and outlets: see wall views</string>
+    <string name="pdfdoc_wall_views_subtitle">Wall views</string>
+    <string name="pdfdoc_wall_views_note">Seen from inside the room, outlets measured to their centre</string>
     <plurals name="pdfdoc_more_elements">
         <item quantity="one">… and %1$d more element (did not fit on the page)</item>
         <item quantity="other">… and %1$d more elements (did not fit on the page)</item>

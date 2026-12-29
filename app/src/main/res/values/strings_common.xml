@@ -32,6 +32,13 @@
     <string name="element_radiator">Radiator</string>
     <string name="element_niche">Niche</string>
     <string name="element_custom">Other element</string>
+    <string name="element_socket">Socket</string>
+    <string name="element_switch">Switch</string>
+    <string name="element_water">Water</string>
+    <string name="element_drain">Drain</string>
+    <string name="element_gas">Gas</string>
+    <string name="elements_page_building">Elements</string>
+    <string name="elements_page_outlets">Outlets</string>
 
     <!-- Door swing -->
     <string name="door_swing_inward_left">Inward, left</string>

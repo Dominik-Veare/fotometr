@@ -83,33 +83,29 @@ data class VertexSnapResult(
 object RoomGeometry {
 
     private const val EPS = 1e-6
+    private val ONE_ABOVE_THE_OTHER = setOf(WallElementType.RADIATOR, WallElementType.WINDOW)
 
     fun distanceMm(a: Point2D, b: Point2D): Double =
         hypot(b.xMm - a.xMm, b.yMm - a.yMm)
 
     /**
-     * Returns `true` if a candidate element `[offsetMm, offsetMm + widthMm]` on [wallIndex]
-     * overlaps any existing element on the same wall (excluding [excludeElementId] if provided).
-     * A radiator under a window is not an overlap.
+     * Returns `true` if [candidate] takes the place of another of the [elements] on the same wall.
+     * A radiator under a window does not, and outlets may sit above each other, in a niche or
+     * behind a radiator, just not in a door or a window.
      */
-    fun hasWallElementOverlap(
-        elements: List<cz.fotometr.app.domain.model.WallElement>,
-        wallIndex: Int,
-        offsetMm: Int,
-        widthMm: Int,
-        excludeElementId: String? = null,
-        type: WallElementType? = null
-    ): Boolean {
-        val oneAboveTheOther = setOf(WallElementType.RADIATOR, WallElementType.WINDOW)
-        val startA = offsetMm
-        val endA = offsetMm + widthMm
-        return elements.any { other ->
-            if (other.wallIndex != wallIndex || other.id == excludeElementId) return@any false
-            if (type != null && setOf(type, other.type) == oneAboveTheOther) return@any false
-            val startB = other.offsetFromStartMm
-            val endB = other.offsetFromStartMm + other.widthMm
-            startA < endB && endA > startB
-        }
+    fun hasWallElementOverlap(elements: List<WallElement>, candidate: WallElement): Boolean = elements.any { other ->
+        other.id != candidate.id &&
+            other.wallIndex == candidate.wallIndex &&
+            candidate.offsetFromStartMm < other.offsetFromStartMm + other.widthMm &&
+            other.offsetFromStartMm < candidate.offsetFromStartMm + candidate.widthMm &&
+            excludeEachOther(candidate, other)
+    }
+
+    /** Whether two elements at the same distance from a corner would be in each other's way. */
+    private fun excludeEachOther(a: WallElement, b: WallElement): Boolean {
+        if (!a.type.isOutlet && !b.type.isOutlet) return setOf(a.type, b.type) != ONE_ABOVE_THE_OTHER
+        val sameKindOrOpening = listOf(a, b).all { it.type.isOutlet || it.type == WallElementType.DOOR || it.type == WallElementType.WINDOW }
+        return sameKindOrOpening && a.elevationMm < b.elevationMm + b.heightMm && b.elevationMm < a.elevationMm + a.heightMm
     }
 
     fun wallLengthMm(room: Room, wallIndex: Int): Double {
@@ -193,10 +189,15 @@ object RoomGeometry {
         val scaled = room.copy(
             vertices = room.vertices.map { Point2D(it.xMm * factor, it.yMm * factor) },
             wallElements = room.wallElements.map { elem ->
-                elem.copy(
-                    offsetFromStartMm = (elem.offsetFromStartMm * factor).roundToInt(),
-                    widthMm = max(1, (elem.widthMm * factor).roundToInt())
-                )
+                if (elem.type.isOutlet) {
+                    // The frame has a fixed size, only its centre moves.
+                    elem.copy(offsetFromStartMm = (elem.centerOffsetMm * factor).roundToInt() - elem.widthMm / 2)
+                } else {
+                    elem.copy(
+                        offsetFromStartMm = (elem.offsetFromStartMm * factor).roundToInt(),
+                        widthMm = max(1, (elem.widthMm * factor).roundToInt())
+                    )
+                }
             },
             interiorElements = room.interiorElements.map { elem ->
                 elem.copy(center = Point2D(elem.center.xMm * factor, elem.center.yMm * factor))
@@ -524,7 +525,7 @@ object RoomGeometry {
      * - Width is reduced to the wall length, offset is clamped into `[0, wallLength - width]`.
      * - Overlapping elements on one wall are pushed apart; if the wall is too short to hold
      *   all of them, the ones furthest along the wall are dropped. Radiators are fitted on their
-     *   own, because they usually hang under a window.
+     *   own, because they usually hang under a window. Outlets only move onto the wall.
      * A room that is already valid is returned unchanged (same instance).
      */
     fun fitWallElementsToWalls(room: Room): Room {
@@ -532,8 +533,16 @@ object RoomGeometry {
         if (room.wallElements.isEmpty()) return room
         if (n < 2) return room.copy(wallElements = emptyList())
 
-        val fitted = HashMap<String, cz.fotometr.app.domain.model.WallElement>()
-        for ((place, onWall) in room.wallElements.groupBy { it.wallIndex to (it.type == WallElementType.RADIATOR) }) {
+        val fitted = HashMap<String, WallElement>()
+        val (outlets, others) = room.wallElements.partition { it.type.isOutlet }
+        for (outlet in outlets) {
+            if (outlet.wallIndex !in 0 until n) continue
+            val lenMm = wallLengthMm(room, outlet.wallIndex).roundToInt()
+            if (lenMm < outlet.widthMm) continue
+            val offset = outlet.offsetFromStartMm.coerceIn(0, lenMm - outlet.widthMm)
+            fitted[outlet.id] = if (offset == outlet.offsetFromStartMm) outlet else outlet.copy(offsetFromStartMm = offset)
+        }
+        for ((place, onWall) in others.groupBy { it.wallIndex to (it.type == WallElementType.RADIATOR) }) {
             val wallIndex = place.first
             if (wallIndex !in 0 until n) continue
             val lenMm = wallLengthMm(room, wallIndex).roundToInt()

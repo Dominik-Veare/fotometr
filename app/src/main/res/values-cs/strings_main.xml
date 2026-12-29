@@ -78,7 +78,7 @@
     <string name="guide_page2_title">Uprav rozměry</string>
     <string name="guide_page2_bullet1">Ve 2D editoru klepni na stěnu a zadej její přesnou délku.</string>
     <string name="guide_page2_bullet2">Rohy posuneš tažením prstem.</string>
-    <string name="guide_page2_bullet3">Přidej dveře, okna, radiátory, niky a sloupy.</string>
+    <string name="guide_page2_bullet3">Přidej dveře, okna, radiátory, zásuvky, vodu nebo plyn.</string>
     <string name="guide_page3_title">Slož byt a exportuj</string>
     <string name="guide_page3_bullet1">Přetáhni místnosti vedle sebe – dveře se k sobě samy přichytí.</string>
     <string name="guide_page3_bullet2">Hotový půdorys vyexportuj do PDF nebo DXF.</string>

@@ -59,6 +59,8 @@
     <string name="room_add_element">Přidat prvek</string>
     <string name="room_element_summary">Šířka %1$s × Výška %2$s • Od rohu %3$s</string>
     <string name="room_element_summary_sill">%1$s • Parapet %2$s</string>
+    <string name="room_outlet_summary">Výška %1$s • Od rohu ← %2$s | %3$s →</string>
+    <string name="room_outlet_height">Výška středu</string>
 
     <!-- Add wall element form -->
     <string name="room_door_width_cm">Šířka dveří (cm)</string>

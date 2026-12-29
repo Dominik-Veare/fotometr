@@ -1,6 +1,8 @@
 package cz.fotometr.app.domain.export
 
 import cz.fotometr.app.domain.model.Apartment
+import cz.fotometr.app.domain.geometry.OutletGlyph
+import cz.fotometr.app.domain.geometry.Outlets
 import cz.fotometr.app.domain.geometry.RoomGeometry
 import cz.fotometr.app.domain.geometry.WallOpenings
 import cz.fotometr.app.domain.model.DoorSwing
@@ -37,10 +39,13 @@ object DxfExporter {
     const val LAYER_DOORS = "DOORS"
     const val LAYER_WINDOWS = "WINDOWS"
     const val LAYER_ELEMENTS = "ELEMENTS"
+    const val LAYER_OUTLETS = "OUTLETS"
     const val LAYER_DIMENSIONS = "DIMENSIONS"
     const val LAYER_TEXT = "TEXT"
 
     private const val CHAIN_TEXT_HEIGHT_MM = 90.0
+    private const val OUTLET_RADIUS_MM = 60.0
+    private const val OUTLET_SPACING_MM = 150.0
 
     private data class LayerDef(val name: String, val colorIndex: Int)
 
@@ -49,6 +54,7 @@ object DxfExporter {
         LayerDef(LAYER_DOORS, 3),       // Green
         LayerDef(LAYER_WINDOWS, 5),     // Blue
         LayerDef(LAYER_ELEMENTS, 6),    // Magenta
+        LayerDef(LAYER_OUTLETS, 4),     // Cyan
         LayerDef(LAYER_DIMENSIONS, 1),  // Red
         LayerDef(LAYER_TEXT, 2)         // Yellow
     )
@@ -161,6 +167,14 @@ object DxfExporter {
                     outY = outY,
                     thickness = thickness
                 )
+            }
+
+            val outletRows = Outlets.symbolRows(elementsOnWall, OUTLET_SPACING_MM)
+            for (outlet in elementsOnWall) {
+                val row = outletRows[outlet.id] ?: continue
+                val along = outlet.centerOffsetMm.toDouble().coerceIn(0.0, len)
+                val distance = OUTLET_RADIUS_MM + 20.0 + row * OUTLET_SPACING_MM
+                emitOutlet(w, outlet, a.xMm + tx * along + inX * distance, a.yMm + ty * along + inY * distance, unit)
             }
 
             // Wall length, and closer to the wall a row with corner to opening, opening, gap, … to the corner
@@ -351,7 +365,37 @@ object DxfExporter {
                 val depth = (if (elem.depthMm > 0) elem.depthMm else 100).toDouble()
                 emitRectOnWall(w, LAYER_ELEMENTS, sx, sy, ex, ey, inX, inY, depth)
             }
+
+            // Symbols of a fixed size, see emitOutlet
+            else -> Unit
         }
+    }
+
+    /** Symbol with the number of outlets and the height of their centre above the floor. */
+    private fun emitOutlet(w: DxfWriter, outlet: WallElement, x: Double, y: Double, unit: DxfUnit) {
+        w.circle(LAYER_OUTLETS, x, y, OUTLET_RADIUS_MM)
+        val glyph = OutletGlyph.of(outlet.type)
+        for (line in glyph.lines) {
+            for (i in 0 until line.size - 2 step 2) {
+                w.line(
+                    LAYER_OUTLETS,
+                    x + line[i] * OUTLET_RADIUS_MM, y + line[i + 1] * OUTLET_RADIUS_MM,
+                    x + line[i + 2] * OUTLET_RADIUS_MM, y + line[i + 3] * OUTLET_RADIUS_MM
+                )
+            }
+        }
+        for (dot in glyph.dots) {
+            w.circle(LAYER_OUTLETS, x + dot[0] * OUTLET_RADIUS_MM, y + dot[1] * OUTLET_RADIUS_MM, dot[2] * OUTLET_RADIUS_MM)
+        }
+        val height = dimensionLabel(outlet.centerHeightMm.toDouble(), unit)
+        w.centeredText(
+            layer = LAYER_OUTLETS,
+            xMm = x,
+            yMm = y - OUTLET_RADIUS_MM - 30.0,
+            heightMm = 45.0,
+            rotationDeg = 0.0,
+            text = if (outlet.count > 1) "${outlet.count}x $height" else height
+        )
     }
 
     private fun emitRectOnWall(

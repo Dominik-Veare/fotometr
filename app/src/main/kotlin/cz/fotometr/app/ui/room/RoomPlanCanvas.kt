@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cz.fotometr.app.domain.geometry.LabelBox
 import cz.fotometr.app.domain.geometry.LabelLayout
+import cz.fotometr.app.domain.geometry.Outlets
 import cz.fotometr.app.domain.geometry.RoomGeometry
 import cz.fotometr.app.domain.geometry.RoomMeasuring
 import cz.fotometr.app.domain.geometry.VertexSnapResult
@@ -47,12 +48,14 @@ import cz.fotometr.app.ui.common.PlanFit
 import cz.fotometr.app.ui.common.PlanTransform
 import cz.fotometr.app.ui.common.PlanView
 import cz.fotometr.app.ui.common.detectPlanGestures
+import cz.fotometr.app.ui.common.drawOutletSymbol
 import cz.fotometr.app.ui.common.pointToSegmentDistance
 import cz.fotometr.app.ui.common.rememberReduceMotion
 import cz.fotometr.app.ui.theme.CanvasBackdropColors
 import cz.fotometr.app.ui.theme.CanvasBackdropTheme
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
@@ -93,6 +96,8 @@ private val DIMENSION_DISTANCE = 28.dp
 private val PILL_HEIGHT = 26.dp
 private val SMALL_PILL_HEIGHT = 24.dp
 private val PILL_PADDING = 16.dp
+private val OUTLET_RADIUS = 9.dp
+private val OUTLET_SPACING = 23.dp
 
 private val DoorColor = Color(0xFF059669)
 private val DiagonalColor = Color(0xFFC2185B)
@@ -151,6 +156,7 @@ fun RoomPlanCanvas(
     val cache = remember { RoomDrawCache() }
     val dimensionPaint = remember { labelPaint() }
     val smallPaint = remember { labelPaint() }
+    val outletPaint = remember { labelPaint() }
     val outerWallPath = remember { Path() }
     val floorPath = remember { Path() }
     val scratchPath = remember { Path() }
@@ -172,13 +178,13 @@ fun RoomPlanCanvas(
                         val hit = cache.pillAt(position, 0f, PILL_HEIGHT.toPx() / 2f)?.let(RoomHit::Dimension)
                             ?: openingAt(current, transform, position)?.let(RoomHit::Element)
                             ?: cache.pillAt(position, 46.dp.toPx(), 24.dp.toPx())?.let(RoomHit::Dimension)
-                            ?: hitTest(current, transform, position, hitRadius)
+                            ?: hitTest(current, transform, position, hitRadius, this, cache)
                         if (hit != null) latestOnHit(hit)
                     },
                     onDragStart = { position ->
                         val current = latestRoom
                         val hit = if (latestEditable) {
-                            hitTest(current, transformOf(current, state.view, size, this), position, hitRadius)
+                            hitTest(current, transformOf(current, state.view, size, this), position, hitRadius, this, cache)
                         } else {
                             null
                         }
@@ -278,6 +284,16 @@ fun RoomPlanCanvas(
             )
         }
 
+        // Outlets keep one size on the screen, so that they can be read and tapped at any zoom
+        cache.ensureOutletRows(OUTLET_SPACING.toPx() / transform.scale)
+        for (i in 0 until n) {
+            cache.elementsByWall[i].forEach { elem ->
+                if (!elem.type.isOutlet) return@forEach
+                val center = outletCenter(shown, elem, cache.normals[i], cache.outletRows[elem.id] ?: 0, transform) ?: return@forEach
+                drawOutletSymbol(elem.type, center, OUTLET_RADIUS.toPx(), elem.count, outletPaint)
+            }
+        }
+
         // 4. Freestanding pillars, turned both by their own rotation and by the rotation of the view
         shown.interiorElements.forEach { drawPillar(it, transform, smallPaint, scratchPath) }
 
@@ -368,7 +384,21 @@ private fun openingAt(room: Room, transform: PlanTransform, position: Offset): W
     pointToSegmentDistance(position, middle(a), middle(b)) <= half * transform.scale
 }
 
-private fun hitTest(room: Room, transform: PlanTransform, position: Offset, radius: Float): RoomHit? {
+/** Place of the symbol of an outlet: inside the room, further from the wall when another one is in the way. */
+private fun Density.outletCenter(room: Room, elem: WallElement, normal: Point2D, row: Int, transform: PlanTransform): Offset? {
+    val (a, b) = elementEnds(room, elem) ?: return null
+    val onWall = (transform.worldToScreen(a) + transform.worldToScreen(b)) / 2f
+    return onWall - transform.worldDirToScreen(normal.xMm, normal.yMm) * (OUTLET_SPACING.toPx() * (row + 0.6f))
+}
+
+private fun hitTest(
+    room: Room,
+    transform: PlanTransform,
+    position: Offset,
+    radius: Float,
+    density: Density,
+    cache: RoomDrawCache
+): RoomHit? {
     room.interiorElements.firstOrNull {
         val reach = max(radius, it.widthMm / 2f * transform.scale)
         (transform.worldToScreen(it.center) - position).getDistance() <= reach
@@ -380,6 +410,11 @@ private fun hitTest(room: Room, transform: PlanTransform, position: Offset, radi
     val wall = nearest(corners.mapIndexed { i, c -> i to pointToSegmentDistance(position, c, corners[(i + 1) % corners.size]) })
     val element = nearest(
         room.wallElements.mapNotNull { elem ->
+            if (elem.type.isOutlet) {
+                val normal = RoomGeometry.outwardNormal(room.vertices, elem.wallIndex)
+                val center = density.outletCenter(room, elem, normal, cache.outletRows[elem.id] ?: 0, transform)
+                return@mapNotNull center?.let { elem to (it - position).getDistance() }
+            }
             elementEnds(room, elem)?.let { (a, b) ->
                 elem to pointToSegmentDistance(position, transform.worldToScreen(a), transform.worldToScreen(b))
             }
@@ -416,13 +451,11 @@ private fun dragBy(drag: PlanDrag, by: Point2D, snapEnabled: Boolean): PlanDrag 
             val raw = drag.rawPoint.xMm + along
             val offset = raw.coerceIn(0.0, max(0.0, length - elem.widthMm)).roundToInt()
             // Waits in front of another element until the finger gets past it
-            val blocked = RoomGeometry.hasWallElementOverlap(
-                room.wallElements, elem.wallIndex, offset, elem.widthMm, excludeElementId = elem.id, type = elem.type
-            )
-            val elements = if (blocked) {
+            val moved = room.wallElements.firstOrNull { it.id == elem.id }?.copy(offsetFromStartMm = offset) ?: return drag
+            val elements = if (RoomGeometry.hasWallElementOverlap(room.wallElements, moved)) {
                 room.wallElements
             } else {
-                room.wallElements.map { if (it.id == elem.id) it.copy(offsetFromStartMm = offset) else it }
+                room.wallElements.map { if (it.id == elem.id) moved else it }
             }
             drag.copy(room = room.copy(wallElements = elements), rawPoint = Point2D(raw, 0.0))
         }
@@ -517,6 +550,8 @@ private fun DrawScope.drawWallElement(
             drawPath(path, color = Color(0xFF7C3AED), style = Stroke(width = 4f))
         }
         WallElementType.CUSTOM -> drawLine(Color(0xFF9333EA), middle1, middle2, strokeWidth = 8f)
+        // Drawn above everything else as symbols of a fixed size
+        else -> Unit
     }
 }
 
@@ -592,7 +627,12 @@ private fun DrawScope.drawElementDistances(room: Room, elem: WallElement, transf
     val b = transform.worldToScreen(room.vertices[(elem.wallIndex + 1) % room.vertices.size])
     val normal = RoomGeometry.outwardNormal(room.vertices, elem.wallIndex)
     val rest = RoomGeometry.wallLengthMm(room, elem.wallIndex) - elem.offsetFromStartMm - elem.widthMm
-    val parts = listOf(elem.offsetFromStartMm.toDouble(), elem.widthMm.toDouble(), max(0.0, rest))
+    val parts = if (elem.type.isOutlet) {
+        // Outlets are measured to their centre.
+        listOf(elem.centerOffsetMm.toDouble(), max(0.0, rest + elem.widthMm / 2.0))
+    } else {
+        listOf(elem.offsetFromStartMm.toDouble(), elem.widthMm.toDouble(), max(0.0, rest))
+    }
     // Read from left to right on the screen, whichever way the wall runs
     val ordered = if (a.x <= b.x) parts else parts.reversed()
     drawPill(
@@ -659,6 +699,12 @@ private class RoomDrawCache {
     var diagonalLabels: List<String> = emptyList()
         private set
 
+    private var outletSpacingMm = 0.0
+
+    /** Row of the symbol of every outlet, see [Outlets.symbolRows]. */
+    var outletRows: Map<String, Int> = emptyMap()
+        private set
+
     /** Place of the length of every wall, null for a wall without length. */
     var pills: List<LabelBox?> = emptyList()
         private set
@@ -681,9 +727,18 @@ private class RoomDrawCache {
             emptyList()
         }
         room = target
+        outletSpacingMm = 0.0
         unit = displayUnit
         this.numbered = numbered
         pillTransform = null
+    }
+
+    /** [spacingMm] changes with every step of a pinch, so it is rounded up to whole 5 cm. */
+    fun ensureOutletRows(spacingMm: Float) {
+        val rounded = ceil(spacingMm / 50.0) * 50.0
+        if (rounded == outletSpacingMm) return
+        outletSpacingMm = rounded
+        outletRows = elementsByWall.fold(emptyMap()) { rows, onWall -> rows + Outlets.symbolRows(onWall, rounded) }
     }
 
     /** The length of [priorityWall] and of long walls keeps its place, the others give way to them. */

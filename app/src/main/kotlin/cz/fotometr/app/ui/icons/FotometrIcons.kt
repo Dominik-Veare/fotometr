@@ -58,7 +58,15 @@ object FotometrIcons {
     val Window: ImageVector by icon(FotometrIconData.window)
     val Radiator: ImageVector by icon(FotometrIconData.radiator)
     val Niche: ImageVector by icon(FotometrIconData.niche)
+    val OtherElement: ImageVector by icon(FotometrIconData.otherElement)
     val Pillar: ImageVector by icon(FotometrIconData.pillar)
+
+    // Outlets
+    val Socket: ImageVector by icon(FotometrIconData.socket)
+    val Switch: ImageVector by icon(FotometrIconData.switch)
+    val Water: ImageVector by icon(FotometrIconData.water)
+    val Drain: ImageVector by icon(FotometrIconData.drain)
+    val Gas: ImageVector by icon(FotometrIconData.gas)
 
     // Canvas tools
     val Rotate90: ImageVector by icon(FotometrIconData.rotate90)

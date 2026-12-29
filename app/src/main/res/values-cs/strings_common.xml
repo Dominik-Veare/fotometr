@@ -29,6 +29,13 @@
     <string name="element_radiator">Radiátor</string>
     <string name="element_niche">Výklenek</string>
     <string name="element_custom">Jiný prvek</string>
+    <string name="element_socket">Zásuvka</string>
+    <string name="element_switch">Vypínač</string>
+    <string name="element_water">Voda</string>
+    <string name="element_drain">Odpad</string>
+    <string name="element_gas">Plyn</string>
+    <string name="elements_page_building">Prvky</string>
+    <string name="elements_page_outlets">Vývody</string>
 
     <string name="door_swing_inward_left">Dovnitř vlevo</string>
     <string name="door_swing_inward_right">Dovnitř vpravo</string>

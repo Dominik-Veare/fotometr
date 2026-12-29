@@ -32,7 +32,7 @@ class WallOpeningsTest {
     @Test
     fun radiatorFitsUnderAWindowButNotBehindADoor() {
         fun overlaps(type: WallElementType, offset: Int) =
-            RoomGeometry.hasWallElementOverlap(room.wallElements.dropLast(1), 0, offset, 1000, type = type)
+            RoomGeometry.hasWallElementOverlap(room.wallElements.dropLast(1), element(type, offset, 1000))
         assertFalse(overlaps(WallElementType.RADIATOR, 2100))
         assertTrue(overlaps(WallElementType.RADIATOR, 500))
         assertTrue(overlaps(WallElementType.NICHE, 2100))

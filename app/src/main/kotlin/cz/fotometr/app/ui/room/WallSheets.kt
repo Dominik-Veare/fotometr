@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -43,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cz.fotometr.app.R
 import cz.fotometr.app.domain.geometry.LengthLimits
+import cz.fotometr.app.domain.geometry.Outlets
 import cz.fotometr.app.domain.geometry.RoomGeometry
 import cz.fotometr.app.domain.geometry.defaultSizeOf
 import cz.fotometr.app.domain.model.DisplayUnit
@@ -53,7 +55,9 @@ import cz.fotometr.app.domain.model.WallElementType
 import cz.fotometr.app.ui.common.ChipFlow
 import cz.fotometr.app.ui.common.ChipRow
 import cz.fotometr.app.ui.common.EditSheet
+import cz.fotometr.app.ui.common.ElementTypePicker
 import cz.fotometr.app.ui.common.LengthField
+import cz.fotometr.app.ui.common.icon
 import cz.fotometr.app.ui.common.labelRes
 import cz.fotometr.app.ui.icons.FotometrIcons
 import kotlin.math.roundToInt
@@ -279,12 +283,18 @@ private fun WallElementRow(
     onDelete: () -> Unit
 ) {
     fun length(mm: Int) = RoomGeometry.formatLength(mm.toDouble(), displayUnit)
-    val summary = stringResource(
-        R.string.room_element_summary,
-        length(element.widthMm),
-        length(element.heightMm),
-        "← ${length(fromLeftMm)} | ${length(fromRightMm)} →"
-    )
+    val summary = if (element.type.isOutlet) {
+        val half = element.widthMm / 2
+        stringResource(R.string.room_outlet_summary, length(element.centerHeightMm), length(fromLeftMm + half), length(fromRightMm + half))
+    } else {
+        stringResource(
+            R.string.room_element_summary,
+            length(element.widthMm),
+            length(element.heightMm),
+            "← ${length(fromLeftMm)} | ${length(fromRightMm)} →"
+        )
+    }
+    val name = element.label.ifBlank { stringResource(element.type.labelRes()) }
     Surface(
         onClick = onEdit,
         tonalElevation = 2.dp,
@@ -295,13 +305,20 @@ private fun WallElementRow(
             modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Icon(
+                element.type.icon(),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(24.dp)
+            )
+            Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = element.label.ifBlank { stringResource(element.type.labelRes()) },
+                    text = if (element.count > 1) "$name ${element.count}×" else name,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = if (element.elevationMm > 0) {
+                    text = if (element.elevationMm > 0 && !element.type.isOutlet) {
                         stringResource(R.string.room_element_summary_sill, summary, length(element.elevationMm))
                     } else {
                         summary
@@ -325,7 +342,7 @@ private fun WallElementRow(
 /**
  * Adds an element to a wall ([existing] is null) or edits all values of an existing one.
  * A new door is placed to the left or right of a point measured on the wall, everything else by
- * the distance of its nearer edge from either corner.
+ * the distance of its nearer edge from either corner, an outlet by its centre.
  */
 @Composable
 fun WallElementSheet(
@@ -341,7 +358,7 @@ fun WallElementSheet(
     val wallMm = RoomGeometry.wallLengthMm(room, wallIndex).roundToInt()
     // Seen from inside the room, walls of a clockwise outline run from left to right.
     val startIsLeft = RoomGeometry.isClockwise(room.vertices)
-    val initial = remember(existing?.id) { existing ?: newElement(WallElementType.DOOR, wallIndex, room.ceilingHeightMm) }
+    val initial = remember(existing?.id) { existing ?: newElement(nextType(room), wallIndex, room) }
 
     var type by remember(initial.id) { mutableStateOf(initial.type) }
     var label by remember(initial.id) { mutableStateOf(initial.label) }
@@ -350,32 +367,35 @@ fun WallElementSheet(
     var elevationMm by remember(initial.id) { mutableStateOf<Int?>(initial.elevationMm) }
     var depthMm by remember(initial.id) { mutableStateOf<Int?>(initial.depthMm) }
     var leftMm by remember(initial.id) {
-        mutableStateOf<Int?>(if (existing == null) NEW_ELEMENT_DISTANCE_MM.coerceAtMost(wallMm) else RoomGeometry.leftDistanceMm(room, existing))
+        mutableStateOf<Int?>(if (existing == null) NEW_ELEMENT_DISTANCE_MM.coerceAtMost(wallMm) else leftValueOf(room, existing))
     }
     var swing by remember(initial.id) { mutableStateOf(initial.doorSwing) }
+    var count by remember(initial.id) { mutableIntStateOf(initial.count) }
 
+    val outlet = type.isOutlet
     val placedByPoint = existing == null && type == WallElementType.DOOR
-    val maxLeftMm = if (placedByPoint) wallMm else (wallMm - (widthMm ?: 0)).coerceAtLeast(0)
+    val maxLeftMm = if (placedByPoint || outlet) wallMm else (wallMm - (widthMm ?: 0)).coerceAtLeast(0)
     val leftRange = 0..maxLeftMm
     val widthRange = LengthLimits.ELEMENT_WIDTH.first..wallMm.coerceIn(LengthLimits.ELEMENT_WIDTH)
     val hasLabel = type == WallElementType.CUSTOM || initial.label.isNotBlank()
-    val hasElevation = type != WallElementType.DOOR
+    val hasElevation = type != WallElementType.DOOR && !outlet
     val hasDepth = type == WallElementType.RADIATOR || type == WallElementType.NICHE || type == WallElementType.CUSTOM
-    var overlaps by remember(type, widthMm, leftMm) { mutableStateOf(false) }
+    var overlaps by remember(type, widthMm, leftMm, elevationMm) { mutableStateOf(false) }
 
     /** The element with its left edge [left] mm from the left corner, or null while a value is unusable. */
     fun elementAt(left: Int): WallElement? {
         val width = widthMm ?: return null
-        val fitted = left.coerceIn(0, (wallMm - width).coerceAtLeast(0))
+        val fitted = (if (outlet) left - width / 2 else left).coerceIn(0, (wallMm - width).coerceAtLeast(0))
         return initial.copy(
             type = type,
             label = if (hasLabel) label.trim() else "",
             offsetFromStartMm = if (startIsLeft) fitted else (wallMm - fitted - width).coerceAtLeast(0),
             widthMm = width,
             heightMm = heightMm ?: return null,
-            elevationMm = if (hasElevation) elevationMm ?: return null else 0,
+            elevationMm = if (hasElevation || outlet) elevationMm ?: return null else 0,
             depthMm = if (hasDepth) depthMm ?: return null else 0,
-            doorSwing = swing
+            doorSwing = swing,
+            count = if (outlet) count else 1
         )
     }
 
@@ -384,26 +404,28 @@ fun WallElementSheet(
 
     fun save(element: WallElement?) {
         if (element == null) return
-        overlaps = RoomGeometry.hasWallElementOverlap(
-            room.wallElements, wallIndex, element.offsetFromStartMm, element.widthMm, excludeElementId = element.id, type = element.type
-        )
+        overlaps = RoomGeometry.hasWallElementOverlap(room.wallElements, element)
         if (!overlaps) onSave(element)
     }
 
     fun changeWidth(mm: Int?) {
         widthMm = mm
-        if (mm != null && !placedByPoint) leftMm = leftMm?.coerceIn(0, (wallMm - mm).coerceAtLeast(0))
+        if (mm != null && !placedByPoint && !outlet) leftMm = leftMm?.coerceIn(0, (wallMm - mm).coerceAtLeast(0))
     }
 
     fun changeType(newType: WallElementType) {
         if (newType == type) return
-        val size = defaultSizeOf(newType, room.ceilingHeightMm)
+        val size = newElement(newType, wallIndex, room)
+        val sameSizing = newType.isOutlet == type.isOutlet
         type = newType
         heightMm = size.heightMm
         elevationMm = size.elevationMm
         depthMm = size.depthMm
-        // A measured width stays, only the kind was wrong.
-        if (existing == null) {
+        if (newType.isOutlet) {
+            count = count.coerceAtMost(Outlets.maxCount(newType))
+            widthMm = Outlets.widthMm(count)
+        } else if (existing == null || !sameSizing) {
+            // Otherwise a measured width stays, only the kind was wrong.
             val width = size.widthMm.coerceIn(widthRange)
             widthMm = width
             if (newType != WallElementType.DOOR) leftMm = leftMm?.coerceIn(0, (wallMm - width).coerceAtLeast(0))
@@ -473,16 +495,7 @@ fun WallElementSheet(
             }
         }
     ) {
-        ChipRow {
-            WallElementType.entries.forEach { t ->
-                FilterChip(
-                    selected = type == t,
-                    onClick = { changeType(t) },
-                    label = { Text(stringResource(t.labelRes())) },
-                    modifier = Modifier.height(48.dp)
-                )
-            }
-        }
+        ElementTypePicker(selected = type, onSelect = ::changeType)
         if (hasLabel) {
             OutlinedTextField(
                 value = label,
@@ -517,7 +530,21 @@ fun WallElementSheet(
                 }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (outlet) {
+            OutletFields(
+                type = type,
+                count = count,
+                centerHeightMm = elevationMm?.let { it + Outlets.FRAME_MM / 2 },
+                heightsMm = remember(type) { Outlets.heightsMm(type, room.wallElements) },
+                displayUnit = displayUnit,
+                onCount = {
+                    count = it
+                    widthMm = Outlets.widthMm(it)
+                },
+                onCenterHeight = { elevationMm = it?.minus(Outlets.FRAME_MM / 2) }
+            )
+        }
+        if (!outlet) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             LengthField(
                 label = stringResource(R.string.room_width),
                 valueMm = widthMm,
@@ -649,15 +676,69 @@ private fun DoorSwingChips(swing: DoorSwing, startIsLeft: Boolean, onChange: (Do
     }
 }
 
-private fun newElement(type: WallElementType, wallIndex: Int, ceilingHeightMm: Int): WallElement {
-    val size = defaultSizeOf(type, ceilingHeightMm)
+/** Number of outlets in the frame and the height of its centre. */
+@Composable
+private fun OutletFields(
+    type: WallElementType,
+    count: Int,
+    centerHeightMm: Int?,
+    heightsMm: List<Int>,
+    displayUnit: DisplayUnit,
+    onCount: (Int) -> Unit,
+    onCenterHeight: (Int?) -> Unit
+) {
+    if (Outlets.maxCount(type) > 1) {
+        ChipFlow {
+            (1..Outlets.maxCount(type)).forEach { number ->
+                FilterChip(
+                    selected = count == number,
+                    onClick = { onCount(number) },
+                    label = { Text("$number×") },
+                    modifier = Modifier.height(48.dp)
+                )
+            }
+        }
+    }
+    LengthField(
+        label = stringResource(R.string.room_outlet_height),
+        valueMm = centerHeightMm,
+        onValueChange = onCenterHeight,
+        unit = displayUnit,
+        allowedMm = LengthLimits.OUTLET_HEIGHT,
+        modifier = Modifier.fillMaxWidth()
+    )
+    if (heightsMm.size > 1) {
+        ChipFlow {
+            heightsMm.forEach { mm ->
+                FilterChip(
+                    selected = centerHeightMm == mm,
+                    onClick = { onCenterHeight(mm) },
+                    label = { Text(RoomGeometry.formatLength(mm.toDouble(), displayUnit)) },
+                    modifier = Modifier.height(48.dp)
+                )
+            }
+        }
+    }
+}
+
+/** Outlets are entered one after another, so the next element starts as the same kind. */
+private fun nextType(room: Room): WallElementType =
+    room.wallElements.lastOrNull()?.type?.takeIf { it.isOutlet } ?: WallElementType.DOOR
+
+/** Distance from the left corner the way it is entered: to the edge, for outlets to the centre. */
+private fun leftValueOf(room: Room, element: WallElement): Int =
+    RoomGeometry.leftDistanceMm(room, element) + if (element.type.isOutlet) element.widthMm / 2 else 0
+
+private fun newElement(type: WallElementType, wallIndex: Int, room: Room): WallElement {
+    val size = defaultSizeOf(type, room.ceilingHeightMm)
+    val outletHeight = if (type.isOutlet) Outlets.heightsMm(type, room.wallElements).first() else 0
     return WallElement(
         wallIndex = wallIndex,
         type = type,
         offsetFromStartMm = 0,
         widthMm = size.widthMm,
         heightMm = size.heightMm,
-        elevationMm = size.elevationMm,
+        elevationMm = if (type.isOutlet) outletHeight - size.heightMm / 2 else size.elevationMm,
         depthMm = size.depthMm
     )
 }

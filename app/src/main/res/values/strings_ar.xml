@@ -1,141 +1,103 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- AR scanner: steps -->
-    <string name="ar_step_pill">Step %1$d/4 • %2$s</string>
-    <string name="ar_step_floor_corners">Floor corners</string>
-    <string name="ar_step_ceiling_height">Ceiling height</string>
-    <string name="ar_step_openings">Openings &amp; elements</string>
-    <string name="ar_save_room">Save room</string>
+    <string name="ar_step_floor_corners">Corners</string>
+    <string name="ar_step_ceiling_height">Ceiling</string>
+    <string name="ar_step_openings">Wall elements</string>
+    <string name="ar_step_save">Done</string>
+    <string name="ar_step_position">Step %1$d of %2$d</string>
 
     <!-- AR scanner: camera permission and availability -->
-    <string name="ar_permission_denied_title">Camera access denied</string>
-    <string name="ar_permission_required_title">Camera access required</string>
-    <string name="ar_permission_message">Fotometr needs camera access to measure a room in AR. You can grant the permission or switch to manual 2D entry.</string>
-    <string name="ar_permission_blocked">Camera access is turned off for Fotometr. Allow it in the phone settings under Permissions, or enter the room manually.</string>
+    <string name="ar_permission_denied_title">Camera not allowed</string>
+    <string name="ar_permission_required_title">Allow the camera</string>
+    <string name="ar_permission_message">A room cannot be measured in AR without the camera.</string>
+    <string name="ar_permission_blocked">Allow it in the phone settings under Permissions.</string>
+    <string name="ar_unavailable_not_supported">This phone does not support AR.</string>
+    <string name="ar_unavailable_no_activity">The camera could not be started.</string>
+    <string name="ar_unavailable_install_declined">Google Play Services for AR is missing, the installation was cancelled.</string>
+    <string name="ar_unavailable_not_installed">Google Play Services for AR is missing.</string>
+    <string name="ar_unavailable_apk_too_old">Update Google Play Services for AR.</string>
+    <string name="ar_unavailable_sdk_too_old">Update Fotometr, this version can no longer start AR on the phone.</string>
+    <string name="ar_unavailable_not_compatible">This phone does not support AR.</string>
+    <string name="ar_unavailable_start_failed">The camera could not be started (%1$s).</string>
+    <string name="ar_initializing">Starting camera…</string>
+    <string name="ar_switch_to_manual">Enter dimensions manually</string>
+    <string name="ar_manual_entry">Enter dimensions manually</string>
     <string name="ar_unavailable_title">AR measuring unavailable</string>
-    <string name="ar_unavailable_not_supported">This device does not support Google ARCore. You can easily enter the room in the manual 2D editor.</string>
-    <string name="ar_unavailable_no_activity">The AR camera could not be started. Please use manual 2D entry.</string>
-    <string name="ar_unavailable_install_declined">Installation of Google Play Services for AR was cancelled. You can continue with manual 2D entry.</string>
-    <string name="ar_unavailable_not_installed">Google Play Services for AR is not installed.</string>
-    <string name="ar_unavailable_apk_too_old">A newer version of Google Play Services for AR is required.</string>
-    <string name="ar_unavailable_sdk_too_old">The app needs an update to support ARCore on this device.</string>
-    <string name="ar_unavailable_not_compatible">This device is not compatible with ARCore. Use manual 2D entry.</string>
-    <string name="ar_unavailable_start_failed">The AR camera could not be started (%1$s).</string>
     <string name="ar_unknown_error">unknown error</string>
-    <string name="ar_initializing">Starting AR camera…</string>
-    <string name="ar_fallback_header">AR room scanner</string>
     <string name="ar_allow_camera">Allow camera</string>
     <string name="ar_open_settings">Open settings</string>
-    <string name="ar_switch_to_manual">Switch to manual 2D entry</string>
-    <string name="ar_manual_entry">Manual 2D entry</string>
 
-    <!-- AR scanner: exit dialog and camera busy overlay -->
-    <string name="ar_exit_title">Stop measuring?</string>
-    <string name="ar_exit_message">The room in progress won\'t be saved and the captured corners will be lost.</string>
-    <string name="ar_exit_confirm">Stop</string>
+    <!-- AR scanner: leaving and a busy camera -->
+    <string name="ar_exit_message">The captured corners will be lost.</string>
     <string name="ar_exit_dismiss">Keep measuring</string>
-    <string name="ar_camera_busy_title">Another app is using the camera</string>
     <string name="ar_camera_busy_message">Close it and try again. Your captured corners are kept.</string>
+    <string name="ar_exit_title">Stop measuring?</string>
+    <string name="ar_exit_confirm">Stop</string>
+    <string name="ar_camera_busy_title">Another app is using the camera</string>
 
-    <!-- AR scanner: instruction pills -->
-    <string name="ar_instr_floor_find">Aim at clear floor first and move the phone slowly</string>
-    <string name="ar_instr_floor_first_corner">Line up the vertical line with the 1st corner and tap Add corner</string>
-    <string name="ar_instr_floor_next_corner">Aim at the next corner (added: %1$d)</string>
-    <string name="ar_instr_floor_add_or_close">Add another corner or tap Close (%1$d)</string>
-    <string name="ar_instr_ceiling">Aim at the top edge of the wall at the ceiling and tap the shutter, or pick a height below</string>
-    <string name="ar_instr_door_preset">Aim at the door edge on the wall and tap ← Left or Right → (%1$d×%2$d cm)</string>
-    <string name="ar_instr_door_start">Aim at one edge of the door</string>
-    <string name="ar_instr_door_end">Aim at the other edge of the door</string>
-    <string name="ar_instr_element_start">Aim at one bottom or top corner of the element (%1$s) and tap the shutter</string>
-    <string name="ar_instr_element_end">Aim at the opposite corner, both width and height are measured</string>
+    <!-- AR scanner: hints -->
+    <string name="ar_hint_find_floor">Move the phone slowly above the floor</string>
+    <string name="ar_hint_first_corner">Aim at a corner by the floor</string>
+    <string name="ar_hint_next_corner">Continue with the next corner</string>
+    <string name="ar_hint_all_corners">After the last corner tap Next</string>
+    <string name="ar_hint_ceiling">Aim at the ceiling edge or pick a height</string>
+    <string name="ar_hint_aim_wall">Aim at a wall</string>
+    <string name="ar_hint_center">Aim at the middle</string>
+    <string name="ar_hint_door_start">Aim at the door edge by the floor</string>
+    <string name="ar_hint_door_end">Now the other edge</string>
+    <string name="ar_hint_element_start">Aim at one corner</string>
+    <string name="ar_hint_element_end">Now the opposite corner</string>
 
     <!-- AR scanner: corner hidden behind furniture -->
+    <string name="ar_hidden_corner_1">Aim at the foot of the first wall</string>
+    <string name="ar_hidden_corner_2">Now as far as you can on the same wall</string>
+    <string name="ar_hidden_corner_3">Aim at the foot of the second wall</string>
+    <string name="ar_hidden_corner_4">Now as far as you can on the second wall</string>
+    <string name="ar_hidden_corner_too_close">Too close, keep the points 20 cm apart</string>
+    <string name="ar_hidden_corner_do_not_meet">The walls do not meet, try again</string>
+    <string name="ar_hidden_corner_already_captured">You already have this corner</string>
     <string name="ar_hidden_corner">Hidden corner</string>
-    <string name="ar_hidden_corner_1">Hidden corner: aim at the foot of the first wall, by the floor</string>
-    <string name="ar_hidden_corner_2">Now another spot at the foot of the same wall, the further the more accurate</string>
-    <string name="ar_hidden_corner_3">Aim at the foot of the second wall leading to the corner</string>
-    <string name="ar_hidden_corner_4">One more spot at the foot of the second wall</string>
     <string name="ar_hidden_corner_capture">Point %1$d of 4</string>
-    <string name="ar_hidden_corner_too_close">The points are too close, keep them at least 20 cm apart</string>
-    <string name="ar_hidden_corner_do_not_meet">These walls do not meet in a corner, try the points again</string>
-    <string name="ar_hidden_corner_already_captured">This corner has already been captured</string>
 
-    <!-- AR scanner: live measurement pills -->
-    <string name="ar_measure_searching">Finding a surface – move the phone slowly</string>
-    <string name="ar_measure_aim_floor">Aim at the floor</string>
-    <string name="ar_measure_wall">Wall: %1$s</string>
-    <string name="ar_measure_floor_found">Floor found</string>
-    <string name="ar_measure_height">Height: %1$s</string>
-    <string name="ar_measure_aim_wall">Aim at the wall</string>
-    <string name="ar_measure_width">Width: %1$s</string>
-    <string name="ar_measure_from_corner">From corner: %1$s</string>
-    <string name="ar_measure_from_floor">From floor: %1$s</string>
-    <string name="ar_measure_elements">Elements: %1$d</string>
-
-    <!-- AR scanner: tracking warnings -->
-    <string name="ar_tracking_low_light">Too dark – turn on the lights or open the curtains</string>
-    <string name="ar_tracking_low_light_torch">Too dark – turn on the torch with the button at the bottom right</string>
+    <!-- AR scanner: tracking and torch -->
+    <string name="ar_tracking_low_light">Not enough light</string>
+    <string name="ar_tracking_low_light_torch">Not enough light, turn on the torch</string>
+    <string name="ar_tracking_excessive_motion">Move the phone more slowly</string>
+    <string name="ar_tracking_few_features">Aim at a place with a clear pattern</string>
+    <string name="ar_tracking_bad_state">AR is stuck, start measuring again</string>
     <string name="ar_torch_turn_on">Turn on torch</string>
     <string name="ar_torch_turn_off">Turn off torch</string>
     <string name="ar_torch_failed">Could not switch the torch</string>
-    <string name="ar_tracking_excessive_motion">Too fast – move the phone more slowly</string>
-    <string name="ar_tracking_few_features">Plain surface – aim at a patterned floor, furniture or a corner</string>
-    <string name="ar_tracking_camera_unavailable">Camera unavailable – close other apps using the camera</string>
-    <string name="ar_tracking_bad_state">AR got stuck – go back and start measuring again</string>
-    <string name="ar_tracking_searching">Finding the floor – move the phone slowly from side to side</string>
 
-    <!-- AR scanner: opening feedback -->
-    <string name="ar_feedback_tracking_lost">AR isn\'t tracking – point not added</string>
-    <string name="ar_feedback_overlap">Another element is already here</string>
-    <string name="ar_feedback_door_added">Door %1$d×%2$d cm added</string>
-    <string name="ar_feedback_start_cancelled">Start cancelled</string>
-    <string name="ar_feedback_last_removed">Last element removed</string>
+    <!-- AR scanner: messages -->
+    <string name="ar_feedback_overlap">Something is already here</string>
     <string name="ar_feedback_elements_removed">Elements on the changed walls were removed</string>
-    <string name="ar_feedback_start_on_wall">Start on wall %1$d</string>
-    <string name="ar_feedback_too_narrow">Too narrow (&lt; 15 cm), try again</string>
-    <string name="ar_feedback_element_added">%1$s added (%2$s × %3$s)</string>
+    <string name="ar_feedback_too_narrow">Too narrow, try again</string>
 
-    <!-- AR scanner: bottom controls -->
-    <string name="ar_right_angles_on">Right angles 90°: ON</string>
-    <string name="ar_right_angles_off">Right angles 90°: OFF</string>
+    <!-- AR scanner: controls -->
+    <string name="ar_right_angles">Right angles</string>
+    <string name="ar_door_width_custom">Other door width</string>
+    <string name="ar_door_height">Door height %1$d cm</string>
+    <string name="ar_next">Next</string>
+    <string name="ar_element_add">Add element</string>
+    <string name="ar_element_second_point">Measure the second corner</string>
+    <string name="ar_height_enter_manually">Enter height</string>
     <string name="ar_undo">Undo</string>
     <string name="ar_add_corner">Add corner</string>
-    <string name="ar_close_room">Close (%1$d)</string>
-    <string name="ar_height_manual_value">Manual (%1$s)</string>
-    <string name="ar_height_enter_manually">Enter manually</string>
     <string name="ar_measure_ceiling">Measure ceiling</string>
-    <string name="ar_door_width_custom">Custom</string>
-    <string name="ar_door_height_chip">h:%1$d</string>
-    <string name="ar_door_place_left">← Left (%1$d cm)</string>
-    <string name="ar_door_place_right">Right (%1$d cm) →</string>
-    <string name="ar_element_first_point">1st point of element</string>
-    <string name="ar_element_second_point">2nd point of element</string>
-    <string name="ar_element_start">Start</string>
-    <string name="ar_element_end">End</string>
-    <string name="ar_remove_last">Remove last element</string>
-    <string name="ar_finish">Finish</string>
 
-    <!-- AR scanner: save room card -->
+    <!-- AR scanner: saved room -->
+    <string name="ar_save_ceiling">Ceiling %1$s</string>
+    <string name="ar_longest_wall">Longest wall</string>
+    <string name="ar_longest_wall_hint">Measure it with a tape to make the whole room more accurate.</string>
+    <string name="ar_straighten">Straighten to right angles</string>
+    <string name="ar_save_room">Save room</string>
     <string name="ar_room_name_label">Room name</string>
     <string name="ar_room_living">Living room</string>
     <string name="ar_room_bedroom">Bedroom</string>
     <string name="ar_room_kitchen">Kitchen</string>
     <string name="ar_room_bathroom">Bathroom</string>
     <string name="ar_room_hallway">Hallway</string>
-    <string name="ar_orthogonalize_title">Square angles to 90°</string>
-    <string name="ar_orthogonalize_hint">Straightens walls within ±5° automatically</string>
-    <string name="ar_metric_walls">Walls</string>
-    <string name="ar_metric_area">Area</string>
-    <string name="ar_metric_ceiling">Ceiling</string>
-    <string name="ar_metric_elements">Elements</string>
-    <string name="ar_accuracy_note">Note: AR measurements are typically off by ±1–3 cm. For accurate dimensions, re-measure the wall lengths with a tape or laser and fix them with one tap in the 2D editor.</string>
-
-    <!-- AR scanner: accuracy check dialog -->
-    <string name="ar_accuracy_title">Accuracy check</string>
-    <string name="ar_accuracy_intro">AR is only approximate, off by a few centimetres. Measure one wall with a tape or laser and the whole room is corrected to match.</string>
-    <string name="ar_accuracy_wall_by_ar">Wall %1$d: %2$s by AR</string>
-    <string name="ar_accuracy_wall_hint">Longest wall, between corners %1$d and %2$d (in the order you captured them).</string>
-    <string name="ar_accuracy_real_length">Actual length</string>
-    <string name="ar_accuracy_deviation_error" formatted="false">That differs from AR by more than 15%. Check you measured the right wall.</string>
-    <string name="ar_accuracy_correct">Correct by tape</string>
+    <string name="ar_longest_wall_error" formatted="false">This differs from AR by more than 15 %. Is it the right wall?</string>
 </resources>

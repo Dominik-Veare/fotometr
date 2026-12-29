@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -50,6 +51,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -83,6 +85,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
@@ -100,6 +103,7 @@ import cz.fotometr.app.domain.geometry.LabelBox
 import cz.fotometr.app.domain.geometry.LabelLayout
 import cz.fotometr.app.domain.geometry.OrientedBoundingBox
 import cz.fotometr.app.domain.geometry.RoomDrag
+import cz.fotometr.app.domain.geometry.Outlets
 import cz.fotometr.app.domain.geometry.RoomGeometry
 import cz.fotometr.app.domain.geometry.RoomTurn
 import cz.fotometr.app.domain.model.Apartment
@@ -180,7 +184,7 @@ fun ApartmentEditorScreen(
     }
     var isExporting by remember { mutableStateOf(false) }
     // Saveable: Android may destroy the activity while the system file picker is in front.
-    var pendingPdfOptions by rememberSaveable { mutableStateOf<Pair<PdfPaperSize, PdfScaleOption>?>(null) }
+    var pendingPdfOptions by rememberSaveable { mutableStateOf<Triple<PdfPaperSize, PdfScaleOption, Boolean>?>(null) }
     var pendingDxfUnit by rememberSaveable { mutableStateOf<DxfUnit?>(null) }
     var showSummarySheet by remember { mutableStateOf(false) }
     // Last successfully exported document (drives the "Export uložen" sheet). Plain strings so the
@@ -237,6 +241,7 @@ fun ApartmentEditorScreen(
                         apartment = exportApartment,
                         paperSize = options.first,
                         scaleOption = options.second,
+                        wallViews = options.third,
                         displayUnit = exportUnit
                     )
                 }.onFailure {
@@ -1001,6 +1006,12 @@ fun ApartmentEditorScreen(
                                     WallElementType.NICHE, WallElementType.CUSTOM -> {
                                         drawLine(color = Color(0xFF7C3AED), start = sp1Mid, end = sp2Mid, strokeWidth = 6f)
                                     }
+                                    // Just a dot on the wall here, symbols and dimensions are in the room
+                                    else -> drawCircle(
+                                        color = Color(Outlets.argb(elem.type)),
+                                        radius = 3.dp.toPx(),
+                                        center = transform.worldToScreen((p1x + p2x) / 2.0, (p1y + p2y) / 2.0)
+                                    )
                                 }
                             }
                         }
@@ -1297,9 +1308,9 @@ fun ApartmentEditorScreen(
             apartment = apartment,
             displayUnit = displayUnit,
             onDismiss = { showExportSheet = false },
-            onExportPdf = { paperSize, scaleOption ->
+            onExportPdf = { paperSize, scaleOption, wallViews ->
                 showExportSheet = false
-                pendingPdfOptions = paperSize to scaleOption
+                pendingPdfOptions = Triple(paperSize, scaleOption, wallViews)
                 val fileName = "${ExportShareHelper.sanitizeFileName(apartment.name)}.pdf"
                 pdfDocumentLauncher.launch(fileName)
             },
@@ -1334,12 +1345,14 @@ private fun ExportBottomSheet(
     apartment: Apartment,
     displayUnit: DisplayUnit,
     onDismiss: () -> Unit,
-    onExportPdf: (PdfPaperSize, PdfScaleOption) -> Unit,
+    onExportPdf: (PdfPaperSize, PdfScaleOption, wallViews: Boolean) -> Unit,
     onExportDxf: (DxfUnit) -> Unit,
     onExportPng: () -> Unit
 ) {
     var paperSize by remember { mutableStateOf(PdfPaperSize.A4_LANDSCAPE) }
     var scaleOption by remember { mutableStateOf(PdfScaleOption.AUTO) }
+    var wallViews by rememberSaveable { mutableStateOf(true) }
+    val hasWallElements = remember(apartment) { apartment.rooms.any { it.wallElements.isNotEmpty() } }
     var dxfUnit by remember { mutableStateOf(DxfUnit.MILLIMETERS) }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -1381,8 +1394,20 @@ private fun ExportBottomSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            if (hasWallElements) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .toggleable(value = wallViews, role = Role.Switch, onValueChange = { wallViews = it }),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(stringResource(R.string.export_wall_views), modifier = Modifier.weight(1f))
+                    Switch(checked = wallViews, onCheckedChange = null)
+                }
+            }
             Button(
-                onClick = { onExportPdf(paperSize, scaleOption) },
+                onClick = { onExportPdf(paperSize, scaleOption, wallViews) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 52.dp)

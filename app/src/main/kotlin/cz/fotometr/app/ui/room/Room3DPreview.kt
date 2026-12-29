@@ -32,6 +32,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import cz.fotometr.app.R
+import cz.fotometr.app.domain.geometry.Outlets
 import cz.fotometr.app.domain.geometry.RoomGeometry
 import cz.fotometr.app.domain.model.Apartment
 import cz.fotometr.app.domain.model.DoorSwing
@@ -50,6 +51,8 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
+
+private const val OUTLET_DEPTH_MM = 20.0
 
 private data class Vec3(val x: Double, val y: Double, val z: Double)
 
@@ -946,6 +949,12 @@ private fun buildRoomScene3D(
                     outNormal.xMm, outNormal.yMm, max(150, elem.depthMm).toDouble(),
                     y0, y1, Color(0xBB8B5CF6), Color(0xFF4C1D95)
                 )
+                WallElementType.SOCKET, WallElementType.SWITCH, WallElementType.WATER, WallElementType.DRAIN, WallElementType.GAS ->
+                    addBoxFaces(
+                        faces, p0.xMm, p0.yMm, p1.xMm, p1.yMm,
+                        inNormal.xMm, inNormal.yMm, OUTLET_DEPTH_MM,
+                        y0, y1, Color(Outlets.argb(elem.type)), Color(0xFF0F172A)
+                    )
                 else -> addBoxFaces(
                     faces, p0.xMm, p0.yMm, p1.xMm, p1.yMm,
                     inNormal.xMm, inNormal.yMm, max(80, elem.depthMm).toDouble(),

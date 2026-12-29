@@ -102,20 +102,23 @@ class PdfFloorPlanExporterTest {
         unit: DisplayUnit = DisplayUnit.METERS,
         darkOnly: Boolean = false,
         labels: PdfLabels = PdfLabels.Default,
+        wallViews: Boolean = true,
         photoLoader: ((String) -> Bitmap?)? = null
     ): List<Int> {
-        val pages = PdfFloorPlanExporter.pageCount(apartment)
-        assertEquals(1 + apartment.rooms.size, pages)
+        val pages = PdfFloorPlanExporter.pageCount(apartment, paper, wallViews)
+        assertEquals(1 + apartment.rooms.size, PdfFloorPlanExporter.pageCount(apartment, paper, wallViews = false))
+        // Every room with wall elements has at least one page with views of its walls.
+        if (wallViews) assertTrue(pages >= 1 + apartment.rooms.size + apartment.rooms.count { it.wallElements.isNotEmpty() })
         return (0 until pages).map { pageIndex ->
             val bitmap = Bitmap.createBitmap(paper.widthPt, paper.heightPt, Bitmap.Config.ARGB_8888)
             bitmap.eraseColor(Color.WHITE)
             if (photoLoader == null) {
                 PdfFloorPlanExporter.drawPage(
-                    Canvas(bitmap), apartment, pageIndex, paper, scale, unit, "06.12.2026", labels = labels
+                    Canvas(bitmap), apartment, pageIndex, paper, scale, unit, "06.12.2026", labels = labels, wallViews = wallViews
                 )
             } else {
                 PdfFloorPlanExporter.drawPage(
-                    Canvas(bitmap), apartment, pageIndex, paper, scale, unit, "06.12.2026", photoLoader, labels
+                    Canvas(bitmap), apartment, pageIndex, paper, scale, unit, "06.12.2026", photoLoader, labels, wallViews
                 )
             }
             val pixels = IntArray(paper.widthPt * paper.heightPt)
@@ -142,7 +145,7 @@ class PdfFloorPlanExporterTest {
     @Test
     fun roomPagesContainFarMoreInkThanAnEmptySheet() {
         val emptyOverview = exportAndCheck(Apartment(name = "Byt 3+kk")).single()
-        val pages = exportAndCheck(fullApartment())
+        val pages = exportAndCheck(fullApartment(), wallViews = false)
         assertEquals(4, pages.size)
         assertTrue("Overview with rooms must draw more than the empty sheet", pages[0] > emptyOverview + 1000)
         pages.drop(1).forEach { assertTrue("Room page looks empty", it > 3000) }
@@ -206,11 +209,11 @@ class PdfFloorPlanExporterTest {
     fun exportsLongNotesAndPhotosOnEveryPaperSize() {
         val apartment = apartmentWithExtras(longNote, withPhoto = true)
         for (paper in PdfPaperSize.values()) {
-            val plain = exportAndCheck(fullApartment(), paper)
-            val plainDark = exportAndCheck(fullApartment(), paper, darkOnly = true)
+            val plain = exportAndCheck(fullApartment(), paper, wallViews = false)
+            val plainDark = exportAndCheck(fullApartment(), paper, wallViews = false, darkOnly = true)
             // Landscape and portrait photos
             for ((photoW, photoH) in listOf(1600 to 1200, 900 to 1600)) {
-                val withExtras = exportAndCheck(apartment, paper) { photoBitmap(photoW, photoH) }
+                val withExtras = exportAndCheck(apartment, paper, wallViews = false) { photoBitmap(photoW, photoH) }
                 assertEquals("Overview must not change ($paper)", plain[0], withExtras[0])
                 for (page in 1 until plain.size) {
                     assertTrue(
@@ -221,7 +224,7 @@ class PdfFloorPlanExporterTest {
             }
             // Panoramic, tiny and extremely narrow photos
             for ((photoW, photoH) in listOf(2400 to 300, 3 to 2, 60 to 2000)) {
-                val withExtras = exportAndCheck(apartment, paper, darkOnly = true) { photoBitmap(photoW, photoH) }
+                val withExtras = exportAndCheck(apartment, paper, wallViews = false, darkOnly = true) { photoBitmap(photoW, photoH) }
                 for (page in 1 until plainDark.size) {
                     assertTrue(
                         "Room page ${page + 1} with note and ${photoW}x$photoH photo should have more ink ($paper)",
@@ -235,11 +238,11 @@ class PdfFloorPlanExporterTest {
     @Test
     fun noteAloneAndPhotoAloneEachAddInk() {
         for (paper in PdfPaperSize.values()) {
-            val plain = exportAndCheck(fullApartment(), paper, darkOnly = true)
+            val plain = exportAndCheck(fullApartment(), paper, wallViews = false, darkOnly = true)
             val noteOnly = exportAndCheck(
-                apartmentWithExtras("Krátká poznámka: žluťoučký kůň", withPhoto = false), paper, darkOnly = true
+                apartmentWithExtras("Krátká poznámka: žluťoučký kůň", withPhoto = false), paper, wallViews = false, darkOnly = true
             )
-            val photoOnly = exportAndCheck(apartmentWithExtras("", withPhoto = true), paper, darkOnly = true) {
+            val photoOnly = exportAndCheck(apartmentWithExtras("", withPhoto = true), paper, wallViews = false, darkOnly = true) {
                 photoBitmap(800, 600)
             }
             for (page in 1 until plain.size) {
@@ -349,6 +352,11 @@ class PdfFloorPlanExporterTest {
                 WallElementType.RADIATOR -> "Radiátor"
                 WallElementType.NICHE -> "Výklenek"
                 WallElementType.CUSTOM -> "Jiný prvek – nejneobhospodařovávatelnější"
+                WallElementType.SOCKET -> "Zásuvka"
+                WallElementType.SWITCH -> "Vypínač"
+                WallElementType.WATER -> "Voda"
+                WallElementType.DRAIN -> "Odpad"
+                WallElementType.GAS -> "Plyn"
             }
         },
         pillarShapeName = { shape ->

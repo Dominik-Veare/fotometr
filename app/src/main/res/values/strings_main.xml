@@ -74,7 +74,7 @@
     <string name="guide_page2_title">Adjust dimensions</string>
     <string name="guide_page2_bullet1">In the 2D editor tap a wall and enter its exact length.</string>
     <string name="guide_page2_bullet2">Drag corners with your finger to move them.</string>
-    <string name="guide_page2_bullet3">Add doors, windows, radiators, niches and pillars.</string>
+    <string name="guide_page2_bullet3">Add doors, windows, radiators, sockets, water or gas.</string>
     <string name="guide_page3_title">Assemble and export</string>
     <string name="guide_page3_bullet1">Drag rooms next to each other – doors snap together on their own.</string>
     <string name="guide_page3_bullet2">Export the finished floor plan to PDF or DXF.</string>

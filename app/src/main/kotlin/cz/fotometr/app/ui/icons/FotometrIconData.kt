@@ -288,6 +288,39 @@ object FotometrIconData {
         listOf("M3 7.5H8.5V14H15.5V7.5H21", "M3 18.5H21")
     )
 
+    val otherElement = IconSpec(
+        "otherElement",
+        listOf(rr(4.0, 4.0, 20.0, 20.0), "M9 12H15", "M12 9V15")
+    )
+
+    val socket = IconSpec(
+        "socket",
+        listOf(rr(3.0, 3.0, 21.0, 21.0), circle(12.0, 12.0, 5.75)),
+        listOf(circle(9.9, 12.6, 1.15), circle(14.1, 12.6, 1.15))
+    )
+
+    val switch = IconSpec(
+        "switch",
+        listOf(rr(3.0, 3.0, 21.0, 21.0), rr(8.0, 6.5, 16.0, 17.5, 1.5), "M8 12H16")
+    )
+
+    val water = IconSpec(
+        "water",
+        listOf("M12 3C15.5 7 18.5 10.4 18.5 14.5A6.5 6.5 0 0 1 5.5 14.5C5.5 10.4 8.5 7 12 3Z", "M12 17.75A3.25 3.25 0 0 0 15.25 14.5")
+    )
+
+    val drain = IconSpec(
+        "drain",
+        listOf("M3.5 4H11.5", "M7.5 4V14.5A3.75 3.75 0 0 0 15 14.5V13A2.5 2.5 0 0 1 17.5 10.5H20.5", "M20.5 7.5V13.5")
+    )
+
+    val gas = IconSpec(
+        "gas",
+        listOf(
+            "M12.5 3C13 6.5 18.5 9 18.5 14.5A6.5 6.5 0 0 1 5.5 14.5C5.5 12 6.75 10.25 8.25 9C8.5 10.5 9.25 11.25 10.25 11.5C10 8 10.5 5 12.5 3Z"
+        )
+    )
+
     val pillar = IconSpec(
         "pillar",
         listOf(rr(3.0, 3.0, 21.0, 21.0)),
@@ -466,7 +499,8 @@ object FotometrIconData {
         home, room, apartment,
         arScan, view3d, view2d,
         ruler, height, diagonal,
-        door, window, radiator, niche, pillar,
+        door, window, radiator, niche, otherElement, pillar,
+        socket, switch, water, drain, gas,
         rotate90, snap, palette, focusCenter,
         camera, gallery, note, flashOn, flashOff,
         lockOpen, link,

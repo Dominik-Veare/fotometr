@@ -59,6 +59,8 @@
     <string name="room_add_element">Add element</string>
     <string name="room_element_summary">Width %1$s × Height %2$s • From corner %3$s</string>
     <string name="room_element_summary_sill">%1$s • Sill %2$s</string>
+    <string name="room_outlet_summary">Height %1$s • From corner ← %2$s | %3$s →</string>
+    <string name="room_outlet_height">Centre height</string>
 
     <!-- Add wall element form -->
     <string name="room_door_width_cm">Door width (cm)</string>
