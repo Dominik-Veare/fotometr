@@ -735,9 +735,10 @@ object RoomGeometry {
     }
 
     /**
-     * Splits [wallIndex] at its midpoint by inserting a new corner. Elements and wall thicknesses
-     * on later walls are re-indexed; elements on the split wall move to whichever half holds
-     * their centre, and both halves inherit the original wall thickness.
+     * Splits [wallIndex] by inserting a new corner: at its midpoint, or next to the elements that
+     * are there, so that nothing on the wall is cut or moved. Elements and wall thicknesses on later
+     * walls are re-indexed; elements on the split wall move to whichever part holds their centre,
+     * and both parts inherit the original wall thickness.
      */
     fun splitWall(room: Room, wallIndex: Int): Room {
         val n = room.vertices.size
@@ -745,21 +746,23 @@ object RoomGeometry {
 
         val a = room.vertices[wallIndex]
         val b = room.vertices[(wallIndex + 1) % n]
-        val mid = Point2D((a.xMm + b.xMm) / 2.0, (a.yMm + b.yMm) / 2.0)
-        val halfLen = distanceMm(a, b) / 2.0
-        val newVertices = room.vertices.toMutableList().apply { add(wallIndex + 1, mid) }
+        val length = distanceMm(a, b)
+        val cut = splitPosition(room.wallElements.filter { it.wallIndex == wallIndex }, length)
+        val t = if (length > 0.0) cut / length else 0.5
+        val corner = Point2D(a.xMm + (b.xMm - a.xMm) * t, a.yMm + (b.yMm - a.yMm) * t)
+        val newVertices = room.vertices.toMutableList().apply { add(wallIndex + 1, corner) }
 
         val newElements = room.wallElements.map { elem ->
             when {
                 elem.wallIndex > wallIndex -> elem.copy(wallIndex = elem.wallIndex + 1)
                 elem.wallIndex == wallIndex -> {
                     val center = elem.offsetFromStartMm + elem.widthMm / 2.0
-                    if (center <= halfLen) {
+                    if (center <= cut) {
                         elem
                     } else {
                         elem.copy(
                             wallIndex = wallIndex + 1,
-                            offsetFromStartMm = (elem.offsetFromStartMm - halfLen).roundToInt()
+                            offsetFromStartMm = (elem.offsetFromStartMm - cut).roundToInt()
                         )
                     }
                 }
@@ -782,6 +785,38 @@ object RoomGeometry {
         return fitWallElementsToWalls(
             room.copy(vertices = newVertices, wallElements = newElements, wallThicknessMm = newThickness)
         )
+    }
+
+    private fun splitPosition(elements: List<WallElement>, length: Double): Double {
+        val middle = length / 2.0
+        var from = middle
+        var to = middle
+        // Elements can overlap (a radiator under a window), so widen the blocked range until it is stable.
+        do {
+            val before = from to to
+            for (elem in elements) {
+                val start = elem.offsetFromStartMm.toDouble()
+                val end = start + elem.widthMm
+                if (start < to && end > from) {
+                    from = min(from, start)
+                    to = max(to, end)
+                }
+            }
+        } while (before != from to to)
+        val shortest = LengthLimits.WALL.first.toDouble()
+        return listOf(from, to)
+            .filter { it >= shortest && it <= length - shortest }
+            .minByOrNull { abs(it - middle) }
+            ?: middle
+    }
+
+    /**
+     * Repairs a project saved by an older version or read from a backup: elements stored behind the
+     * end of their wall, where no drawing showed them, and links between doors that do not meet.
+     */
+    fun repairStoredApartment(apartment: Apartment): Apartment {
+        val fitted = apartment.copy(rooms = apartment.rooms.map(::fitWallElementsToWalls))
+        return clearSeparatedDoorLinks(clearDanglingDoorLinks(fitted))
     }
 
     fun roomLocalToWorld(point: Point2D, room: Room): Point2D {

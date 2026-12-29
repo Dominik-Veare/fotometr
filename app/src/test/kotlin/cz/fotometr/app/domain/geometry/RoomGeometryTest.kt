@@ -1,5 +1,6 @@
 package cz.fotometr.app.domain.geometry
 
+import cz.fotometr.app.domain.model.Apartment
 import cz.fotometr.app.domain.model.DisplayUnit
 import cz.fotometr.app.domain.model.InteriorElement
 import cz.fotometr.app.domain.model.PillarShape
@@ -9,6 +10,7 @@ import cz.fotometr.app.domain.model.WallElement
 import cz.fotometr.app.domain.model.WallElementType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
@@ -370,6 +372,37 @@ class RoomGeometryTest {
         assertEquals(3, elem("bottom").wallIndex)
         assertEquals(4, elem("left").wallIndex)
         assertEquals(mapOf(0 to 300, 1 to 300, 4 to 150), split.wallThicknessMm)
+    }
+
+    @Test
+    fun splitWallDoesNotCutThroughOrMoveAnElement() {
+        val room = RoomGeometry.createRectangleRoom("A", 4000, 3000).copy(
+            wallElements = listOf(
+                element("window", 0, 1500, 1200),
+                element("radiator", 0, 1400, 1000).copy(type = WallElementType.RADIATOR)
+            )
+        )
+        val split = RoomGeometry.splitWall(room, 0)
+
+        fun placeOf(from: Room, id: String): Double {
+            val elem = from.wallElements.first { it.id == id }
+            return from.vertices[elem.wallIndex].xMm + elem.offsetFromStartMm
+        }
+        assertEquals(Point2D(1400.0, 0.0), split.vertices[1])
+        for (id in listOf("window", "radiator")) assertEquals(placeOf(room, id), placeOf(split, id), 0.0)
+        assertEquals(listOf(1200, 1000), split.wallElements.map { it.widthMm })
+    }
+
+    @Test
+    fun elementStoredBehindTheEndOfItsWallIsRepaired() {
+        val room = RoomGeometry.createRectangleRoom("A", 4000, 3000).copy(
+            wallElements = listOf(element("door", 0, 5200, 900).copy(linkedElementId = "deleted"))
+        )
+        val repaired = RoomGeometry.repairStoredApartment(Apartment(name = "Byt", rooms = listOf(room)))
+        val door = repaired.rooms.single().wallElements.single()
+
+        assertEquals(3100, door.offsetFromStartMm)
+        assertNull(door.linkedElementId)
     }
 
     @Test

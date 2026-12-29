@@ -117,7 +117,7 @@ class ApartmentRepository(
                         database.upsertApartment(seeded)
                         _apartments.value = listOf(seeded)
                     } else if (_apartments.value.isEmpty()) {
-                        _apartments.value = loaded.apartments.map(RoomGeometry::clearSeparatedDoorLinks)
+                        _apartments.value = loaded.apartments.map(RoomGeometry::repairStoredApartment)
                     }
                 }
             } finally {
@@ -329,7 +329,7 @@ class ApartmentRepository(
         val toAdd = ArrayList<Apartment>()
         for (apartment in imported) {
             val clash = existing.firstOrNull { it.id == apartment.id }
-            val cleaned = RoomGeometry.clearSeparatedDoorLinks(RoomGeometry.clearDanglingDoorLinks(apartment))
+            val cleaned = RoomGeometry.repairStoredApartment(apartment)
             when {
                 clash == null -> toAdd.add(cleaned)
                 clash.copy(updatedAtEpochMs = 0, createdAtEpochMs = 0) ==
