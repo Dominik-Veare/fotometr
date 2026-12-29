@@ -152,7 +152,7 @@ val verifyReleaseConfig by tasks.registering {
   doLast {
     if (missing.isNotEmpty()) {
       throw GradleException(
-        "Release build blocked - missing required Play Store configuration:\n - " +
+        "Release build blocked - missing required configuration:\n - " +
           missing.joinToString("\n - ")
       )
     }

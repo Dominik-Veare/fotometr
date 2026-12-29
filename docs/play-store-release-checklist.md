@@ -22,7 +22,7 @@ Po ověření účtu v Google Play Console a vytvoření karty aplikace doplň d
 PRIVACY_POLICY_URL=https://tvoje-jmeno.github.io/fotometr/privacy-policy.html
 
 # Podpisový klíč pro release .aab
-FOTOMETR_KEYSTORE_FILE=C:/Users/domin/fotometr-upload.jks
+FOTOMETR_KEYSTORE_FILE=C:/cesta/k/fotometr-upload.jks
 FOTOMETR_KEYSTORE_PASSWORD=TVOJE_HESLO
 FOTOMETR_KEY_ALIAS=fotometr_upload
 FOTOMETR_KEY_PASSWORD=TVOJE_HESLO
