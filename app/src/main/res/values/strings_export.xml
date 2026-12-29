@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Text printed in the exported PDF -->
+    <string name="pdfdoc_default_title">Floor plan</string>
+    <string name="pdfdoc_overview_subtitle">Floor plan overview</string>
+    <string name="pdfdoc_room_detail_subtitle">Room detail</string>
+    <string name="pdfdoc_default_apartment_name">Flat</string>
+    <string name="pdfdoc_default_room_name">Room %1$d</string>
+    <string name="pdfdoc_date">Date</string>
+    <string name="pdfdoc_scale">Scale</string>
+    <string name="pdfdoc_total_area">Total area</string>
+    <string name="pdfdoc_room_count">Rooms</string>
+    <string name="pdfdoc_ceiling_height">Ceiling height</string>
+    <string name="pdfdoc_area">Area</string>
+    <string name="pdfdoc_perimeter">Perimeter</string>
+    <string name="pdfdoc_wall_area">Wall area</string>
+    <string name="pdfdoc_no_rooms">No measured rooms</string>
+    <string name="pdfdoc_ceiling_height_symbol">h</string>
+    <string name="pdfdoc_wall_prefix">W</string>
+    <string name="pdfdoc_summary_title">Room overview</string>
+    <string name="pdfdoc_column_room">Room</string>
+    <string name="pdfdoc_column_area">Area</string>
+    <string name="pdfdoc_column_height">Height</string>
+    <string name="pdfdoc_column_perimeter">Perimeter</string>
+    <plurals name="pdfdoc_more_rooms">
+        <item quantity="one">… and %1$d more (see the room detail pages)</item>
+        <item quantity="other">… and %1$d more (see the room detail pages)</item>
+    </plurals>
+    <string name="pdfdoc_total_floor_area">Total floor area</string>
+    <string name="pdfdoc_total_perimeter">Room perimeter</string>
+    <string name="pdfdoc_total_wall_area">Wall area excl. windows and doors</string>
+    <string name="pdfdoc_legend_title">Legend</string>
+    <string name="pdfdoc_wall_elements_title">Wall elements</string>
+    <string name="pdfdoc_column_wall">Wall</string>
+    <string name="pdfdoc_column_element">Element</string>
+    <string name="pdfdoc_column_size">W × H</string>
+    <string name="pdfdoc_column_offset">Offset</string>
+    <string name="pdfdoc_column_sill">Sill</string>
+    <string name="pdfdoc_no_wall_elements">No wall elements</string>
+    <plurals name="pdfdoc_more_elements">
+        <item quantity="one">… and %1$d more element (did not fit on the page)</item>
+        <item quantity="other">… and %1$d more elements (did not fit on the page)</item>
+    </plurals>
+    <string name="pdfdoc_pillars_title">Free-standing elements (pillars)</string>
+    <string name="pdfdoc_column_name">Name</string>
+    <string name="pdfdoc_column_shape">Shape</string>
+    <string name="pdfdoc_column_dimensions">Dimensions</string>
+    <plurals name="pdfdoc_more_pillars">
+        <item quantity="one">… and %1$d more (did not fit on the page)</item>
+        <item quantity="other">… and %1$d more (did not fit on the page)</item>
+    </plurals>
+    <string name="pdfdoc_note_title">Note</string>
+    <string name="pdfdoc_error_open_output">Could not open the target file for writing.</string>
+
+    <!-- Text written into the exported DXF (transliterated to ASCII by the exporter) -->
+    <string name="dxfdoc_ceiling_height_symbol">h</string>
+    <string name="dxfdoc_error_open_output">Could not open the target file for writing.</string>
+    <string name="export_png_heading">Quick PNG image (for chat &amp; messaging)</string>
+    <string name="export_save_png">Save PNG image</string>
+    <string name="export_error_png">PNG export failed: %1$s</string>
+</resources>

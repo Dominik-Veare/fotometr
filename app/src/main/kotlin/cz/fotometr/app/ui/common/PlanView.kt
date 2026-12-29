@@ -72,9 +72,11 @@ data class PlanTransform(
     private val cosR = cos(rad).toFloat()
     private val sinR = sin(rad).toFloat()
 
-    fun worldToScreen(p: Point2D): Offset {
-        val dx = (p.xMm.toFloat() - centerWorldX) * scale
-        val dy = (p.yMm.toFloat() - centerWorldY) * scale
+    fun worldToScreen(p: Point2D): Offset = worldToScreen(p.xMm, p.yMm)
+
+    fun worldToScreen(xMm: Double, yMm: Double): Offset {
+        val dx = (xMm.toFloat() - centerWorldX) * scale
+        val dy = (yMm.toFloat() - centerWorldY) * scale
         return Offset(screenCenter.x + dx * cosR - dy * sinR, screenCenter.y + dx * sinR + dy * cosR)
     }
 

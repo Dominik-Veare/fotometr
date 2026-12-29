@@ -1,5 +1,7 @@
 package cz.fotometr.app.ui.projects
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,27 +13,28 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Straighten
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -44,29 +47,43 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cz.fotometr.app.R
 import cz.fotometr.app.domain.geometry.RoomGeometry
 import cz.fotometr.app.domain.model.Apartment
 import cz.fotometr.app.domain.model.DisplayUnit
+import cz.fotometr.app.ui.icons.FotometrIcons
+import cz.fotometr.app.ui.common.Motion
+import cz.fotometr.app.ui.common.labelRes
+import cz.fotometr.app.ui.common.rememberReduceMotion
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProjectsScreen(
     apartments: List<Apartment>,
-    unreadableNames: List<String>,
     displayUnit: DisplayUnit,
+    /** Development-only demo project button; hidden in release builds. */
+    showTestTools: Boolean = false,
     onSelectUnit: (DisplayUnit) -> Unit,
     onCreateApartment: (String) -> Unit,
+    onCreateTestProject: () -> Unit,
     onOpenApartment: (String) -> Unit,
     onRenameApartment: (String, String) -> Unit,
-    onDeleteApartment: (String) -> Unit
+    onDeleteApartment: (String) -> Unit,
+    onOpenAbout: () -> Unit = {},
+    onBackupProjects: () -> Unit = {},
+    onRestoreProjects: () -> Unit = {},
+    onOpenGuide: () -> Unit = {}
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
     var renamingApartment by remember { mutableStateOf<Apartment?>(null) }
     var deletingApartment by remember { mutableStateOf<Apartment?>(null) }
 
@@ -77,12 +94,20 @@ fun ProjectsScreen(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = Icons.Default.Straighten,
+                            imageVector = FotometrIcons.Ruler,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary
                         )
                         Spacer(Modifier.width(10.dp))
                         Text("Fotometr", fontWeight = FontWeight.Bold)
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = { showSettingsSheet = true },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(FotometrIcons.Settings, contentDescription = stringResource(R.string.projects_settings))
                     }
                 }
             )
@@ -90,8 +115,8 @@ fun ProjectsScreen(
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = { showCreateDialog = true },
-                icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                text = { Text("Nový byt") },
+                icon = { Icon(FotometrIcons.Add, contentDescription = null) },
+                text = { Text(stringResource(R.string.projects_new_project)) },
                 modifier = Modifier.height(56.dp)
             )
         }
@@ -101,33 +126,6 @@ fun ProjectsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Unit selector row — large 48dp touch-height chips
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Jednotky:",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                DisplayUnit.entries.forEach { unit ->
-                    FilterChip(
-                        selected = unit == displayUnit,
-                        onClick = { onSelectUnit(unit) },
-                        label = { Text(unit.suffix) },
-                        modifier = Modifier.height(48.dp)
-                    )
-                }
-            }
-
-            if (unreadableNames.isNotEmpty()) {
-                UnreadableProjectsCard(unreadableNames)
-            }
-
             if (apartments.isEmpty()) {
                 Box(
                     modifier = Modifier
@@ -140,30 +138,46 @@ fun ProjectsScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Home,
+                            imageVector = FotometrIcons.Home,
                             contentDescription = null,
                             modifier = Modifier.size(64.dp),
                             tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
                         )
                         Text(
-                            text = "Zatím nemáš žádný byt",
+                            text = stringResource(R.string.projects_empty_title),
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
-                            text = "Klepni na „Nový byt“ dole vpravo a zaměř první místnost pomocí AR kamery nebo ručně v 2D.",
+                            text = stringResource(R.string.projects_empty_body),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
                         )
+                        Spacer(Modifier.height(4.dp))
+                        OutlinedButton(
+                            onClick = onRestoreProjects,
+                            modifier = Modifier.height(48.dp)
+                        ) {
+                            Icon(FotometrIcons.Restore, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.projects_restore_from_backup))
+                        }
                     }
                 }
             } else {
+                val reduceMotion = rememberReduceMotion()
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(apartments, key = { it.id }) { apartment ->
-                        ApartmentCard(
+                        ProjectCard(
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = Motion.itemFade(reduceMotion),
+                                placementSpec = Motion.itemPlacement(reduceMotion),
+                                fadeOutSpec = Motion.itemFade(reduceMotion)
+                            ),
                             apartment = apartment,
                             onClick = { onOpenApartment(apartment.id) },
                             onRename = { renamingApartment = apartment },
@@ -175,24 +189,142 @@ fun ProjectsScreen(
         }
     }
 
+    if (showSettingsSheet) {
+        ModalBottomSheet(onDismissRequest = { showSettingsSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(stringResource(R.string.projects_settings), style = MaterialTheme.typography.titleLarge)
+
+                Text(stringResource(R.string.projects_length_units), style = MaterialTheme.typography.titleMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DisplayUnit.entries.forEach { unit ->
+                        FilterChip(
+                            selected = unit == displayUnit,
+                            onClick = { onSelectUnit(unit) },
+                            label = { Text(stringResource(unit.labelRes())) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        )
+                    }
+                }
+
+                HorizontalDivider()
+
+                Text(stringResource(R.string.projects_backup_title), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = stringResource(R.string.projects_backup_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FilledTonalButton(
+                    onClick = {
+                        showSettingsSheet = false
+                        onBackupProjects()
+                    },
+                    enabled = apartments.isNotEmpty(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                ) {
+                    Icon(FotometrIcons.Save, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.projects_backup_to_file))
+                }
+                OutlinedButton(
+                    onClick = {
+                        showSettingsSheet = false
+                        onRestoreProjects()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                ) {
+                    Icon(FotometrIcons.Restore, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.projects_restore_from_file))
+                }
+
+                HorizontalDivider()
+
+                if (showTestTools) {
+                Text(stringResource(R.string.projects_testing_title), style = MaterialTheme.typography.titleMedium)
+                FilledTonalButton(
+                    onClick = {
+                        showSettingsSheet = false
+                        onCreateTestProject()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                ) {
+                    Icon(FotometrIcons.Science, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.projects_add_test_project))
+                }
+                }
+
+                TextButton(
+                    onClick = {
+                        showSettingsSheet = false
+                        onOpenGuide()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Icon(FotometrIcons.Help, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.projects_open_guide))
+                }
+
+                TextButton(
+                    onClick = {
+                        showSettingsSheet = false
+                        onOpenAbout()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Icon(FotometrIcons.Info, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.projects_about_privacy))
+                }
+
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+    }
+
     if (showCreateDialog) {
-        ApartmentNameDialog(
-            title = "Nový byt / projekt",
-            initialName = "Byt ${apartments.size + 1}",
-            confirmLabel = "Vytvořit",
+        val defaultProjectName = stringResource(R.string.default_project_name)
+        ProjectNameDialog(
+            title = stringResource(R.string.projects_new_project),
+            initialName = stringResource(R.string.projects_default_name_numbered, apartments.size + 1),
+            confirmLabel = stringResource(R.string.projects_create),
             onDismiss = { showCreateDialog = false },
             onConfirm = { name ->
                 showCreateDialog = false
-                onCreateApartment(name)
+                onCreateApartment(name.ifBlank { defaultProjectName })
             }
         )
     }
 
     renamingApartment?.let { apt ->
-        ApartmentNameDialog(
-            title = "Přejmenovat projekt",
+        ProjectNameDialog(
+            title = stringResource(R.string.projects_rename_title),
             initialName = apt.name,
-            confirmLabel = "Uložit",
+            confirmLabel = stringResource(R.string.action_save),
             onDismiss = { renamingApartment = null },
             onConfirm = { name ->
                 renamingApartment = null
@@ -204,8 +336,8 @@ fun ProjectsScreen(
     deletingApartment?.let { apt ->
         AlertDialog(
             onDismissRequest = { deletingApartment = null },
-            title = { Text("Smazat projekt?") },
-            text = { Text("Opravdu chceš smazat „${apt.name}“ včetně všech jeho místností?") },
+            title = { Text(stringResource(R.string.projects_delete_title)) },
+            text = { Text(stringResource(R.string.projects_delete_message, apt.name)) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -213,12 +345,12 @@ fun ProjectsScreen(
                         onDeleteApartment(apt.id)
                     }
                 ) {
-                    Text("Smazat", color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { deletingApartment = null }) {
-                    Text("Zrušit")
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
         )
@@ -226,48 +358,21 @@ fun ProjectsScreen(
 }
 
 @Composable
-private fun UnreadableProjectsCard(names: List<String>) {
-    val withoutName = stringResource(R.string.project_without_name)
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.error,
-            contentColor = MaterialTheme.colorScheme.onError
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-    ) {
-        Text(
-            text = pluralStringResource(
-                R.plurals.unreadable_projects,
-                names.size,
-                names.joinToString { it.ifBlank { withoutName } }
-            ),
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(16.dp)
-        )
-    }
-}
-
-@Composable
-private fun ApartmentCard(
+private fun ProjectCard(
     apartment: Apartment,
     onClick: () -> Unit,
     onRename: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val totalAreaSqM = remember(apartment.rooms) {
         apartment.rooms.sumOf { RoomGeometry.netFloorAreaSqM(it) }
     }
     val roomCount = apartment.rooms.size
-    val roomLabel = when {
-        roomCount == 1 -> "1 místnost"
-        roomCount in 2..4 -> "$roomCount místnosti"
-        else -> "$roomCount místností"
-    }
+    val roomLabel = pluralStringResource(R.plurals.projects_room_count, roomCount, roomCount)
 
     Card(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -276,9 +381,14 @@ private fun ApartmentCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 8.dp),
+                .padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            ProjectFloorPlanThumbnail(
+                apartment = apartment,
+                modifier = Modifier.size(56.dp)
+            )
+            Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = apartment.name,
@@ -297,15 +407,15 @@ private fun ApartmentCard(
                 onClick = onRename,
                 modifier = Modifier.size(48.dp)
             ) {
-                Icon(Icons.Default.Edit, contentDescription = "Přejmenovat")
+                Icon(FotometrIcons.Edit, contentDescription = stringResource(R.string.action_rename))
             }
             IconButton(
                 onClick = onDelete,
                 modifier = Modifier.size(48.dp)
             ) {
                 Icon(
-                    Icons.Default.Delete,
-                    contentDescription = "Smazat",
+                    FotometrIcons.Delete,
+                    contentDescription = stringResource(R.string.action_delete),
                     tint = MaterialTheme.colorScheme.error
                 )
             }
@@ -313,8 +423,80 @@ private fun ApartmentCard(
     }
 }
 
+/** Crisp vector thumbnail of an apartment's rooms on a project list card. */
 @Composable
-private fun ApartmentNameDialog(
+private fun ProjectFloorPlanThumbnail(
+    apartment: Apartment,
+    modifier: Modifier = Modifier
+) {
+    val bgColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+    val wallColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+    val floorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+    val emptyIconColor = MaterialTheme.colorScheme.onSurfaceVariant
+
+    val roomPolygons = remember(apartment.rooms) {
+        apartment.rooms.mapNotNull { room ->
+            if (room.vertices.size < 3) return@mapNotNull null
+            val inner = RoomGeometry.roomWorldVertices(room)
+            val outer = RoomGeometry.miteredOuterVertices(inner, room)
+            inner to outer
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .clip(MaterialTheme.shapes.medium)
+            .background(bgColor),
+        contentAlignment = Alignment.Center
+    ) {
+        if (roomPolygons.isEmpty()) {
+            Icon(
+                FotometrIcons.Home,
+                contentDescription = null,
+                tint = emptyIconColor,
+                modifier = Modifier.size(26.dp)
+            )
+        } else {
+            val bounds = remember(roomPolygons) {
+                RoomGeometry.boundingBox(roomPolygons.flatMap { it.second })
+            }
+            Canvas(modifier = Modifier.fillMaxSize().padding(6.dp)) {
+                val w = bounds.width.coerceAtLeast(1.0)
+                val h = bounds.height.coerceAtLeast(1.0)
+                val scale = minOf(size.width / w.toFloat(), size.height / h.toFloat())
+                val offsetX = (size.width - w.toFloat() * scale) / 2f - bounds.minX.toFloat() * scale
+                val offsetY = (size.height - h.toFloat() * scale) / 2f - bounds.minY.toFloat() * scale
+                val path = Path()
+
+                // Pass 1: fused outer wall silhouettes
+                for ((_, outer) in roomPolygons) {
+                    path.reset()
+                    outer.forEachIndexed { idx, p ->
+                        val sx = offsetX + p.xMm.toFloat() * scale
+                        val sy = offsetY + p.yMm.toFloat() * scale
+                        if (idx == 0) path.moveTo(sx, sy) else path.lineTo(sx, sy)
+                    }
+                    path.close()
+                    drawPath(path, color = wallColor)
+                }
+                // Pass 2: inner floor fills
+                for ((inner, _) in roomPolygons) {
+                    path.reset()
+                    inner.forEachIndexed { idx, p ->
+                        val sx = offsetX + p.xMm.toFloat() * scale
+                        val sy = offsetY + p.yMm.toFloat() * scale
+                        if (idx == 0) path.moveTo(sx, sy) else path.lineTo(sx, sy)
+                    }
+                    path.close()
+                    drawPath(path, color = floorColor)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProjectNameDialog(
     title: String,
     initialName: String,
     confirmLabel: String,
@@ -329,7 +511,7 @@ private fun ApartmentNameDialog(
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = { Text("Název bytu") },
+                label = { Text(stringResource(R.string.projects_name_label)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -344,7 +526,7 @@ private fun ApartmentNameDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Zrušit")
+                Text(stringResource(R.string.action_cancel))
             }
         }
     )

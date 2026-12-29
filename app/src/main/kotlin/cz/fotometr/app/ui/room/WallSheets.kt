@@ -1,21 +1,24 @@
 package cz.fotometr.app.ui.room
 
-import androidx.compose.foundation.clickable
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -28,13 +31,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cz.fotometr.app.R
 import cz.fotometr.app.domain.geometry.LengthLimits
-import cz.fotometr.app.domain.geometry.RoomEditing
 import cz.fotometr.app.domain.geometry.RoomGeometry
 import cz.fotometr.app.domain.geometry.defaultSizeOf
 import cz.fotometr.app.domain.model.DisplayUnit
@@ -45,12 +49,80 @@ import cz.fotometr.app.domain.model.WallElementType
 import cz.fotometr.app.ui.common.ChipRow
 import cz.fotometr.app.ui.common.EditSheet
 import cz.fotometr.app.ui.common.LengthField
+import cz.fotometr.app.ui.common.labelRes
+import cz.fotometr.app.ui.icons.FotometrIcons
 import kotlin.math.roundToInt
 
+private const val PARTITION_MM = 150
+private const val BEARING_MM = 400
 private val DoorWidthsMm = listOf(600, 700, 800, 900)
-private val DoorHeightsMm = listOf(1970, 2100)
-private val PartitionThicknessesMm = listOf(100, 150, 300, 450)
+private const val NEW_ELEMENT_DISTANCE_MM = 500
 
+/**
+ * The room with the new length of a wall, or null when that length is impossible without turning
+ * the room inside out (e.g. shortening an L-shape arm past its notch). That is explained to the user.
+ */
+fun resizeWallOrExplain(context: Context, room: Room, wallIndex: Int, lengthMm: Int): Room? {
+    if (lengthMm == RoomGeometry.wallLengthMm(room, wallIndex).roundToInt()) return room
+    val resized = RoomGeometry.updateWallLength(room, wallIndex, lengthMm.toDouble())
+    if (resized !== room) return resized
+    Toast.makeText(context, context.getString(R.string.room_wall_length_impossible), Toast.LENGTH_LONG).show()
+    return null
+}
+
+/** Opened by tapping the length of a wall in the plan. */
+@Composable
+fun WallLengthDialog(
+    room: Room,
+    wallIndex: Int,
+    displayUnit: DisplayUnit,
+    onDismiss: () -> Unit,
+    onUpdateRoom: (Room) -> Unit
+) {
+    val context = LocalContext.current
+    var lengthMm by remember { mutableStateOf<Int?>(RoomGeometry.wallLengthMm(room, wallIndex).roundToInt()) }
+
+    fun save() {
+        val resized = lengthMm?.let { resizeWallOrExplain(context, room, wallIndex, it) } ?: return
+        onUpdateRoom(resized)
+        onDismiss()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.room_wall_length_title, wallIndex + 1)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                LengthField(
+                    label = stringResource(R.string.room_wall_length),
+                    valueMm = lengthMm,
+                    onValueChange = { lengthMm = it },
+                    unit = displayUnit,
+                    allowedMm = LengthLimits.WALL,
+                    onDone = ::save,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = stringResource(R.string.room_length_ortho_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = ::save, enabled = lengthMm != null, modifier = Modifier.height(48.dp)) {
+                Text(stringResource(R.string.action_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+    )
+}
+
+/** Length, thickness and elements of one wall. */
 @Composable
 fun WallSheet(
     room: Room,
@@ -58,32 +130,32 @@ fun WallSheet(
     displayUnit: DisplayUnit,
     onDismiss: () -> Unit,
     onUpdateRoom: (Room) -> Unit,
-    onAddElement: () -> Unit,
-    onEditElement: (WallElement) -> Unit
+    onOpenElement: (WallElement?) -> Unit
 ) {
+    val context = LocalContext.current
     val currentLengthMm = RoomGeometry.wallLengthMm(room, wallIndex).roundToInt()
-    var lengthMm by remember(room, wallIndex) { mutableStateOf<Int?>(currentLengthMm) }
-    var thicknessMm by remember(room, wallIndex) { mutableStateOf<Int?>(room.thicknessForWall(wallIndex)) }
+    val currentThicknessMm = room.thicknessForWall(wallIndex)
+    var lengthMm by remember(currentLengthMm) { mutableStateOf<Int?>(currentLengthMm) }
+    var thicknessMm by remember(currentThicknessMm) { mutableStateOf<Int?>(currentThicknessMm) }
+    val elements = room.wallElements.filter { it.wallIndex == wallIndex }.sortedBy { it.offsetFromStartMm }
+    val startIsLeft = RoomGeometry.isClockwise(room.vertices)
 
-    fun save() {
-        val length = lengthMm ?: return
-        val thickness = thicknessMm ?: return
-        val resized = if (length == currentLengthMm) room else RoomGeometry.updateWallLength(room, wallIndex, length.toDouble())
-        val updated = if (thickness == room.thicknessForWall(wallIndex)) {
-            resized
-        } else {
-            resized.copy(wallThicknessMm = resized.wallThicknessMm + (wallIndex to thickness))
-        }
-        onUpdateRoom(updated)
-        onDismiss()
+    /** Saves the typed length and thickness in one step. False when the length is impossible. */
+    fun save(): Boolean {
+        val resized = resizeWallOrExplain(context, room, wallIndex, lengthMm ?: currentLengthMm) ?: return false
+        val thickness = thicknessMm ?: currentThicknessMm
+        onUpdateRoom(
+            if (thickness == currentThicknessMm) resized else resized.copy(wallThicknessMm = resized.wallThicknessMm + (wallIndex to thickness))
+        )
+        return true
     }
 
     EditSheet(
-        title = stringResource(R.string.wall_title, wallIndex + 1),
+        title = stringResource(R.string.room_wall_title, wallIndex + 1, RoomGeometry.formatLength(currentLengthMm.toDouble(), displayUnit)),
         onDismiss = onDismiss,
         buttons = {
             Button(
-                onClick = ::save,
+                onClick = { if (save()) onDismiss() },
                 enabled = lengthMm != null && thicknessMm != null,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -95,85 +167,135 @@ fun WallSheet(
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             LengthField(
-                label = stringResource(R.string.wall_length),
+                label = stringResource(R.string.room_wall_length),
                 valueMm = lengthMm,
                 onValueChange = { lengthMm = it },
                 unit = displayUnit,
                 allowedMm = LengthLimits.WALL,
-                onDone = ::save,
                 modifier = Modifier.weight(1f)
             )
             LengthField(
-                label = stringResource(R.string.wall_thickness),
+                label = stringResource(R.string.room_wall_thickness),
                 valueMm = thicknessMm,
                 onValueChange = { thicknessMm = it },
                 unit = displayUnit,
                 allowedMm = LengthLimits.WALL_THICKNESS,
-                onDone = ::save,
                 modifier = Modifier.weight(1f)
             )
         }
         ChipRow {
-            PartitionThicknessesMm.forEach { mm ->
+            listOf(PARTITION_MM to R.string.room_thickness_partition, BEARING_MM to R.string.room_thickness_bearing).forEach { (mm, text) ->
                 FilterChip(
                     selected = thicknessMm == mm,
                     onClick = { thicknessMm = mm },
-                    label = { Text(stringResource(R.string.wall_thickness_preset, mm / 10)) },
+                    label = { Text(stringResource(text)) },
                     modifier = Modifier.height(48.dp)
                 )
             }
         }
 
-        Text(stringResource(R.string.wall_elements), style = MaterialTheme.typography.titleMedium)
-        room.wallElements.filter { it.wallIndex == wallIndex }.sortedBy { it.offsetFromStartMm }.forEach { elem ->
-            Surface(
-                tonalElevation = 2.dp,
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 56.dp)
-                    .clickable { onEditElement(elem) }
+        HorizontalDivider()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(stringResource(R.string.room_wall_elements_title, elements.size), style = MaterialTheme.typography.titleMedium)
+            FilledTonalButton(
+                onClick = { if (save()) onOpenElement(null) },
+                modifier = Modifier.height(48.dp)
             ) {
-                Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(elem.label.ifBlank { elem.type.labelCs }, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            text = "${RoomGeometry.formatLength(elem.widthMm.toDouble(), displayUnit)} × " +
-                                RoomGeometry.formatLength(elem.heightMm.toDouble(), displayUnit),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.element_edit))
-                }
+                Icon(FotometrIcons.AddElement, contentDescription = null)
+                Spacer(Modifier.width(4.dp))
+                Text(stringResource(R.string.room_add_element))
             }
         }
-        OutlinedButton(
-            onClick = onAddElement,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-        ) {
-            Icon(Icons.Default.Add, contentDescription = null)
-            Spacer(Modifier.width(6.dp))
-            Text(stringResource(R.string.element_add_action))
+        (if (startIsLeft) elements else elements.reversed()).forEach { elem ->
+            WallElementRow(
+                element = elem,
+                fromLeftMm = RoomGeometry.leftDistanceMm(room, elem),
+                fromRightMm = (currentLengthMm - RoomGeometry.leftDistanceMm(room, elem) - elem.widthMm).coerceAtLeast(0),
+                displayUnit = displayUnit,
+                onEdit = { if (save()) onOpenElement(elem) },
+                onDelete = { onUpdateRoom(room.copy(wallElements = room.wallElements.filterNot { it.id == elem.id })) }
+            )
         }
-        TextButton(
+
+        HorizontalDivider()
+        OutlinedButton(
             onClick = {
-                onUpdateRoom(RoomEditing.splitWall(room, wallIndex))
+                onUpdateRoom(RoomGeometry.splitWall(room, wallIndex))
                 onDismiss()
             },
-            enabled = currentLengthMm >= 2 * RoomEditing.MIN_WALL_MM,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp)
         ) {
-            Text(stringResource(R.string.wall_split))
+            Icon(FotometrIcons.Add, contentDescription = null)
+            Spacer(Modifier.width(6.dp))
+            Text(stringResource(R.string.room_split_wall))
         }
     }
 }
 
-/** Adds a new element to a wall or edits an existing one. */
+@Composable
+private fun WallElementRow(
+    element: WallElement,
+    fromLeftMm: Int,
+    fromRightMm: Int,
+    displayUnit: DisplayUnit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    fun length(mm: Int) = RoomGeometry.formatLength(mm.toDouble(), displayUnit)
+    val summary = stringResource(
+        R.string.room_element_summary,
+        length(element.widthMm),
+        length(element.heightMm),
+        "← ${length(fromLeftMm)} | ${length(fromRightMm)} →"
+    )
+    Surface(
+        onClick = onEdit,
+        tonalElevation = 2.dp,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = element.label.ifBlank { stringResource(element.type.labelRes()) },
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = if (element.elevationMm > 0) {
+                        stringResource(R.string.room_element_summary_sill, summary, length(element.elevationMm))
+                    } else {
+                        summary
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Icon(FotometrIcons.Edit, contentDescription = stringResource(R.string.action_edit), modifier = Modifier.size(24.dp))
+            IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
+                Icon(
+                    FotometrIcons.Delete,
+                    contentDescription = stringResource(R.string.action_delete),
+                    tint = MaterialTheme.colorScheme.error
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Adds an element to a wall ([existing] is null) or edits all values of an existing one.
+ * A new door is placed to the left or right of a point measured on the wall, everything else by
+ * the distance of its nearer edge from either corner.
+ */
 @Composable
 fun WallElementSheet(
     room: Room,
@@ -183,14 +305,12 @@ fun WallElementSheet(
     onDismiss: () -> Unit,
     onSave: (WallElement) -> Unit,
     onDelete: () -> Unit,
-    onOpenWall: () -> Unit
+    onOpenWall: (() -> Unit)?
 ) {
     val wallMm = RoomGeometry.wallLengthMm(room, wallIndex).roundToInt()
     // Seen from inside the room, walls of a clockwise outline run from left to right.
-    val startIsLeft = remember(room.vertices) { RoomGeometry.isClockwise(room.vertices) }
-    val initial = remember(existing?.id) {
-        existing ?: newElement(WallElementType.DOOR, wallIndex, wallMm, room.ceilingHeightMm)
-    }
+    val startIsLeft = RoomGeometry.isClockwise(room.vertices)
+    val initial = remember(existing?.id) { existing ?: newElement(WallElementType.DOOR, wallIndex, room.ceilingHeightMm) }
 
     var type by remember(initial.id) { mutableStateOf(initial.type) }
     var label by remember(initial.id) { mutableStateOf(initial.label) }
@@ -198,45 +318,105 @@ fun WallElementSheet(
     var heightMm by remember(initial.id) { mutableStateOf<Int?>(initial.heightMm) }
     var elevationMm by remember(initial.id) { mutableStateOf<Int?>(initial.elevationMm) }
     var depthMm by remember(initial.id) { mutableStateOf<Int?>(initial.depthMm) }
-    var offsetMm by remember(initial.id) { mutableStateOf<Int?>(initial.offsetFromStartMm) }
+    var leftMm by remember(initial.id) {
+        mutableStateOf<Int?>(if (existing == null) NEW_ELEMENT_DISTANCE_MM.coerceAtMost(wallMm) else RoomGeometry.leftDistanceMm(room, existing))
+    }
     var swing by remember(initial.id) { mutableStateOf(initial.doorSwing) }
 
+    val placedByPoint = existing == null && type == WallElementType.DOOR
+    val maxLeftMm = if (placedByPoint) wallMm else (wallMm - (widthMm ?: 0)).coerceAtLeast(0)
+    val leftRange = 0..maxLeftMm
     val widthRange = LengthLimits.ELEMENT_WIDTH.first..wallMm.coerceIn(LengthLimits.ELEMENT_WIDTH)
-    val maxOffset = (wallMm - (widthMm ?: 0)).coerceAtLeast(0)
-    val offsetRange = 0..maxOffset
-    val hasSill = type != WallElementType.DOOR
+    val hasLabel = type == WallElementType.CUSTOM || initial.label.isNotBlank()
+    val hasElevation = type != WallElementType.DOOR
     val hasDepth = type == WallElementType.RADIATOR || type == WallElementType.NICHE || type == WallElementType.CUSTOM
+    var overlaps by remember(type, widthMm, leftMm) { mutableStateOf(false) }
 
-    fun changeWidth(mm: Int?) {
-        widthMm = mm
-        if (mm != null) offsetMm = offsetMm?.coerceAtMost((wallMm - mm).coerceAtLeast(0))
-    }
-
-    fun result(): WallElement? {
+    /** The element with its left edge [left] mm from the left corner, or null while a value is unusable. */
+    fun elementAt(left: Int): WallElement? {
+        val width = widthMm ?: return null
+        val fitted = left.coerceIn(0, (wallMm - width).coerceAtLeast(0))
         return initial.copy(
             type = type,
-            label = if (type == WallElementType.CUSTOM) label.trim() else "",
-            offsetFromStartMm = offsetMm?.takeIf { it in offsetRange } ?: return null,
-            widthMm = widthMm ?: return null,
+            label = if (hasLabel) label.trim() else "",
+            offsetFromStartMm = if (startIsLeft) fitted else (wallMm - fitted - width).coerceAtLeast(0),
+            widthMm = width,
             heightMm = heightMm ?: return null,
-            elevationMm = if (hasSill) elevationMm ?: return null else 0,
+            elevationMm = if (hasElevation) elevationMm ?: return null else 0,
             depthMm = if (hasDepth) depthMm ?: return null else 0,
             doorSwing = swing
         )
     }
 
+    val left = leftMm?.takeIf { it in leftRange }
+    val canSave = left != null && elementAt(left) != null
+
+    fun save(element: WallElement?) {
+        if (element == null) return
+        overlaps = RoomGeometry.hasWallElementOverlap(
+            room.wallElements, wallIndex, element.offsetFromStartMm, element.widthMm, excludeElementId = element.id, type = element.type
+        )
+        if (!overlaps) onSave(element)
+    }
+
+    fun changeWidth(mm: Int?) {
+        widthMm = mm
+        if (mm != null && !placedByPoint) leftMm = leftMm?.coerceIn(0, (wallMm - mm).coerceAtLeast(0))
+    }
+
+    fun changeType(newType: WallElementType) {
+        if (newType == type) return
+        val size = defaultSizeOf(newType, room.ceilingHeightMm)
+        type = newType
+        heightMm = size.heightMm
+        elevationMm = size.elevationMm
+        depthMm = size.depthMm
+        // A measured width stays, only the kind was wrong.
+        if (existing == null) {
+            val width = size.widthMm.coerceIn(widthRange)
+            widthMm = width
+            if (newType != WallElementType.DOOR) leftMm = leftMm?.coerceIn(0, (wallMm - width).coerceAtLeast(0))
+        }
+    }
+
     EditSheet(
-        title = stringResource(if (existing == null) R.string.element_add else R.string.element_edit),
+        title = stringResource(if (existing == null) R.string.room_element_new_title else R.string.room_element_edit_title),
         onDismiss = onDismiss,
         buttons = {
-            Button(
-                onClick = { result()?.let(onSave) },
-                enabled = result() != null,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-            ) {
-                Text(stringResource(if (existing == null) R.string.element_add_action else R.string.action_save))
+            if (overlaps) {
+                Text(
+                    text = stringResource(R.string.room_element_overlap),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            if (placedByPoint) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(R.string.room_place_left to true, R.string.room_place_right to false).forEach { (text, leftOfPoint) ->
+                        Button(
+                            onClick = {
+                                if (left != null) save(elementAt(if (leftOfPoint) left - (widthMm ?: 0) else left))
+                            },
+                            enabled = canSave,
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(56.dp)
+                        ) {
+                            Text(stringResource(text), maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+            } else {
+                Button(
+                    onClick = { if (left != null) save(elementAt(left)) },
+                    enabled = canSave,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                ) {
+                    Text(stringResource(if (existing == null) R.string.room_add_to_wall else R.string.action_save))
+                }
             }
             if (existing != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -248,13 +428,15 @@ fun WallElementSheet(
                     ) {
                         Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error)
                     }
-                    TextButton(
-                        onClick = onOpenWall,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                    ) {
-                        Text(stringResource(R.string.wall_open, wallIndex + 1))
+                    if (onOpenWall != null) {
+                        TextButton(
+                            onClick = onOpenWall,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        ) {
+                            Text(stringResource(R.string.room_open_wall, wallIndex + 1))
+                        }
                     }
                 }
             }
@@ -264,47 +446,41 @@ fun WallElementSheet(
             WallElementType.entries.forEach { t ->
                 FilterChip(
                     selected = type == t,
-                    onClick = {
-                        if (t != type) {
-                            val size = defaultSizeOf(t, room.ceilingHeightMm)
-                            type = t
-                            heightMm = size.heightMm
-                            elevationMm = size.elevationMm
-                            depthMm = size.depthMm
-                            // A measured width and position stay, only the kind was wrong.
-                            if (existing == null) changeWidth(size.widthMm.coerceIn(widthRange))
-                        }
-                    },
-                    label = { Text(t.labelCs) },
+                    onClick = { changeType(t) },
+                    label = { Text(stringResource(t.labelRes())) },
                     modifier = Modifier.height(48.dp)
                 )
             }
         }
-        if (type == WallElementType.CUSTOM) {
+        if (hasLabel) {
             OutlinedTextField(
                 value = label,
                 onValueChange = { label = it },
-                label = { Text(stringResource(R.string.element_name)) },
+                label = { Text(stringResource(R.string.room_element_name_label)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
         }
 
         if (type == WallElementType.DOOR) {
+            Text(stringResource(R.string.room_door_width_cm), style = MaterialTheme.typography.labelMedium)
             ChipRow {
                 DoorWidthsMm.filter { it <= wallMm }.forEach { mm ->
                     FilterChip(
                         selected = widthMm == mm,
                         onClick = { changeWidth(mm) },
-                        label = { Text(stringResource(R.string.width_preset, mm / 10)) },
+                        label = { Text("${mm / 10}") },
                         modifier = Modifier.height(48.dp)
                     )
                 }
-                DoorHeightsMm.forEach { mm ->
+            }
+            Text(stringResource(R.string.room_door_height_cm), style = MaterialTheme.typography.labelMedium)
+            ChipRow {
+                listOf(1970 to R.string.room_door_height_197, 2100 to R.string.room_door_height_210).forEach { (mm, text) ->
                     FilterChip(
                         selected = heightMm == mm,
                         onClick = { heightMm = mm },
-                        label = { Text(stringResource(R.string.height_preset, mm / 10)) },
+                        label = { Text(stringResource(text)) },
                         modifier = Modifier.height(48.dp)
                     )
                 }
@@ -312,7 +488,7 @@ fun WallElementSheet(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             LengthField(
-                label = stringResource(R.string.width),
+                label = stringResource(R.string.room_width),
                 valueMm = widthMm,
                 onValueChange = ::changeWidth,
                 unit = displayUnit,
@@ -320,7 +496,7 @@ fun WallElementSheet(
                 modifier = Modifier.weight(1f)
             )
             LengthField(
-                label = stringResource(R.string.height),
+                label = stringResource(R.string.room_height),
                 valueMm = heightMm,
                 onValueChange = { heightMm = it },
                 unit = displayUnit,
@@ -328,21 +504,19 @@ fun WallElementSheet(
                 modifier = Modifier.weight(1f)
             )
         }
-        if (hasSill || hasDepth) {
+        if (hasElevation) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (hasSill) {
-                    LengthField(
-                        label = stringResource(if (type == WallElementType.WINDOW) R.string.sill_height else R.string.above_floor),
-                        valueMm = elevationMm,
-                        onValueChange = { elevationMm = it },
-                        unit = displayUnit,
-                        allowedMm = LengthLimits.ELEVATION,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                LengthField(
+                    label = stringResource(if (type == WallElementType.WINDOW) R.string.room_sill_height else R.string.room_from_floor),
+                    valueMm = elevationMm,
+                    onValueChange = { elevationMm = it },
+                    unit = displayUnit,
+                    allowedMm = LengthLimits.ELEVATION,
+                    modifier = Modifier.weight(1f)
+                )
                 if (hasDepth) {
                     LengthField(
-                        label = stringResource(R.string.depth),
+                        label = stringResource(R.string.room_depth),
                         valueMm = depthMm,
                         onValueChange = { depthMm = it },
                         unit = displayUnit,
@@ -353,37 +527,33 @@ fun WallElementSheet(
             }
         }
 
+        if (placedByPoint) {
+            Text(stringResource(R.string.room_wall_point), style = MaterialTheme.typography.labelMedium)
+        }
         // Measure from whichever corner is reachable, the other distance follows.
-        val leftField: @Composable (Modifier) -> Unit = { fieldModifier ->
-            LengthField(
-                label = stringResource(if (startIsLeft) R.string.from_left_corner else R.string.from_right_corner),
-                valueMm = offsetMm?.takeIf { it in offsetRange },
-                onValueChange = { offsetMm = it },
-                unit = displayUnit,
-                allowedMm = offsetRange,
-                modifier = fieldModifier
-            )
-        }
-        val rightField: @Composable (Modifier) -> Unit = { fieldModifier ->
-            LengthField(
-                label = stringResource(if (startIsLeft) R.string.from_right_corner else R.string.from_left_corner),
-                valueMm = offsetMm?.takeIf { it in offsetRange }?.let { maxOffset - it },
-                onValueChange = { offsetMm = it?.let { mm -> maxOffset - mm } },
-                unit = displayUnit,
-                allowedMm = offsetRange,
-                modifier = fieldModifier
-            )
-        }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            val fields = if (startIsLeft) listOf(leftField, rightField) else listOf(rightField, leftField)
-            fields.forEach { it(Modifier.weight(1f)) }
+            LengthField(
+                label = stringResource(R.string.room_from_left_corner),
+                valueMm = left,
+                onValueChange = { leftMm = it },
+                unit = displayUnit,
+                allowedMm = leftRange,
+                modifier = Modifier.weight(1f)
+            )
+            LengthField(
+                label = stringResource(R.string.room_from_right_corner),
+                valueMm = left?.let { maxLeftMm - it },
+                onValueChange = { leftMm = it?.let { mm -> maxLeftMm - mm } },
+                unit = displayUnit,
+                allowedMm = leftRange,
+                modifier = Modifier.weight(1f)
+            )
         }
-        if (maxOffset > 0) {
-            fun mirrored(mm: Int) = if (startIsLeft) mm else maxOffset - mm
+        if (maxLeftMm > 0) {
             Slider(
-                value = mirrored((offsetMm ?: 0).coerceIn(offsetRange)).toFloat(),
-                onValueChange = { offsetMm = mirrored(((it / 10f).roundToInt() * 10).coerceIn(offsetRange)) },
-                valueRange = 0f..maxOffset.toFloat(),
+                value = (left ?: 0).toFloat(),
+                onValueChange = { leftMm = ((it / 10f).roundToInt() * 10).coerceIn(leftRange) },
+                valueRange = 0f..maxLeftMm.toFloat(),
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -392,7 +562,7 @@ fun WallElementSheet(
             DoorSwingChips(swing = swing, startIsLeft = startIsLeft, onChange = { swing = it })
         }
         Text(
-            text = stringResource(R.string.seen_from_inside),
+            text = stringResource(R.string.room_seen_from_inside),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -412,29 +582,30 @@ private fun DoorSwingChips(swing: DoorSwing, startIsLeft: Boolean, onChange: (Do
         else -> DoorSwing.OUTWARD_RIGHT
     }
 
+    Text(stringResource(R.string.room_door_opening), style = MaterialTheme.typography.labelMedium)
     ChipRow {
         FilterChip(
             selected = !sliding && inward,
             onClick = { onChange(swingOf(true, hingeAtStart)) },
-            label = { Text(stringResource(R.string.door_inward)) },
+            label = { Text(stringResource(R.string.room_door_inward)) },
             modifier = Modifier.height(48.dp)
         )
         FilterChip(
             selected = !sliding && !inward,
             onClick = { onChange(swingOf(false, hingeAtStart)) },
-            label = { Text(stringResource(R.string.door_outward)) },
+            label = { Text(stringResource(R.string.room_door_outward)) },
             modifier = Modifier.height(48.dp)
         )
         FilterChip(
             selected = sliding,
             onClick = { onChange(DoorSwing.SLIDING) },
-            label = { Text(DoorSwing.SLIDING.labelCs) },
+            label = { Text(stringResource(R.string.room_door_sliding)) },
             modifier = Modifier.height(48.dp)
         )
     }
     if (!sliding) {
         ChipRow {
-            listOf(true to R.string.hinges_left, false to R.string.hinges_right).forEach { (left, text) ->
+            listOf(true to R.string.room_hinges_left, false to R.string.room_hinges_right).forEach { (left, text) ->
                 val atStart = left == startIsLeft
                 FilterChip(
                     selected = hingeAtStart == atStart,
@@ -447,15 +618,13 @@ private fun DoorSwingChips(swing: DoorSwing, startIsLeft: Boolean, onChange: (Do
     }
 }
 
-/** New elements start in the middle of the wall. */
-private fun newElement(type: WallElementType, wallIndex: Int, wallMm: Int, ceilingHeightMm: Int): WallElement {
+private fun newElement(type: WallElementType, wallIndex: Int, ceilingHeightMm: Int): WallElement {
     val size = defaultSizeOf(type, ceilingHeightMm)
-    val width = size.widthMm.coerceAtMost(wallMm)
     return WallElement(
         wallIndex = wallIndex,
         type = type,
-        offsetFromStartMm = (wallMm - width) / 2,
-        widthMm = width,
+        offsetFromStartMm = 0,
+        widthMm = size.widthMm,
         heightMm = size.heightMm,
         elevationMm = size.elevationMm,
         depthMm = size.depthMm

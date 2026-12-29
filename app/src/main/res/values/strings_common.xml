@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Shared actions -->
+    <string name="action_cancel">Cancel</string>
+    <string name="action_save">Save</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_ok">OK</string>
+    <string name="action_back">Back</string>
+    <string name="action_close">Close</string>
+    <string name="action_done">Done</string>
+    <string name="action_confirm">Confirm</string>
+    <string name="action_edit">Edit</string>
+    <string name="action_add">Add</string>
+    <string name="action_undo">Undo</string>
+    <string name="action_rename">Rename</string>
+    <string name="action_continue">Continue</string>
+    <string name="action_skip">Skip</string>
+    <string name="action_retry">Try again</string>
+
+    <!-- Display units -->
+    <string name="unit_meters">Metres (m)</string>
+    <string name="unit_centimeters">Centimetres (cm)</string>
+    <string name="unit_millimeters">Millimetres (mm)</string>
+
+    <!-- Length field -->
+    <string name="length_out_of_range">Enter %1$s to %2$s</string>
+    <string name="length_result">= %1$s</string>
+
+    <!-- Wall element types -->
+    <string name="element_door">Door</string>
+    <string name="element_window">Window</string>
+    <string name="element_radiator">Radiator</string>
+    <string name="element_niche">Niche</string>
+    <string name="element_custom">Other element</string>
+
+    <!-- Door swing -->
+    <string name="door_swing_inward_left">Inward, left</string>
+    <string name="door_swing_inward_right">Inward, right</string>
+    <string name="door_swing_outward_left">Outward, left</string>
+    <string name="door_swing_outward_right">Outward, right</string>
+    <string name="door_swing_sliding">Sliding</string>
+
+    <!-- Pillar shapes -->
+    <string name="pillar_rectangular">Rectangular</string>
+    <string name="pillar_circular">Round</string>
+
+    <!-- PDF paper sizes and scales -->
+    <string name="paper_a4_landscape">A4 landscape</string>
+    <string name="paper_a4_portrait">A4 portrait</string>
+    <string name="paper_a3_landscape">A3 landscape</string>
+    <string name="pdf_scale_auto">Automatic</string>
+
+    <!-- Canvas backdrops -->
+    <string name="backdrop_architect">Drawing</string>
+    <string name="backdrop_garden">Grass &amp; sky</string>
+    <string name="backdrop_blueprint">Blueprint</string>
+
+    <!-- Default names -->
+    <string name="default_project_name">New project</string>
+    <string name="default_pillar_label">Pillar</string>
+</resources>

@@ -1,26 +1,18 @@
 package cz.fotometr.app.ui.room
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -30,152 +22,131 @@ import cz.fotometr.app.domain.geometry.LengthLimits
 import cz.fotometr.app.domain.geometry.RoomGeometry
 import cz.fotometr.app.domain.model.DisplayUnit
 import cz.fotometr.app.domain.model.Room
+import cz.fotometr.app.ui.common.EditSheet
 import cz.fotometr.app.ui.common.LengthField
 import cz.fotometr.app.ui.common.RoomNameField
 
-private enum class RoomTemplate(val labelCs: String) {
-    RECTANGLE("Obdélník"),
-    L_SHAPE("Tvar L"),
-    T_SHAPE("Tvar T")
+private enum class RoomTemplate(@StringRes val labelRes: Int) {
+    RECTANGLE(R.string.manual_template_rectangle),
+    L_SHAPE(R.string.manual_template_l),
+    T_SHAPE(R.string.manual_template_t)
 }
 
-/** Shortest part of a wall that an L or T cut leaves on each side. */
-private const val MIN_REST_MM = 100
+/** The shortest side left of a room next to its cut-out. */
+private const val MIN_ARM_MM = 300
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ManualRoomSheet(
-    defaultName: String,
+    defaultRoomNumber: Int,
     displayUnit: DisplayUnit,
     onDismiss: () -> Unit,
     onCreateRoom: (Room) -> Unit
 ) {
-    var template by rememberSaveable { mutableStateOf(RoomTemplate.RECTANGLE) }
-    var name by rememberSaveable { mutableStateOf(defaultName) }
-    var widthMm by rememberSaveable { mutableStateOf<Int?>(4000) }
-    var depthMm by rememberSaveable { mutableStateOf<Int?>(3500) }
-    var cutWidthMm by rememberSaveable { mutableStateOf<Int?>(1800) }
-    var cutDepthMm by rememberSaveable { mutableStateOf<Int?>(1500) }
-    var ceilingMm by rememberSaveable { mutableStateOf<Int?>(2500) }
+    // Stored in the room: resolved in the user's language at creation time.
+    val defaultRoomName = stringResource(R.string.manual_default_room_name, defaultRoomNumber)
+    var template by remember { mutableStateOf(RoomTemplate.RECTANGLE) }
+    var name by remember { mutableStateOf(defaultRoomName) }
+    var widthMm by remember { mutableStateOf<Int?>(4000) }
+    var lengthMm by remember { mutableStateOf<Int?>(3500) }
+    var cutWidthMm by remember { mutableStateOf<Int?>(1800) }
+    var cutLengthMm by remember { mutableStateOf<Int?>(1500) }
+    var ceilingMm by remember { mutableStateOf<Int?>(2500) }
 
-    fun cutRange(sideMm: Int?) = MIN_REST_MM..((sideMm ?: LengthLimits.ROOM_SIDE.last) - MIN_REST_MM)
+    fun cutRange(sideMm: Int?) = MIN_ARM_MM..((sideMm ?: LengthLimits.ROOM_SIDE.last) - MIN_ARM_MM).coerceAtLeast(MIN_ARM_MM)
+    val hasCut = template != RoomTemplate.RECTANGLE
 
-    fun createRoom(): Room? {
-        val roomName = name.trim().ifEmpty { defaultName }
-        val w = widthMm ?: return null
-        val d = depthMm ?: return null
+    fun result(): Room? {
+        val roomName = name.trim().ifEmpty { defaultRoomName }
+        val width = widthMm ?: return null
+        val length = lengthMm ?: return null
         val ceiling = ceilingMm ?: return null
-        if (template == RoomTemplate.RECTANGLE) return RoomGeometry.createRectangleRoom(roomName, w, d, ceiling)
-        val cutW = cutWidthMm?.takeIf { it in cutRange(w) } ?: return null
-        val cutD = cutDepthMm?.takeIf { it in cutRange(d) } ?: return null
+        if (!hasCut) return RoomGeometry.createRectangleRoom(roomName, width, length, ceiling)
+        val cutWidth = cutWidthMm?.takeIf { it in cutRange(width) } ?: return null
+        val cutLength = cutLengthMm?.takeIf { it in cutRange(length) } ?: return null
         return if (template == RoomTemplate.L_SHAPE) {
-            RoomGeometry.createLShapeRoom(roomName, w, d, cutW, cutD, ceiling)
+            RoomGeometry.createLShapeRoom(roomName, width, length, cutWidth, cutLength, ceiling)
         } else {
-            RoomGeometry.createTShapeRoom(roomName, w, d - cutD, cutW, cutD, ceiling)
+            RoomGeometry.createTShapeRoom(roomName, width, cutLength, cutWidth, length, ceiling)
         }
     }
-    val room = createRoom()
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 20.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(stringResource(R.string.manual_title), style = MaterialTheme.typography.titleLarge)
-
-                RoomNameField(name = name, onNameChange = { name = it })
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    RoomTemplate.entries.forEach { t ->
-                        FilterChip(
-                            selected = template == t,
-                            onClick = { template = t },
-                            label = { Text(t.labelCs, maxLines = 1, softWrap = false) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                        )
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    LengthField(
-                        label = stringResource(R.string.width),
-                        valueMm = widthMm,
-                        onValueChange = { widthMm = it },
-                        unit = displayUnit,
-                        allowedMm = LengthLimits.ROOM_SIDE,
-                        modifier = Modifier.weight(1f)
-                    )
-                    LengthField(
-                        label = stringResource(R.string.depth_of_room),
-                        valueMm = depthMm,
-                        onValueChange = { depthMm = it },
-                        unit = displayUnit,
-                        allowedMm = LengthLimits.ROOM_SIDE,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                if (template != RoomTemplate.RECTANGLE) {
-                    val isL = template == RoomTemplate.L_SHAPE
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        LengthField(
-                            label = stringResource(if (isL) R.string.cut_width else R.string.stem_width),
-                            valueMm = cutWidthMm?.takeIf { it in cutRange(widthMm) },
-                            onValueChange = { cutWidthMm = it },
-                            unit = displayUnit,
-                            allowedMm = cutRange(widthMm),
-                            modifier = Modifier.weight(1f)
-                        )
-                        LengthField(
-                            label = stringResource(if (isL) R.string.cut_depth else R.string.stem_depth),
-                            valueMm = cutDepthMm?.takeIf { it in cutRange(depthMm) },
-                            onValueChange = { cutDepthMm = it },
-                            unit = displayUnit,
-                            allowedMm = cutRange(depthMm),
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-
-                LengthField(
-                    label = stringResource(R.string.ceiling_height),
-                    valueMm = ceilingMm,
-                    onValueChange = { ceilingMm = it },
-                    unit = displayUnit,
-                    allowedMm = LengthLimits.CEILING,
-                    onDone = { room?.let(onCreateRoom) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-
-            // Stays visible while the form scrolls or the keyboard is open.
+    EditSheet(
+        title = stringResource(R.string.manual_title),
+        onDismiss = onDismiss,
+        buttons = {
             Button(
-                onClick = { room?.let(onCreateRoom) },
-                enabled = room != null,
+                onClick = { result()?.let(onCreateRoom) },
+                enabled = result() != null,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 12.dp)
                     .height(56.dp)
             ) {
                 Text(stringResource(R.string.manual_create))
             }
         }
+    ) {
+        RoomNameField(name = name, onNameChange = { name = it })
+
+        Text(stringResource(R.string.manual_template_heading), style = MaterialTheme.typography.labelLarge)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            RoomTemplate.entries.forEach { t ->
+                FilterChip(
+                    selected = template == t,
+                    onClick = { template = t },
+                    label = { Text(stringResource(t.labelRes)) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                )
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            LengthField(
+                label = stringResource(R.string.manual_width),
+                valueMm = widthMm,
+                onValueChange = { widthMm = it },
+                unit = displayUnit,
+                allowedMm = LengthLimits.ROOM_SIDE,
+                modifier = Modifier.weight(1f)
+            )
+            LengthField(
+                label = stringResource(R.string.manual_length),
+                valueMm = lengthMm,
+                onValueChange = { lengthMm = it },
+                unit = displayUnit,
+                allowedMm = LengthLimits.ROOM_SIDE,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        if (hasCut) {
+            val isL = template == RoomTemplate.L_SHAPE
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                LengthField(
+                    label = stringResource(if (isL) R.string.manual_cut_width else R.string.manual_wing_width),
+                    valueMm = cutWidthMm?.takeIf { it in cutRange(widthMm) },
+                    onValueChange = { cutWidthMm = it },
+                    unit = displayUnit,
+                    allowedMm = cutRange(widthMm),
+                    modifier = Modifier.weight(1f)
+                )
+                LengthField(
+                    label = stringResource(if (isL) R.string.manual_cut_length else R.string.manual_wing_length),
+                    valueMm = cutLengthMm?.takeIf { it in cutRange(lengthMm) },
+                    onValueChange = { cutLengthMm = it },
+                    unit = displayUnit,
+                    allowedMm = cutRange(lengthMm),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+        LengthField(
+            label = stringResource(R.string.manual_ceiling),
+            valueMm = ceilingMm,
+            onValueChange = { ceilingMm = it },
+            unit = displayUnit,
+            allowedMm = LengthLimits.CEILING,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }

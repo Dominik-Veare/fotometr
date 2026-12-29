@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pdfdoc_default_title">Půdorys bytu</string>
+    <string name="pdfdoc_overview_subtitle">Přehled půdorysu bytu</string>
+    <string name="pdfdoc_room_detail_subtitle">Detail místnosti</string>
+    <string name="pdfdoc_default_apartment_name">Byt</string>
+    <string name="pdfdoc_default_room_name">Místnost %1$d</string>
+    <string name="pdfdoc_date">Datum</string>
+    <string name="pdfdoc_scale">Měřítko</string>
+    <string name="pdfdoc_total_area">Celková plocha</string>
+    <string name="pdfdoc_room_count">Místností</string>
+    <string name="pdfdoc_ceiling_height">Výška stropu</string>
+    <string name="pdfdoc_area">Plocha</string>
+    <string name="pdfdoc_perimeter">Obvod</string>
+    <string name="pdfdoc_wall_area">Plocha stěn</string>
+    <string name="pdfdoc_no_rooms">Žádné změřené místnosti</string>
+    <string name="pdfdoc_ceiling_height_symbol">v</string>
+    <string name="pdfdoc_wall_prefix">S</string>
+    <string name="pdfdoc_summary_title">Přehled místností</string>
+    <string name="pdfdoc_column_room">Místnost</string>
+    <string name="pdfdoc_column_area">Plocha</string>
+    <string name="pdfdoc_column_height">Výška</string>
+    <string name="pdfdoc_column_perimeter">Obvod</string>
+    <plurals name="pdfdoc_more_rooms">
+        <item quantity="one">… a %1$d další (viz detailní stránky místností)</item>
+        <item quantity="few">… a další %1$d (viz detailní stránky místností)</item>
+        <item quantity="many">… a dalších %1$d (viz detailní stránky místností)</item>
+        <item quantity="other">… a dalších %1$d (viz detailní stránky místností)</item>
+    </plurals>
+    <string name="pdfdoc_total_floor_area">Podlahová plocha celkem</string>
+    <string name="pdfdoc_total_perimeter">Obvod místností</string>
+    <string name="pdfdoc_total_wall_area">Plocha stěn bez oken a dveří</string>
+    <string name="pdfdoc_legend_title">Legenda prvků</string>
+    <string name="pdfdoc_wall_elements_title">Prvky na stěnách</string>
+    <string name="pdfdoc_column_wall">Stěna</string>
+    <string name="pdfdoc_column_element">Prvek</string>
+    <string name="pdfdoc_column_size">Š × V</string>
+    <string name="pdfdoc_column_offset">Od rohu</string>
+    <string name="pdfdoc_column_sill">Parapet</string>
+    <string name="pdfdoc_no_wall_elements">Žádné prvky na stěnách</string>
+    <plurals name="pdfdoc_more_elements">
+        <item quantity="one">… a %1$d další prvek (nevešel se na stránku)</item>
+        <item quantity="few">… a další %1$d prvky (nevešly se na stránku)</item>
+        <item quantity="many">… a dalších %1$d prvků (nevešly se na stránku)</item>
+        <item quantity="other">… a dalších %1$d prvků (nevešly se na stránku)</item>
+    </plurals>
+    <string name="pdfdoc_pillars_title">Volně stojící prvky (sloupy)</string>
+    <string name="pdfdoc_column_name">Název</string>
+    <string name="pdfdoc_column_shape">Tvar</string>
+    <string name="pdfdoc_column_dimensions">Rozměry</string>
+    <plurals name="pdfdoc_more_pillars">
+        <item quantity="one">… a %1$d další (nevešel se na stránku)</item>
+        <item quantity="few">… a další %1$d (nevešly se na stránku)</item>
+        <item quantity="many">… a dalších %1$d (nevešly se na stránku)</item>
+        <item quantity="other">… a dalších %1$d (nevešly se na stránku)</item>
+    </plurals>
+    <string name="pdfdoc_note_title">Poznámka</string>
+    <string name="pdfdoc_error_open_output">Nepodařilo se otevřít cílový soubor pro zápis.</string>
+
+    <string name="dxfdoc_ceiling_height_symbol">v</string>
+    <string name="dxfdoc_error_open_output">Nepodařilo se otevřít cílový soubor pro zápis.</string>
+    <string name="export_png_heading">Rychlý obrázek PNG (pro poslání do chatu)</string>
+    <string name="export_save_png">Uložit obrázek PNG</string>
+    <string name="export_error_png">Chyba při exportu PNG: %1$s</string>
+</resources>

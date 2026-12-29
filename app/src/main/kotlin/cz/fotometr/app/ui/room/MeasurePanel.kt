@@ -21,11 +21,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import cz.fotometr.app.R
 import cz.fotometr.app.domain.geometry.LengthLimits
-import cz.fotometr.app.domain.geometry.RoomEditing
+import cz.fotometr.app.domain.geometry.RoomMeasuring
 import cz.fotometr.app.domain.geometry.RoomGeometry
 import cz.fotometr.app.domain.model.DisplayUnit
 import cz.fotometr.app.domain.model.Room
@@ -48,7 +49,7 @@ data class MeasureProgress(
     val currentWall: Int? get() = (step as? Step.Wall)?.index
 
     fun advance(room: Room, after: Int): MeasureProgress {
-        val next = RoomEditing.nextWallToMeasure(room, measured, skipped, after)
+        val next = RoomMeasuring.nextWallToMeasure(room, measured, skipped, after)
         return copy(step = if (next != null) Step.Wall(next) else Step.Ceiling)
     }
 
@@ -68,6 +69,7 @@ fun MeasurePanel(
     onFinish: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -80,7 +82,7 @@ fun MeasurePanel(
                 val currentMm = RoomGeometry.wallLengthMm(room, wall).roundToInt()
                 val remaining = room.vertices.indices.count {
                     it !in progress.measured && it !in progress.skipped
-                } - RoomEditing.wallsGivenByOthers(room, progress.measured).count { it !in progress.skipped }
+                } - RoomMeasuring.wallsGivenByOthers(room, progress.measured).count { it !in progress.skipped }
                 MeasureStep(
                     stepKey = wall,
                     title = stringResource(R.string.measure_wall, wall + 1),
@@ -88,25 +90,28 @@ fun MeasurePanel(
                         val changed = if (valueMm == null || abs(valueMm - currentMm) < 1) {
                             emptySet()
                         } else {
-                            RoomEditing.wallsChangedBy(room, wall, valueMm.toDouble()) intersect progress.measured
+                            RoomMeasuring.wallsChangedBy(room, wall, valueMm.toDouble()) intersect progress.measured
                         }
                         if (changed.isEmpty()) {
                             stringResource(R.string.measure_remaining, remaining.coerceAtLeast(1))
                         } else {
-                            stringResource(R.string.measure_changes_other, changed.sorted().joinToString { "S${it + 1}" })
+                            stringResource(R.string.measure_changes_other, changed.sorted().joinToString { "#${it + 1}" })
                         }
                     },
-                    label = stringResource(R.string.wall_length),
+                    label = stringResource(R.string.room_wall_length),
                     initialMm = currentMm,
                     allowedMm = LengthLimits.WALL,
                     displayUnit = displayUnit,
                     onSkip = { onProgress(progress.copy(skipped = progress.skipped + wall).advance(room, wall)) },
                     onConfirm = { mm ->
-                        val changed = RoomEditing.wallsChangedBy(room, wall, mm.toDouble())
-                        val updated = if (mm == currentMm) room else RoomGeometry.updateWallLength(room, wall, mm.toDouble())
-                        onUpdateRoom(updated)
-                        val measured = (if (mm == currentMm) progress.measured else progress.measured - changed) + wall
-                        onProgress(progress.copy(measured = measured, skipped = progress.skipped - wall).advance(updated, wall))
+                        resizeWallOrExplain(context, room, wall, mm)?.let { updated ->
+                            onUpdateRoom(updated)
+                            val changed = if (updated === room) emptySet() else RoomMeasuring.wallsChangedBy(room, wall, mm.toDouble())
+                            onProgress(
+                                progress.copy(measured = progress.measured - changed + wall, skipped = progress.skipped - wall)
+                                    .advance(updated, wall)
+                            )
+                        }
                     },
                     onFinish = onFinish
                 )
@@ -114,9 +119,9 @@ fun MeasurePanel(
 
             MeasureProgress.Step.Ceiling -> MeasureStep(
                 stepKey = "ceiling",
-                title = stringResource(R.string.ceiling_height),
+                title = stringResource(R.string.room_ceiling_title),
                 note = { stringResource(R.string.measure_last) },
-                label = stringResource(R.string.ceiling_height),
+                label = stringResource(R.string.room_ceiling_title),
                 initialMm = room.ceilingHeightMm,
                 allowedMm = LengthLimits.CEILING,
                 displayUnit = displayUnit,
@@ -129,7 +134,7 @@ fun MeasurePanel(
             )
 
             MeasureProgress.Step.Summary -> {
-                val given = RoomEditing.wallsGivenByOthers(room, progress.measured).sorted()
+                val given = RoomMeasuring.wallsGivenByOthers(room, progress.measured).sorted()
                 Text(stringResource(R.string.measure_done), style = MaterialTheme.typography.titleMedium)
                 Text(
                     text = if (given.isEmpty()) {
@@ -138,7 +143,7 @@ fun MeasurePanel(
                         stringResource(
                             R.string.measure_done_check,
                             given.joinToString {
-                                "S${it + 1} = ${RoomGeometry.formatLength(RoomGeometry.wallLengthMm(room, it), displayUnit)}"
+                                "#${it + 1} = ${RoomGeometry.formatLength(RoomGeometry.wallLengthMm(room, it), displayUnit)}"
                             }
                         )
                     },
@@ -150,7 +155,7 @@ fun MeasurePanel(
                         .fillMaxWidth()
                         .height(56.dp)
                 ) {
-                    Text(stringResource(R.string.measure_finish))
+                    Text(stringResource(R.string.action_done))
                 }
             }
         }

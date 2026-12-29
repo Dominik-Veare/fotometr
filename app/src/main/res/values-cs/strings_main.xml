@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- App-level messages (MainActivity) -->
+    <plurals name="app_corrupted_projects_warning">
+        <item quantity="one">Pozor: %1$d uložený projekt se nepodařilo načíst.</item>
+        <item quantity="few">Pozor: %1$d uložené projekty se nepodařilo načíst.</item>
+        <item quantity="many">Pozor: %1$d uložených projektů se nepodařilo načíst.</item>
+        <item quantity="other">Pozor: %1$d uložených projektů se nepodařilo načíst.</item>
+    </plurals>
+    <string name="app_storage_error">Změny se nepodařilo uložit. Zkontroluj volné místo v telefonu.</string>
+    <string name="app_doors_not_adjacent">Tyto dveře na sebe nenavazují. Přisuň místnosti dveřmi k sobě.</string>
+    <string name="app_room_copy_name">%1$s (kopie)</string>
+    <string name="app_restored_suffix">" (obnoveno)"</string>
+    <string name="app_no_file_picker">V telefonu chybí aplikace pro výběr souboru.</string>
+    <string name="app_browser_open_failed">Nepodařilo se otevřít prohlížeč.</string>
+
+    <!-- Backup and restore -->
+    <string name="backup_file_name">fotometr-zaloha-%1$s</string>
+    <string name="backup_saved">Záloha uložena (projektů: %1$d).</string>
+    <string name="backup_save_failed">Zálohu se nepodařilo uložit.</string>
+    <string name="backup_newer_version">Záloha je z novější verze Fotometru. Nejdřív aplikaci aktualizuj.</string>
+    <string name="backup_empty">Záloha neobsahuje žádný projekt.</string>
+    <string name="backup_not_a_backup">Tento soubor není záloha Fotometru.</string>
+    <string name="backup_read_failed">Soubor se nepodařilo přečíst.</string>
+    <string name="backup_restore_failed">Obnovení se nepodařilo.</string>
+    <string name="backup_nothing_new">Všechny projekty ze zálohy už v aplikaci jsou.</string>
+    <string name="backup_restored_count">Obnoveno projektů: %1$d.</string>
+
+    <!-- Projects screen -->
+    <string name="projects_settings">Nastavení</string>
+    <string name="projects_new_project">Nový projekt</string>
+    <string name="projects_empty_title">Zatím nemáš žádný projekt</string>
+    <string name="projects_empty_body">Klepni na „Nový projekt“ dole vpravo a zaměř první místnost pomocí AR kamery nebo ručně v 2D.</string>
+    <string name="projects_restore_from_backup">Obnovit ze zálohy</string>
+    <string name="projects_length_units">Jednotky délek</string>
+    <string name="projects_backup_title">Záloha projektů</string>
+    <string name="projects_backup_body">Záloha je jeden soubor se všemi projekty a fotkami místností. Ulož si ho mimo telefon (disk, e-mail) a na novém telefonu ho obnov.</string>
+    <string name="projects_backup_to_file">Zálohovat do souboru</string>
+    <string name="projects_restore_from_file">Obnovit ze souboru</string>
+    <string name="projects_testing_title">Testování a ukázka</string>
+    <string name="projects_add_test_project">Přidat zkušební projekt (3 místnosti)</string>
+    <string name="projects_open_guide">Jak na to (návod)</string>
+    <string name="projects_about_privacy">O aplikaci &amp; soukromí</string>
+    <string name="projects_default_name_numbered">Projekt %1$d</string>
+    <string name="projects_create">Vytvořit</string>
+    <string name="projects_rename_title">Přejmenovat projekt</string>
+    <string name="projects_delete_title">Smazat projekt?</string>
+    <string name="projects_delete_message">Opravdu chceš smazat „%1$s“ včetně všech jeho místností?</string>
+    <string name="projects_name_label">Název projektu</string>
+    <plurals name="projects_room_count">
+        <item quantity="one">%1$d místnost</item>
+        <item quantity="few">%1$d místnosti</item>
+        <item quantity="many">%1$d místnosti</item>
+        <item quantity="other">%1$d místností</item>
+    </plurals>
+
+    <!-- Welcome screen -->
+    <string name="welcome_badge_ar_corners">AR Rohy</string>
+    <string name="welcome_badge_ar_measuring">AR Měření</string>
+    <string name="welcome_badge_floor_plan">Půdorys</string>
+    <string name="welcome_badge_3d_model">3D Model</string>
+    <string name="welcome_badge_2d_editor">2D Editor</string>
+    <string name="welcome_badge_pdf_dxf">PDF &amp; DXF</string>
+    <string name="welcome_badge_whole_flat">Celý byt</string>
+    <string name="welcome_icon_description">Ikona Fotometr</string>
+    <string name="welcome_tagline">Zaměř místnosti kamerou, poskládej celý byt ve 2D i 3D a vyexportuj přesné podklady do PDF a DXF.</string>
+    <string name="welcome_start">Začít</string>
+    <string name="welcome_disclaimer">Upozornění: AR měření přes kameru je orientační (±1–3 cm). Pro přesný stavební výkres doporučujeme rozměry ověřit metrem nebo digitálním laserovým metrem.</string>
+
+    <!-- Onboarding guide -->
+    <string name="guide_page1_title">Zaměř místnost</string>
+    <string name="guide_page1_bullet1">Obejdi místnost s AR kamerou a klepni na každý roh podlahy, nakonec na strop.</string>
+    <string name="guide_page1_bullet2">Místnost můžeš také nakreslit ručně ze šablony.</string>
+    <string name="guide_page1_bullet3">AR je orientační (±1–3 cm) – jednu stěnu si ověř metrem nebo laserem.</string>
+    <string name="guide_page2_title">Uprav rozměry</string>
+    <string name="guide_page2_bullet1">Ve 2D editoru klepni na stěnu a zadej její přesnou délku.</string>
+    <string name="guide_page2_bullet2">Rohy posuneš tažením prstem.</string>
+    <string name="guide_page2_bullet3">Přidej dveře, okna, radiátory, niky a sloupy.</string>
+    <string name="guide_page3_title">Slož byt a exportuj</string>
+    <string name="guide_page3_bullet1">Přetáhni místnosti vedle sebe – dveře se k sobě samy přichytí.</string>
+    <string name="guide_page3_bullet2">Hotový půdorys vyexportuj do PDF nebo DXF.</string>
+    <string name="guide_page_indicator">Strana %1$d ze %2$d</string>
+    <string name="guide_start_measuring">Začít měřit</string>
+    <string name="guide_next">Další</string>
+
+    <!-- About & privacy sheet -->
+    <string name="about_privacy_title">Soukromí a data</string>
+    <string name="about_privacy_body" formatted="false">Fotometr funguje 100% offline. Kamera slouží výhradně k lokálnímu měření přes ARCore a žádné snímky ani půdorysy se nikam neodesílají.</string>
+    <string name="about_open_privacy_policy">Otevřít Zásady ochrany soukromí</string>
+</resources>

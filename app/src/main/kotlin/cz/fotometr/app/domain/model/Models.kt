@@ -4,34 +4,35 @@ import kotlinx.serialization.Serializable
 import java.util.UUID
 
 @Serializable
-enum class DisplayUnit(val suffix: String, val labelCs: String) {
-    METERS("m", "Metry (m)"),
-    CENTIMETERS("cm", "Centimetry (cm)"),
-    MILLIMETERS("mm", "Milimetry (mm)")
+/** Localised names live in `ui/common/Labels.kt`. */
+enum class DisplayUnit(val suffix: String) {
+    METERS("m"),
+    CENTIMETERS("cm"),
+    MILLIMETERS("mm")
 }
 
 @Serializable
-enum class WallElementType(val labelCs: String) {
-    DOOR("Dveře"),
-    WINDOW("Okno"),
-    RADIATOR("Radiátor"),
-    NICHE("Výklenek"),
-    CUSTOM("Jiný prvek")
+enum class WallElementType {
+    DOOR,
+    WINDOW,
+    RADIATOR,
+    NICHE,
+    CUSTOM
 }
 
 @Serializable
-enum class DoorSwing(val labelCs: String) {
-    INWARD_LEFT("Dovnitř vlevo"),
-    INWARD_RIGHT("Dovnitř vpravo"),
-    OUTWARD_LEFT("Ven vlevo"),
-    OUTWARD_RIGHT("Ven vpravo"),
-    SLIDING("Posuvné")
+enum class DoorSwing {
+    INWARD_LEFT,
+    INWARD_RIGHT,
+    OUTWARD_LEFT,
+    OUTWARD_RIGHT,
+    SLIDING
 }
 
 @Serializable
-enum class PillarShape(val labelCs: String) {
-    RECTANGULAR("Obdélníkový"),
-    CIRCULAR("Kruhový")
+enum class PillarShape {
+    RECTANGULAR,
+    CIRCULAR
 }
 
 /**
@@ -98,19 +99,23 @@ data class Room(
     val vertices: List<Point2D>,
     /** Ceiling height in mm (default 2500 mm = 2.50 m). */
     val ceilingHeightMm: Int = 2500,
-    /** Per-wall thickness in mm (indexed by wallIndex; defaults to 150 mm if absent). */
+    /** Per-wall thickness in mm (indexed by wallIndex; defaults to 400 mm nosná zeď if absent). */
     val wallThicknessMm: Map<Int, Int> = emptyMap(),
     val wallElements: List<WallElement> = emptyList(),
     val interiorElements: List<InteriorElement> = emptyList(),
     /** Position & rotation of this room inside the apartment 2D canvas (mm / degrees). */
     val offsetXMm: Double = 0.0,
     val offsetYMm: Double = 0.0,
-    val rotationDeg: Double = 0.0
+    val rotationDeg: Double = 0.0,
+    /** Free-text note from the survey (shown in the room editor and printed in the PDF). */
+    val note: String = "",
+    /** File name of the room photo inside the app's private photo folder, if any. */
+    val photoFileName: String? = null
 ) {
     fun thicknessForWall(wallIndex: Int): Int = wallThicknessMm[wallIndex] ?: DEFAULT_WALL_THICKNESS_MM
 
     companion object {
-        const val DEFAULT_WALL_THICKNESS_MM = 150
+        const val DEFAULT_WALL_THICKNESS_MM = 400
     }
 }
 

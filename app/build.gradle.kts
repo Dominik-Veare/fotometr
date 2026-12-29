@@ -1,26 +1,66 @@
+import java.util.Properties
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.compose.compiler)
   alias(libs.plugins.kotlin.serialization)
 }
 
+val localProps = Properties().apply {
+  val file = rootProject.file("local.properties")
+  if (file.exists()) {
+    file.inputStream().use { load(it) }
+  }
+}
+
+fun secretProp(key: String, envKey: String = key): String =
+  (localProps.getProperty(key) ?: System.getenv(envKey) ?: "").trim()
+
+val privacyPolicyUrl = secretProp("PRIVACY_POLICY_URL", "FOTOMETR_PRIVACY_POLICY_URL")
+  .ifBlank { "https://dominik-veare.github.io/fotometr-web/privacy-policy.html" }
+
+val keystorePath = secretProp("FOTOMETR_KEYSTORE_FILE")
+val keystorePassword = secretProp("FOTOMETR_KEYSTORE_PASSWORD")
+val keystoreAlias = secretProp("FOTOMETR_KEY_ALIAS")
+val keystoreKeyPassword = secretProp("FOTOMETR_KEY_PASSWORD")
+val hasReleaseSigning = keystorePath.isNotBlank() &&
+  keystorePassword.isNotBlank() &&
+  keystoreAlias.isNotBlank() &&
+  keystoreKeyPassword.isNotBlank() &&
+  file(keystorePath).exists()
+
 android {
   namespace = "cz.fotometr.app"
   compileSdk = 36
   defaultConfig {
-    applicationId = "cz.fotometr.app"
+    applicationId = "com.domek.fotometr"
     minSdk = 26
-    targetSdk = 35
+    targetSdk = 36
     versionCode = 1
-    versionName = "1.0"
+    versionName = "1.0.0"
+
+    buildConfigField("String", "PRIVACY_POLICY_URL", "\"${privacyPolicyUrl.replace("\"", "\\\"")}\"")
+  }
+
+  signingConfigs {
+    if (hasReleaseSigning) {
+      create("release") {
+        storeFile = file(keystorePath)
+        storePassword = keystorePassword
+        keyAlias = keystoreAlias
+        keyPassword = keystoreKeyPassword
+      }
+    }
   }
 
   buildTypes {
     release {
       isMinifyEnabled = true
       isShrinkResources = true
-      // kotlinx.serialization and ARCore bring their own keep rules
-      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      if (hasReleaseSigning) {
+        signingConfig = signingConfigs.getByName("release")
+      }
     }
   }
   compileOptions {
@@ -30,8 +70,19 @@ android {
   buildFeatures {
     compose = true
     aidl = false
-    buildConfig = false
+    buildConfig = true
     shaders = false
+  }
+
+  // Only ship the languages the app is translated into (libraries bring dozens more).
+  androidResources {
+    localeFilters += listOf("en", "cs")
+  }
+
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+    }
   }
 
   packaging {
@@ -63,7 +114,6 @@ dependencies {
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.compose.material3)
-  implementation(libs.androidx.compose.material.icons.extended)
   // ARCore & Serialization
   implementation(libs.arcore)
   implementation(libs.kotlinx.serialization.json)
@@ -76,15 +126,41 @@ dependencies {
   // Local tests: jUnit, coroutines, Android runner
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
+  // Runs android.graphics / PdfDocument on the JVM so the PDF export can be unit-tested
+  testImplementation(libs.robolectric)
 
   // Instrumented tests: jUnit rules and runners
   androidTestImplementation(libs.androidx.test.core)
   androidTestImplementation(libs.androidx.test.ext.junit)
   androidTestImplementation(libs.androidx.test.runner)
   androidTestImplementation(libs.androidx.test.espresso.core)
+}
 
-  // Navigation
-  implementation(libs.androidx.navigation3.ui)
-  implementation(libs.androidx.navigation3.runtime)
-  implementation(libs.androidx.lifecycle.viewmodel.navigation3)
+val missingReleaseConfig: List<String> = buildList {
+  if (!hasReleaseSigning) {
+    add("Release signing keystore (FOTOMETR_KEYSTORE_FILE / PASSWORD / KEY_ALIAS / KEY_PASSWORD)")
+  }
+}
+
+val verifyReleaseConfig by tasks.registering {
+  group = "verification"
+  description = "Fails release builds if the signing keystore is missing."
+  // Copy into a local so the task action captures only a serializable List<String>
+  // (referencing script-level properties here breaks the Gradle configuration cache).
+  val missing = missingReleaseConfig
+  inputs.property("missingReleaseConfig", missing)
+  doLast {
+    if (missing.isNotEmpty()) {
+      throw GradleException(
+        "Release build blocked - missing required Play Store configuration:\n - " +
+          missing.joinToString("\n - ")
+      )
+    }
+  }
+}
+
+tasks.configureEach {
+  if (name == "bundleRelease" || name == "assembleRelease") {
+    dependsOn(verifyReleaseConfig)
+  }
 }

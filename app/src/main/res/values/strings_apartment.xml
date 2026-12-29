@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Apartment editor -->
+    <plurals name="apartment_subtitle">
+        <item quantity="one">%1$d room • %2$s</item>
+        <item quantity="other">%1$d rooms • %2$s</item>
+    </plurals>
+    <string name="apartment_door_locked">Joined at door</string>
+    <string name="apartment_action_copy">Copy</string>
+    <string name="apartment_action_ar">AR scan</string>
+    <string name="apartment_action_manual">Manual 2D</string>
+    <string name="apartment_action_export">Export</string>
+    <string name="apartment_empty_title">This project has no rooms yet</string>
+    <string name="apartment_empty_hint">Use “AR scan” below to measure a room with the camera, or “Manual 2D” to enter one quickly from a template.</string>
+    <string name="apartment_cd_change_backdrop">Change background (%1$s)</string>
+    <string name="apartment_cd_toggle_dimensions">Show/hide dimensions</string>
+    <string name="apartment_cd_center">Centre view</string>
+    <string name="apartment_cd_undo">Undo last change</string>
+    <string name="apartment_snap_overlap">Rooms cannot overlap</string>
+    <string name="apartment_snap_door_linked">Doors joined • Shared wall</string>
+    <string name="apartment_canvas_ceiling">h = %1$s</string>
+    <string name="apartment_shared_doors">Shared doors</string>
+    <string name="apartment_summary">Summary</string>
+
+    <!-- Export -->
+    <string name="export_incomplete">Export could not be completed, please try again.</string>
+    <string name="export_error_pdf">PDF export failed: %1$s</string>
+    <string name="export_error_dxf">DXF export failed: %1$s</string>
+    <string name="export_generating">Generating drawing…</string>
+    <string name="export_no_viewer">No app on this phone can open this file.</string>
+    <string name="export_share_failed">The file could not be shared.</string>
+    <string name="export_title">Export floor plan – %1$s</string>
+    <string name="export_pdf_heading">PDF drawing (p. 1 whole apartment + detail of each room)</string>
+    <string name="export_scale_note">If the floor plan does not fit the paper at %1$s, the next smaller scale is used. The actual scale is always shown in the drawing header.</string>
+    <string name="export_save_pdf">Save PDF drawing</string>
+    <string name="export_dxf_heading">DXF vector drawing (CAD)</string>
+    <string name="export_save_dxf">Save DXF drawing</string>
+    <string name="export_saved_title">Export saved</string>
+    <string name="export_open">Open</string>
+    <string name="export_share">Share</string>
+
+    <!-- Shared doors sheet -->
+    <string name="doors_title">Pair shared doors</string>
+    <string name="doors_hint">Pick two doors from two adjacent rooms so they are not counted twice in the PDF and DXF.</string>
+    <string name="doors_item_title">%1$s – wall #%2$d</string>
+    <string name="doors_width">Width %1$d mm</string>
+    <string name="doors_width_linked">Width %1$d mm • Paired</string>
+    <string name="doors_unlink">Unpair</string>
+    <string name="doors_selected">Selected</string>
+    <string name="doors_select">Select</string>
+    <string name="doors_pair">Pair</string>
+
+    <!-- Apartment summary sheet -->
+    <string name="summary_title">Summary – %1$s</string>
+    <string name="summary_floor_area">Floor area</string>
+    <string name="summary_perimeter">Room perimeter (skirting)</string>
+    <string name="summary_wall_area">Wall area without windows and doors (painting)</string>
+    <string name="summary_room_count">Number of rooms</string>
+    <string name="summary_rooms_heading">Rooms</string>
+    <string name="summary_wall_area_note">Wall area = room perimeter × ceiling height, minus doors and windows.</string>
+    <string name="summary_room_line">Perimeter %1$s • Walls %2$s • Height %3$s</string>
+
+    <!-- Manual room sheet -->
+    <string name="manual_title">Create room manually</string>
+    <string name="manual_default_room_name">Room %1$d</string>
+    <string name="manual_room_name">Room name</string>
+    <string-array name="manual_quick_names">
+        <item>Lounge</item>
+        <item>Bedroom</item>
+        <item>Kitchen</item>
+        <item>Bathroom</item>
+        <item>Hallway</item>
+        <item>Room</item>
+    </string-array>
+    <string name="manual_template_heading">Shape template</string>
+    <string name="manual_template_rectangle">Rectangle</string>
+    <string name="manual_template_l">L-shape</string>
+    <string name="manual_template_t">T-shape</string>
+    <string name="manual_width">Width</string>
+    <string name="manual_length">Length</string>
+    <string name="manual_cut_width">Cut-out width</string>
+    <string name="manual_cut_length">Cut-out length</string>
+    <string name="manual_wing_width">Wing width</string>
+    <string name="manual_wing_length">Wing length</string>
+    <string name="manual_ceiling">Ceiling height</string>
+    <string name="manual_create">Create and edit in 2D</string>
+
+    <!-- 3D preview -->
+    <string name="preview3d_reset">Reset 3D</string>
+    <string name="preview3d_hint">3D preview • Drag to rotate • 2 fingers to zoom</string>
+    <string name="summary_materials_heading">Material estimate</string>
+    <string name="summary_floor_with_waste">Flooring (+10% waste)</string>
+    <string name="summary_paint_two_coats">Wall paint (2 coats, ~8 m²/l)</string>
+</resources>

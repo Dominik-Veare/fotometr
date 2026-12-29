@@ -1,5 +1,6 @@
 package cz.fotometr.app.domain.export
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -7,10 +8,9 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
-import cz.fotometr.app.domain.geometry.ApartmentEditing
+import cz.fotometr.app.domain.geometry.ApartmentSummary
 import cz.fotometr.app.domain.geometry.RoomGeometry
-import cz.fotometr.app.domain.geometry.WallLayout
-import cz.fotometr.app.domain.geometry.WallSpan
+import cz.fotometr.app.domain.geometry.WallOpenings
 import cz.fotometr.app.domain.model.Apartment
 import cz.fotometr.app.domain.model.DisplayUnit
 import cz.fotometr.app.domain.model.DoorSwing
@@ -28,6 +28,7 @@ import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
@@ -35,22 +36,20 @@ import kotlin.math.min
 import kotlin.math.sin
 
 enum class PdfPaperSize(
-    val labelCs: String,
     val widthPt: Int,
     val heightPt: Int
 ) {
-    A4_LANDSCAPE("A4 na šířku", 842, 595),
-    A4_PORTRAIT("A4 na výšku", 595, 842),
-    A3_LANDSCAPE("A3 na šířku", 1191, 842)
+    A4_LANDSCAPE(842, 595),
+    A4_PORTRAIT(595, 842),
+    A3_LANDSCAPE(1191, 842)
 }
 
 enum class PdfScaleOption(
-    val labelCs: String,
     val denominator: Int?
 ) {
-    AUTO("Automaticky", null),
-    SCALE_1_50("1 : 50", 50),
-    SCALE_1_100("1 : 100", 100)
+    AUTO(null),
+    SCALE_1_50(50),
+    SCALE_1_100(100)
 }
 
 /**
@@ -60,12 +59,10 @@ enum class PdfScaleOption(
  */
 object PdfFloorPlanExporter {
 
-    private const val PT_PER_MM = 72.0 / 25.4
+    private const val PT_PER_MM = PdfLayoutMath.PT_PER_MM
     private const val PAGE_MARGIN_PT = 28f
     private const val HEADER_HEIGHT_PT = 46f
-    private const val OVERVIEW_PADDING_PT = 36f
-    private const val DETAIL_PADDING_PT = 58f
-    private const val MIN_ROW_PT = 10.5f
+    private const val CHAIN_TEXT_PT = 7.5f
 
     private val COLOR_INK = Color.parseColor("#1A1D24")
     private val COLOR_MUTED = Color.parseColor("#5A6270")
@@ -79,91 +76,56 @@ object PdfFloorPlanExporter {
     private val COLOR_CUSTOM = Color.parseColor("#616B7A")
     private val COLOR_DIM = Color.parseColor("#C62828")
 
-    /** Scale denominator used for the overview page. A requested scale that does not fit is replaced. */
-    fun overviewScale(apartment: Apartment, paperSize: PdfPaperSize, scaleOption: PdfScaleOption): Int {
-        val drawRect = overviewLayout(paperSize).first
-        val bounds = computeBounds(apartment.rooms.flatMap { RoomGeometry.roomWorldVertices(it) })
-        return PlanScale.denominator(
-            widthMm = bounds.width,
-            heightMm = bounds.height,
-            availableWidthPt = drawRect.width() - OVERVIEW_PADDING_PT * 2f,
-            availableHeightPt = drawRect.height() - OVERVIEW_PADDING_PT * 2f,
-            requested = scaleOption.denominator
-        )
-    }
+    // Room note and photo block on the detail pages
+    private const val NOTE_MAX_LINES = 10
+    private const val NOTE_LINE_HEIGHT_PT = 10.5f
+    private const val NOTE_HEADER_HEIGHT_PT = 16f
+    private const val PHOTO_MAX_HEIGHT_PT = 190f
+    private const val PHOTO_MIN_HEIGHT_PT = 70f
+    private const val NOTE_PHOTO_GAP_PT = 8f
+    private const val SECTION_GAP_PT = 14f
 
-    /** Places of the drawing and of the panel with the table on the overview page. */
-    private fun overviewLayout(paperSize: PdfPaperSize): Pair<RectF, RectF> {
-        val left = PAGE_MARGIN_PT
-        val top = PAGE_MARGIN_PT + HEADER_HEIGHT_PT + 10f
-        val right = paperSize.widthPt - PAGE_MARGIN_PT
-        val bottom = paperSize.heightPt - PAGE_MARGIN_PT
-        return if (paperSize.widthPt >= paperSize.heightPt) {
-            val panelWidth = min(255f, (right - left) * 0.32f)
-            RectF(left, top, right - panelWidth - 14f, bottom) to RectF(right - panelWidth, top, right, bottom)
-        } else {
-            val panelHeight = min(240f, (bottom - top) * 0.35f)
-            RectF(left, top, right, bottom - panelHeight - 14f) to RectF(left, bottom - panelHeight, right, bottom)
-        }
-    }
+    /** Longer side of an embedded photo; about 240 dpi at the largest photo box. */
+    private const val PHOTO_MAX_PX = 900
 
+    /** Rows below the room rows of the overview table: floor area, perimeter and wall area totals. */
+    private const val SUMMARY_TOTAL_ROWS = 3
+
+    /**
+     * @param photoLoader decodes the photo stored under [Room.photoFileName]; may return `null` or
+     * throw (the page is then drawn without a photo). Each file is requested at most once per
+     * export and the returned bitmap is owned by the exporter, which recycles it when done.
+     */
     fun export(
         apartment: Apartment,
         outputFile: File,
         paperSize: PdfPaperSize = PdfPaperSize.A4_LANDSCAPE,
         scaleOption: PdfScaleOption = PdfScaleOption.AUTO,
-        displayUnit: DisplayUnit = DisplayUnit.METERS
-    ): File {
-        return write(ApartmentEditing.repairDoorLinks(apartment), outputFile, paperSize, scaleOption, displayUnit)
-    }
-
-    private fun write(
-        apartment: Apartment,
-        outputFile: File,
-        paperSize: PdfPaperSize,
-        scaleOption: PdfScaleOption,
-        displayUnit: DisplayUnit
+        displayUnit: DisplayUnit = DisplayUnit.METERS,
+        photoLoader: (fileName: String) -> Bitmap? = { null },
+        labels: PdfLabels = PdfLabels.Default
     ): File {
         val document = PdfDocument()
+        // PdfDocument.close() refuses to run while a page is still open, which would mask the
+        // real drawing error and leak the native document.
+        var openPage: PdfDocument.Page? = null
         val dateStr = SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(Date())
+        // Pages are only recorded until writeTo(), so photos must stay alive until the document
+        // has been written and closed.
+        val photos = PhotoSession(photoLoader)
 
         try {
-            // Page 1: Apartment overview
-            val overviewInfo = PdfDocument.PageInfo.Builder(
-                paperSize.widthPt,
-                paperSize.heightPt,
-                1
-            ).create()
-            val overviewPage = document.startPage(overviewInfo)
-            drawOverviewPage(
-                canvas = overviewPage.canvas,
-                apartment = apartment,
-                paperSize = paperSize,
-                scaleOption = scaleOption,
-                displayUnit = displayUnit,
-                dateStr = dateStr
-            )
-            document.finishPage(overviewPage)
-
-            // Pages 2..N: Per-room detailed sheets
-            apartment.rooms.forEachIndexed { index, room ->
+            for (pageIndex in 0 until pageCount(apartment)) {
                 val pageInfo = PdfDocument.PageInfo.Builder(
                     paperSize.widthPt,
                     paperSize.heightPt,
-                    index + 2
+                    pageIndex + 1
                 ).create()
                 val page = document.startPage(pageInfo)
-                drawRoomDetailPage(
-                    canvas = page.canvas,
-                    apartment = apartment,
-                    room = room,
-                    roomIndex = index,
-                    totalRooms = apartment.rooms.size,
-                    paperSize = paperSize,
-                    displayUnit = displayUnit,
-                    dateStr = dateStr
-                )
+                openPage = page
+                drawPageContent(page.canvas, apartment, pageIndex, paperSize, scaleOption, displayUnit, dateStr, photos, labels)
                 document.finishPage(page)
+                openPage = null
             }
 
             outputFile.parentFile?.mkdirs()
@@ -172,7 +134,51 @@ object PdfFloorPlanExporter {
             }
             return outputFile
         } finally {
-            document.close()
+            openPage?.let { page -> runCatching { document.finishPage(page) } }
+            runCatching { document.close() }
+            photos.close()
+        }
+    }
+
+    /**
+     * Loads every photo at most once, scaled down to what print needs so the PDF stays small,
+     * and recycles all of them in [close]. A loader that fails simply yields no photo.
+     */
+    private class PhotoSession(private val loader: (String) -> Bitmap?) {
+        private val cache = HashMap<String, Bitmap?>()
+
+        fun get(fileName: String): Bitmap? {
+            if (cache.containsKey(fileName)) return cache[fileName]
+            val bitmap = try {
+                loader(fileName)
+                    ?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+                    ?.let(::downscale)
+            } catch (e: Exception) {
+                null
+            } catch (e: OutOfMemoryError) {
+                null
+            }
+            cache[fileName] = bitmap
+            return bitmap
+        }
+
+        fun close() {
+            cache.values.forEach { bitmap -> runCatching { bitmap?.recycle() } }
+            cache.clear()
+        }
+
+        private fun downscale(source: Bitmap): Bitmap {
+            val longer = max(source.width, source.height)
+            if (longer <= PHOTO_MAX_PX) return source
+            val factor = PHOTO_MAX_PX.toFloat() / longer
+            val scaled = Bitmap.createScaledBitmap(
+                source,
+                max(1, Math.round(source.width * factor)),
+                max(1, Math.round(source.height * factor)),
+                true
+            )
+            if (scaled !== source) source.recycle()
+            return scaled
         }
     }
 
@@ -180,13 +186,71 @@ object PdfFloorPlanExporter {
     // Page 1: Apartment Overview
     // -------------------------------------------------------------------------
 
+    /** Page 0 is the apartment overview, pages 1..N are the per-room detail sheets. */
+    internal fun pageCount(apartment: Apartment): Int = 1 + apartment.rooms.size
+
+    /**
+     * Draws page [pageIndex] onto [canvas] (sized [paperSize] in PostScript points). Separate from
+     * [export] so unit tests can run the drawing code against a bitmap canvas. A bitmap returned
+     * by [photoLoader] is recycled before this returns, so [canvas] must draw immediately.
+     */
+    internal fun drawPage(
+        canvas: Canvas,
+        apartment: Apartment,
+        pageIndex: Int,
+        paperSize: PdfPaperSize,
+        scaleOption: PdfScaleOption,
+        displayUnit: DisplayUnit,
+        dateStr: String,
+        photoLoader: (fileName: String) -> Bitmap? = { null },
+        labels: PdfLabels = PdfLabels.Default
+    ) {
+        val photos = PhotoSession(photoLoader)
+        try {
+            drawPageContent(canvas, apartment, pageIndex, paperSize, scaleOption, displayUnit, dateStr, photos, labels)
+        } finally {
+            photos.close()
+        }
+    }
+
+    private fun drawPageContent(
+        canvas: Canvas,
+        apartment: Apartment,
+        pageIndex: Int,
+        paperSize: PdfPaperSize,
+        scaleOption: PdfScaleOption,
+        displayUnit: DisplayUnit,
+        dateStr: String,
+        photos: PhotoSession,
+        labels: PdfLabels
+    ) {
+        if (pageIndex == 0) {
+            drawOverviewPage(canvas, apartment, paperSize, scaleOption, displayUnit, dateStr, labels)
+        } else {
+            val roomIndex = pageIndex - 1
+            drawRoomDetailPage(
+                canvas = canvas,
+                apartment = apartment,
+                room = apartment.rooms[roomIndex],
+                roomIndex = roomIndex,
+                totalRooms = apartment.rooms.size,
+                paperSize = paperSize,
+                displayUnit = displayUnit,
+                dateStr = dateStr,
+                photos = photos,
+                labels = labels
+            )
+        }
+    }
+
     private fun drawOverviewPage(
         canvas: Canvas,
         apartment: Apartment,
         paperSize: PdfPaperSize,
         scaleOption: PdfScaleOption,
         displayUnit: DisplayUnit,
-        dateStr: String
+        dateStr: String,
+        labels: PdfLabels
     ) {
         val w = paperSize.widthPt.toFloat()
         val h = paperSize.heightPt.toFloat()
@@ -194,21 +258,53 @@ object PdfFloorPlanExporter {
 
         canvas.drawColor(Color.WHITE)
 
+        val contentTop = PAGE_MARGIN_PT + HEADER_HEIGHT_PT + 10f
         val contentLeft = PAGE_MARGIN_PT
         val contentRight = w - PAGE_MARGIN_PT
-        val (drawRect, panelRect) = overviewLayout(paperSize)
+        val contentBottom = h - PAGE_MARGIN_PT
 
-        // Compute world bounding box across all rooms
+        val drawRect: RectF
+        val panelRect: RectF
+        if (isLandscape) {
+            val panelWidth = min(255f, (contentRight - contentLeft) * 0.32f)
+            drawRect = RectF(contentLeft, contentTop, contentRight - panelWidth - 14f, contentBottom)
+            panelRect = RectF(contentRight - panelWidth, contentTop, contentRight, contentBottom)
+        } else {
+            val panelHeight = min(240f, (contentBottom - contentTop) * 0.35f)
+            drawRect = RectF(contentLeft, contentTop, contentRight, contentBottom - panelHeight - 14f)
+            panelRect = RectF(contentLeft, contentBottom - panelHeight, contentRight, contentBottom)
+        }
+
+        // Compute world bounding box across all rooms (plus mitered outer wall faces)
         val allRoomWorldVerts = apartment.rooms.map { room ->
-            room to RoomGeometry.roomWorldVertices(room)
+            room to room.vertices.map { toWorld(it, room) }
+        }
+        val allRoomOuterVerts = allRoomWorldVerts.map { (room, verts) ->
+            roomOuterVertices(room, verts)
         }
         val bounds = computeBounds(allRoomWorldVerts.flatMap { it.second })
+        // Space the drawing really needs: outer wall outlines plus door swings and niches outside them.
+        val fitBounds = computeBounds(
+            allRoomOuterVerts.flatten() +
+                allRoomWorldVerts.flatMap { (room, verts) -> verts + RoomGeometry.elementExtentPoints(verts, room) }
+        )
 
-        val scaleDenom = overviewScale(apartment, paperSize, scaleOption)
+        // Reserve inner padding for exterior bounding dimensions
+        val innerPad = 36f
+        val availW = max(40f, drawRect.width() - innerPad * 2f)
+        val availH = max(40f, drawRect.height() - innerPad * 2f)
+
+        val scaleDenom = resolveScaleDenominator(
+            boundsWidthMm = fitBounds.width,
+            boundsHeightMm = fitBounds.height,
+            availWidthPt = availW,
+            availHeightPt = availH,
+            option = scaleOption
+        )
         val ptPerMm = (PT_PER_MM / scaleDenom).toFloat()
 
-        // Total floor area
-        val totalAreaM2 = apartment.rooms.sumOf { RoomGeometry.netFloorAreaSqM(it) }
+        val summary = RoomGeometry.apartmentSummary(apartment)
+        val totalAreaM2 = summary.floorAreaSqM
 
         // Header
         drawTitleBlock(
@@ -216,11 +312,11 @@ object PdfFloorPlanExporter {
             left = contentLeft,
             top = PAGE_MARGIN_PT,
             right = contentRight,
-            title = apartment.name.ifBlank { "Půdorys bytu" },
-            subtitle = "Přehled půdorysu bytu",
+            title = apartment.name.ifBlank { labels.defaultTitle },
+            subtitle = labels.overviewSubtitle,
             rightLines = listOf(
-                "Datum: $dateStr   |   Měřítko 1 : $scaleDenom",
-                "Celková plocha: ${formatCzech(totalAreaM2, 2)} m²   |   Místností: ${apartment.rooms.size}"
+                "${labels.date}: $dateStr   |   ${labels.scale} 1 : $scaleDenom",
+                "${labels.totalArea}: ${formatCzech(totalAreaM2, 2)} m²   |   ${labels.roomCount}: ${apartment.rooms.size}"
             )
         )
 
@@ -234,41 +330,47 @@ object PdfFloorPlanExporter {
 
         // Draw apartment floor plan
         if (allRoomWorldVerts.any { it.second.size >= 3 }) {
-            val planW = (bounds.width * ptPerMm).toFloat()
-            val planH = (bounds.height * ptPerMm).toFloat()
-            val originX = drawRect.left + (drawRect.width() - planW) / 2f - (bounds.minX * ptPerMm).toFloat()
-            val originY = drawRect.top + (drawRect.height() - planH) / 2f - (bounds.minY * ptPerMm).toFloat()
+            val planW = (fitBounds.width * ptPerMm).toFloat()
+            val planH = (fitBounds.height * ptPerMm).toFloat()
+            val originX = drawRect.left + (drawRect.width() - planW) / 2f - (fitBounds.minX * ptPerMm).toFloat()
+            val originY = drawRect.top + (drawRect.height() - planH) / 2f - (fitBounds.minY * ptPerMm).toFloat()
 
             canvas.save()
             canvas.clipRect(drawRect)
 
-            // 1. Room fills
-            for ((_, verts) in allRoomWorldVerts) {
-                if (verts.size < 3) continue
-                drawPolygonFill(canvas, verts, originX, originY, ptPerMm)
+            // 1. Fused mitered outer wall mass across all rooms (snapped rooms share one solid wall)
+            for (outerVerts in allRoomOuterVerts) {
+                if (outerVerts.size < 3) continue
+                drawPolygonFill(canvas, outerVerts, originX, originY, ptPerMm, COLOR_INK)
             }
 
-            // 2. Walls & elements, walls of all rooms first so that they do not cover shared doors
-            val drawable = allRoomWorldVerts.filter { it.second.size >= 3 }
-            for ((room, verts) in drawable) drawRoomWalls(canvas, room, verts, originX, originY, ptPerMm)
-            for ((room, verts) in drawable) drawOpeningGaps(canvas, room, verts, originX, originY, ptPerMm)
-            for ((room, verts) in drawable) {
-                drawRoomElements(
+            // 2. Interior floor cutouts (carves out each room so only crisp walls remain)
+            for ((_, verts) in allRoomWorldVerts) {
+                if (verts.size < 3) continue
+                drawPolygonFill(canvas, verts, originX, originY, ptPerMm, COLOR_ROOM_FILL)
+            }
+
+            // 3. Openings, wall elements, and interior pillars
+            for ((room, verts) in allRoomWorldVerts) {
+                if (verts.size < 3) continue
+                drawRoomWallsAndElements(
                     canvas = canvas,
                     room = room,
                     verts = verts,
                     originX = originX,
                     originY = originY,
                     ptPerMm = ptPerMm,
-                    isOverview = true,
-                    displayUnit = displayUnit
+                    deduplicateSharedDoors = true,
+                    drawElementWidthLabels = false,
+                    displayUnit = displayUnit,
+                    drawWalls = false
                 )
             }
 
             // 3. Room labels
             for ((room, verts) in allRoomWorldVerts) {
                 if (verts.size < 3) continue
-                drawRoomCenterLabel(canvas, room, verts, originX, originY, ptPerMm, compact = true)
+                drawRoomCenterLabel(canvas, room, verts, originX, originY, ptPerMm, compact = true, labels = labels)
             }
 
             // 4. Overall exterior bounding dimensions
@@ -289,7 +391,7 @@ object PdfFloorPlanExporter {
                 textAlign = Paint.Align.CENTER
             }
             canvas.drawText(
-                "Žádné změřené místnosti",
+                labels.noRooms,
                 drawRect.centerX(),
                 drawRect.centerY(),
                 emptyPaint
@@ -301,32 +403,38 @@ object PdfFloorPlanExporter {
             val tableBottom = drawRoomSummaryTable(
                 canvas = canvas,
                 rooms = apartment.rooms,
+                summary = summary,
                 left = panelRect.left,
                 top = panelRect.top,
                 right = panelRect.right,
-                maxBottom = panelRect.bottom - 115f
+                maxBottom = panelRect.bottom - 115f,
+                labels = labels
             )
             drawSymbolLegend(
                 canvas = canvas,
                 left = panelRect.left,
                 top = max(tableBottom + 12f, panelRect.bottom - 108f),
-                right = panelRect.right
+                right = panelRect.right,
+                labels = labels
             )
         } else {
             val splitX = panelRect.left + panelRect.width() * 0.66f
             drawRoomSummaryTable(
                 canvas = canvas,
                 rooms = apartment.rooms,
+                summary = summary,
                 left = panelRect.left,
                 top = panelRect.top,
                 right = splitX - 10f,
-                maxBottom = panelRect.bottom
+                maxBottom = panelRect.bottom,
+                labels = labels
             )
             drawSymbolLegend(
                 canvas = canvas,
                 left = splitX + 4f,
                 top = panelRect.top,
-                right = panelRect.right
+                right = panelRect.right,
+                labels = labels
             )
         }
     }
@@ -343,7 +451,9 @@ object PdfFloorPlanExporter {
         totalRooms: Int,
         paperSize: PdfPaperSize,
         displayUnit: DisplayUnit,
-        dateStr: String
+        dateStr: String,
+        photos: PhotoSession,
+        labels: PdfLabels
     ) {
         val w = paperSize.widthPt.toFloat()
         val h = paperSize.heightPt.toFloat()
@@ -369,16 +479,25 @@ object PdfFloorPlanExporter {
         }
 
         val localVerts = room.vertices
+        val outerVerts = roomOuterVertices(room, localVerts)
+        // Net floor area, identical to what the app shows (niches added, pillars subtracted)
         val areaM2 = RoomGeometry.netFloorAreaSqM(room)
-        val perimeterMm = RoomGeometry.perimeterMm(room)
+        val perimeterMm = roomPerimeterMm(localVerts)
         val bounds = computeBounds(localVerts)
+        // Space the drawing really needs: outer wall outline plus door swings and niches outside it.
+        val fitBounds = computeBounds(outerVerts + localVerts + RoomGeometry.elementExtentPoints(localVerts, room))
 
         // Large padding so wall dimension lines and labels never clip or overlap
-        val scaleDenom = PlanScale.denominator(
-            widthMm = bounds.width,
-            heightMm = bounds.height,
-            availableWidthPt = drawRect.width() - DETAIL_PADDING_PT * 2f,
-            availableHeightPt = drawRect.height() - DETAIL_PADDING_PT * 2f
+        val innerPad = 56f
+        val availW = max(40f, drawRect.width() - innerPad * 2f)
+        val availH = max(40f, drawRect.height() - innerPad * 2f)
+
+        val scaleDenom = resolveScaleDenominator(
+            boundsWidthMm = fitBounds.width,
+            boundsHeightMm = fitBounds.height,
+            availWidthPt = availW,
+            availHeightPt = availH,
+            option = PdfScaleOption.AUTO
         )
         val ptPerMm = (PT_PER_MM / scaleDenom).toFloat()
 
@@ -388,11 +507,11 @@ object PdfFloorPlanExporter {
             left = contentLeft,
             top = PAGE_MARGIN_PT,
             right = contentRight,
-            title = room.name.ifBlank { "Místnost ${roomIndex + 1}" },
-            subtitle = "Detail místnosti (${roomIndex + 1}/$totalRooms) — ${apartment.name.ifBlank { "Byt" }}",
+            title = room.name.ifBlank { labels.defaultRoomName(roomIndex + 1) },
+            subtitle = "${labels.roomDetailSubtitle} (${roomIndex + 1}/$totalRooms) — ${apartment.name.ifBlank { labels.defaultApartmentName }}",
             rightLines = listOf(
-                "Datum: $dateStr   |   Měřítko 1 : $scaleDenom",
-                "Plocha: ${formatCzech(areaM2, 2)} m²   |   Výška stropu: ${formatCzech(room.ceilingHeightMm / 1000.0, 2)} m   |   Obvod: ${formatCzech(perimeterMm / 1000.0, 2)} m"
+                "${labels.date}: $dateStr   |   ${labels.scale} 1 : $scaleDenom   |   ${labels.ceilingHeight}: ${formatCzech(room.ceilingHeightMm / 1000.0, 2)} m",
+                "${labels.area}: ${formatCzech(areaM2, 2)} m²   |   ${labels.perimeter}: ${formatCzech(perimeterMm / 1000.0, 2)} m   |   ${labels.wallArea}: ${formatCzech(RoomGeometry.wallAreaSqM(room), 2)} m²"
             )
         )
 
@@ -404,49 +523,175 @@ object PdfFloorPlanExporter {
         canvas.drawRect(drawRect, framePaint)
 
         if (localVerts.size >= 3) {
-            val planW = (bounds.width * ptPerMm).toFloat()
-            val planH = (bounds.height * ptPerMm).toFloat()
-            val originX = drawRect.left + (drawRect.width() - planW) / 2f - (bounds.minX * ptPerMm).toFloat()
-            val originY = drawRect.top + (drawRect.height() - planH) / 2f - (bounds.minY * ptPerMm).toFloat()
+            val planW = (fitBounds.width * ptPerMm).toFloat()
+            val planH = (fitBounds.height * ptPerMm).toFloat()
+            val originX = drawRect.left + (drawRect.width() - planW) / 2f - (fitBounds.minX * ptPerMm).toFloat()
+            val originY = drawRect.top + (drawRect.height() - planH) / 2f - (fitBounds.minY * ptPerMm).toFloat()
 
             canvas.save()
             canvas.clipRect(drawRect)
 
-            drawPolygonFill(canvas, localVerts, originX, originY, ptPerMm)
-            drawRoomWalls(canvas, room, localVerts, originX, originY, ptPerMm)
-            drawRoomElements(
+            drawPolygonFill(canvas, outerVerts, originX, originY, ptPerMm, COLOR_INK)
+            drawPolygonFill(canvas, localVerts, originX, originY, ptPerMm, COLOR_ROOM_FILL)
+            drawRoomWallsAndElements(
                 canvas = canvas,
                 room = room,
                 verts = localVerts,
                 originX = originX,
                 originY = originY,
                 ptPerMm = ptPerMm,
-                isOverview = false,
-                displayUnit = displayUnit
+                deduplicateSharedDoors = false,
+                drawElementWidthLabels = true,
+                displayUnit = displayUnit,
+                drawWalls = false
             )
             drawWallDimensionsForDetail(
                 canvas = canvas,
                 room = room,
+                verts = localVerts,
                 originX = originX,
                 originY = originY,
                 ptPerMm = ptPerMm,
-                displayUnit = displayUnit
+                displayUnit = displayUnit,
+                labels = labels
             )
-            drawRoomCenterLabel(canvas, room, localVerts, originX, originY, ptPerMm, compact = false)
+            drawRoomCenterLabel(canvas, room, localVerts, originX, originY, ptPerMm, compact = false, labels = labels)
 
             canvas.restore()
         }
 
-        // Right/bottom panel: Detailed element table
-        drawRoomElementsTable(
+        // Right/bottom panel: element table, plus the room note and photo when there are any.
+        // They only ever take space from this panel, never from the floor plan: in landscape
+        // they sit under the table in the side column, in portrait in a column next to it.
+        val note = room.note.trim()
+        val photo = room.photoFileName?.takeIf { it.isNotBlank() }?.let { photos.get(it) }
+        var tableRight = tableRect.right
+        var tableBottom = tableRect.bottom
+        var extras: NotePhotoBlock? = null
+
+        if (note.isNotEmpty() || photo != null) {
+            val notePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = COLOR_INK
+                textSize = 8f
+            }
+            val extrasLeft: Float
+            val availableHeight: Float
+            if (isLandscape) {
+                extrasLeft = tableRect.left
+                // The table keeps what it needs, but never more than 55 % of the column.
+                availableHeight = max(
+                    tableRect.height() - roomElementsTableHeight(room) - SECTION_GAP_PT,
+                    tableRect.height() * 0.45f
+                )
+            } else {
+                val splitX = tableRect.left + tableRect.width() * 0.6f
+                extrasLeft = splitX + 6f
+                tableRight = splitX - 8f
+                availableHeight = tableRect.height()
+            }
+            val extrasWidth = tableRect.right - extrasLeft
+            val measure: (String) -> Float = { notePaint.measureText(it) }
+
+            val allLines = if (note.isEmpty()) {
+                emptyList()
+            } else {
+                PdfLayoutMath.wrapText(note, extrasWidth, NOTE_MAX_LINES, measure)
+            }
+            // A photo is never wider than the column, so that caps its height as well.
+            val photoMaxHeight = if (photo != null) {
+                min(PHOTO_MAX_HEIGHT_PT, extrasWidth * photo.height / photo.width)
+            } else {
+                0f
+            }
+            val layout = PdfLayoutMath.layoutNoteAndPhoto(
+                availableHeightPt = availableHeight,
+                noteLineCount = allLines.size,
+                noteLineHeightPt = NOTE_LINE_HEIGHT_PT,
+                noteHeaderHeightPt = NOTE_HEADER_HEIGHT_PT,
+                hasPhoto = photo != null,
+                photoMaxHeightPt = photoMaxHeight,
+                photoMinHeightPt = PHOTO_MIN_HEIGHT_PT,
+                gapPt = NOTE_PHOTO_GAP_PT
+            )
+            val lines = if (layout.noteLines < allLines.size) {
+                PdfLayoutMath.wrapText(note, extrasWidth, layout.noteLines, measure)
+            } else {
+                allLines
+            }
+            if (isLandscape) tableBottom = tableRect.bottom - layout.totalHeightPt - SECTION_GAP_PT
+            extras = NotePhotoBlock(extrasLeft, lines, notePaint, photo, layout)
+        }
+
+        val tableEnd = drawRoomElementsTable(
             canvas = canvas,
             room = room,
             left = tableRect.left,
             top = tableRect.top,
-            right = tableRect.right,
-            bottom = tableRect.bottom,
-            displayUnit = displayUnit
+            right = tableRight,
+            bottom = tableBottom,
+            displayUnit = displayUnit,
+            labels = labels
         )
+
+        extras?.let { block ->
+            val top = if (isLandscape) {
+                min(tableEnd + SECTION_GAP_PT, tableRect.bottom - block.layout.totalHeightPt)
+            } else {
+                tableRect.top
+            }
+            drawNoteAndPhoto(canvas, block, top, tableRect.right, labels.noteTitle)
+        }
+    }
+
+    private class NotePhotoBlock(
+        val left: Float,
+        val noteLines: List<String>,
+        val notePaint: Paint,
+        val photo: Bitmap?,
+        val layout: PdfLayoutMath.NotePhotoLayout
+    )
+
+    /** Height [drawRoomElementsTable] needs to list every wall element and pillar of [room]. */
+    private fun roomElementsTableHeight(room: Room): Float {
+        val rowH = 15f
+        val elements = if (room.wallElements.isEmpty()) 20f else rowH * room.wallElements.size
+        val pillars = if (room.interiorElements.isEmpty()) 0f else 20f + rowH * (1 + room.interiorElements.size)
+        return 31f + elements + 20f + pillars
+    }
+
+    private fun drawNoteAndPhoto(canvas: Canvas, block: NotePhotoBlock, top: Float, right: Float, noteTitle: String) {
+        var y = top
+        if (block.noteLines.isNotEmpty()) {
+            val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = COLOR_INK
+                textSize = 10f
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+            canvas.drawText(noteTitle, block.left, y + 10f, titlePaint)
+            y += NOTE_HEADER_HEIGHT_PT
+            for (line in block.noteLines) {
+                canvas.drawText(line, block.left, y + 8f, block.notePaint)
+                y += NOTE_LINE_HEIGHT_PT
+            }
+            y += NOTE_PHOTO_GAP_PT
+        }
+
+        val photo = block.photo ?: return
+        if (photo.isRecycled) return
+        val size = PdfLayoutMath.aspectFit(
+            contentWidth = photo.width.toFloat(),
+            contentHeight = photo.height.toFloat(),
+            boxWidth = right - block.left,
+            boxHeight = block.layout.photoHeightPt
+        ) ?: return
+        val target = RectF(block.left, y, block.left + size.width, y + size.height)
+        canvas.drawBitmap(photo, null, target, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_MUTED
+            style = Paint.Style.STROKE
+            strokeWidth = 0.6f
+        }
+        canvas.drawRect(target, borderPaint)
     }
 
     // -------------------------------------------------------------------------
@@ -477,8 +722,13 @@ object PdfFloorPlanExporter {
             textAlign = Paint.Align.RIGHT
         }
 
-        canvas.drawText(title, left, top + 16f, titlePaint)
-        canvas.drawText(subtitle, left, top + 31f, subtitlePaint)
+        // The right-hand info block is measured first; title and subtitle get what is left, so
+        // a long project or room name is shortened instead of printing over the info block.
+        val rightBlockWidth = rightLines.maxOfOrNull { rightPaint.measureText(it) } ?: 0f
+        val leftMaxWidth = max(60f, right - left - rightBlockWidth - 16f)
+
+        canvas.drawText(fitText(title, titlePaint, leftMaxWidth), left, top + 16f, titlePaint)
+        canvas.drawText(fitText(subtitle, subtitlePaint, leftMaxWidth), left, top + 31f, subtitlePaint)
 
         var ry = top + 15f
         for (line in rightLines) {
@@ -493,12 +743,18 @@ object PdfFloorPlanExporter {
         canvas.drawLine(left, top + HEADER_HEIGHT_PT, right, top + HEADER_HEIGHT_PT, linePaint)
     }
 
+    private fun roomOuterVertices(room: Room, verts: List<Point2D>): List<Point2D> {
+        if (verts.size < 3) return verts
+        return RoomGeometry.miteredOuterVertices(verts, room)
+    }
+
     private fun drawPolygonFill(
         canvas: Canvas,
         verts: List<Point2D>,
         originX: Float,
         originY: Float,
-        ptPerMm: Float
+        ptPerMm: Float,
+        color: Int = COLOR_ROOM_FILL
     ) {
         val path = Path()
         verts.forEachIndexed { idx, p ->
@@ -508,85 +764,56 @@ object PdfFloorPlanExporter {
         }
         path.close()
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = COLOR_ROOM_FILL
+            this.color = color
             style = Paint.Style.FILL
         }
         canvas.drawPath(path, fillPaint)
     }
 
-    private fun wallThicknessPt(room: Room, wallIndex: Int, ptPerMm: Float): Float =
-        (room.thicknessForWall(wallIndex) * ptPerMm).coerceIn(2.2f, 8.5f)
-
-    private fun gapPaint() = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.BUTT
-    }
-
-    private fun drawRoomWalls(
-        canvas: Canvas,
-        room: Room,
-        verts: List<Point2D>,
-        originX: Float,
-        originY: Float,
-        ptPerMm: Float
-    ) {
-        val n = verts.size
-        val wallPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = COLOR_INK
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.SQUARE
-        }
-        for (i in 0 until n) {
-            val a = verts[i]
-            val b = verts[(i + 1) % n]
-            wallPaint.strokeWidth = wallThicknessPt(room, i, ptPerMm)
-            canvas.drawLine(
-                originX + (a.xMm * ptPerMm).toFloat(),
-                originY + (a.yMm * ptPerMm).toFloat(),
-                originX + (b.xMm * ptPerMm).toFloat(),
-                originY + (b.yMm * ptPerMm).toFloat(),
-                wallPaint
-            )
-        }
-
-    }
-
-    /** Openings of doors and windows, needed also where the shared door itself belongs to the other room. */
-    private fun drawOpeningGaps(
-        canvas: Canvas,
-        room: Room,
-        verts: List<Point2D>,
-        originX: Float,
-        originY: Float,
-        ptPerMm: Float
-    ) {
-        val paint = gapPaint()
-        for (i in verts.indices) {
-            val a = verts[i]
-            val b = verts[(i + 1) % verts.size]
-            val len = RoomGeometry.distanceMm(a, b)
-            paint.strokeWidth = wallThicknessPt(room, i, ptPerMm) + 1.4f
-            for (span in WallLayout.openings(room, i)) {
-                fun x(mm: Double) = originX + ((a.xMm + (b.xMm - a.xMm) * mm / len) * ptPerMm).toFloat()
-                fun y(mm: Double) = originY + ((a.yMm + (b.yMm - a.yMm) * mm / len) * ptPerMm).toFloat()
-                canvas.drawLine(x(span.startMm), y(span.startMm), x(span.endMm), y(span.endMm), paint)
-            }
-        }
-    }
-
-    private fun drawRoomElements(
+    private fun drawRoomWallsAndElements(
         canvas: Canvas,
         room: Room,
         verts: List<Point2D>,
         originX: Float,
         originY: Float,
         ptPerMm: Float,
-        isOverview: Boolean,
-        displayUnit: DisplayUnit
+        deduplicateSharedDoors: Boolean,
+        drawElementWidthLabels: Boolean,
+        displayUnit: DisplayUnit,
+        drawWalls: Boolean = true
     ) {
+        val signedArea2 = polygonSignedArea2(verts)
+        val cwSign = if (signedArea2 >= 0.0) 1.0 else -1.0
         val n = verts.size
-        val gapPaint = gapPaint()
+
+        val wallPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_INK
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.SQUARE
+        }
+        val gapPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.BUTT
+        }
+
+        if (drawWalls) {
+            for (i in 0 until n) {
+                val a = verts[i]
+                val b = verts[(i + 1) % n]
+                val thicknessPt = max(1.8f, (room.thicknessForWall(i) * ptPerMm).toFloat())
+                wallPaint.strokeWidth = thicknessPt
+                canvas.drawLine(
+                    originX + (a.xMm * ptPerMm).toFloat(),
+                    originY + (a.yMm * ptPerMm).toFloat(),
+                    originX + (b.xMm * ptPerMm).toFloat(),
+                    originY + (b.yMm * ptPerMm).toFloat(),
+                    wallPaint
+                )
+            }
+        }
+
+        // Draw wall elements on top of the fused wall band (extending 0..thicknessPt outward)
         for (i in 0 until n) {
             val a = verts[i]
             val b = verts[(i + 1) % n]
@@ -597,19 +824,20 @@ object PdfFloorPlanExporter {
 
             val tx = dx / len
             val ty = dy / len
-            val outward = RoomGeometry.outwardNormal(verts, i)
-            val outX = outward.xMm
-            val outY = outward.yMm
-            val inX = -outX
-            val inY = -outY
-            val thicknessPt = wallThicknessPt(room, i, ptPerMm)
+            val inX = -ty * cwSign
+            val inY = tx * cwSign
+            val outX = ty * cwSign
+            val outY = -tx * cwSign
+            val thicknessPt = max(1.8f, (room.thicknessForWall(i) * ptPerMm).toFloat())
 
             val elements = room.wallElements.filter { it.wallIndex == i }
             for (elem in elements) {
-                // A shared door is drawn once in the overview
-                if (elem.type == WallElementType.DOOR && isOverview) {
+                var gapOnly = false
+                if (elem.type == WallElementType.DOOR && deduplicateSharedDoors) {
                     val linkedId = elem.linkedElementId
-                    if (linkedId != null && elem.id >= linkedId) continue
+                    // The partner room draws the door leaf; this side still needs its doorway gap,
+                    // otherwise the opening shows as a solid wall from this room.
+                    gapOnly = linkedId != null && elem.id >= linkedId
                 }
                 drawWallElement(
                     canvas = canvas,
@@ -627,16 +855,20 @@ object PdfFloorPlanExporter {
                     originY = originY,
                     ptPerMm = ptPerMm,
                     gapPaint = gapPaint,
-                    // Doors and windows have their own dimension chain
-                    drawWidthLabel = !isOverview && elem.type != WallElementType.DOOR && elem.type != WallElementType.WINDOW,
-                    displayUnit = displayUnit
+                    drawWidthLabel = drawElementWidthLabels,
+                    displayUnit = displayUnit,
+                    gapOnly = gapOnly
                 )
             }
         }
 
         // Draw interior pillars
         for (pillar in room.interiorElements) {
-            drawInteriorPillar(canvas, room, pillar, isOverview, originX, originY, ptPerMm)
+            // If verts are world-transformed (overview), transform pillar; if local (detail), use local
+            val isWorld = verts.firstOrNull() != room.vertices.firstOrNull() ||
+                room.offsetXMm != 0.0 || room.offsetYMm != 0.0 || room.rotationDeg != 0.0
+            val useWorld = deduplicateSharedDoors && isWorld
+            drawInteriorPillar(canvas, room, pillar, useWorld, originX, originY, ptPerMm)
         }
     }
 
@@ -657,7 +889,8 @@ object PdfFloorPlanExporter {
         ptPerMm: Float,
         gapPaint: Paint,
         drawWidthLabel: Boolean,
-        displayUnit: DisplayUnit
+        displayUnit: DisplayUnit,
+        gapOnly: Boolean = false
     ) {
         val start = elem.offsetFromStartMm.toDouble().coerceIn(0.0, wallLen)
         val end = (start + elem.widthMm.toDouble()).coerceIn(start, wallLen)
@@ -670,10 +903,17 @@ object PdfFloorPlanExporter {
         val ey = originY + ((wallStart.yMm + ty * end) * ptPerMm).toFloat()
         val widthPt = (widthMm * ptPerMm).toFloat()
 
+        val wallMidOut = thicknessPt * 0.5f
+        val msx = sx + (outX * wallMidOut).toFloat()
+        val msy = sy + (outY * wallMidOut).toFloat()
+        val mex = ex + (outX * wallMidOut).toFloat()
+        val mey = ey + (outY * wallMidOut).toFloat()
+
         when (elem.type) {
             WallElementType.DOOR -> {
-                gapPaint.strokeWidth = thicknessPt + 1.4f
-                canvas.drawLine(sx, sy, ex, ey, gapPaint)
+                gapPaint.strokeWidth = thicknessPt + 1.2f
+                canvas.drawLine(msx, msy, mex, mey, gapPaint)
+                if (gapOnly) return
 
                 val doorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = COLOR_DOOR
@@ -687,15 +927,16 @@ object PdfFloorPlanExporter {
                 }
 
                 if (elem.doorSwing == DoorSwing.SLIDING) {
-                    val off = thicknessPt * 0.25f
+                    val off1 = thicknessPt * 0.35f
+                    val off2 = thicknessPt * 0.65f
                     canvas.drawLine(
-                        sx + (outX * off).toFloat(), sy + (outY * off).toFloat(),
-                        ex + (outX * off).toFloat(), ey + (outY * off).toFloat(),
+                        sx + (outX * off1).toFloat(), sy + (outY * off1).toFloat(),
+                        ex + (outX * off1).toFloat(), ey + (outY * off1).toFloat(),
                         doorPaint
                     )
                     canvas.drawLine(
-                        sx - (outX * off).toFloat(), sy - (outY * off).toFloat(),
-                        ex - (outX * off).toFloat(), ey - (outY * off).toFloat(),
+                        sx + (outX * off2).toFloat(), sy + (outY * off2).toFloat(),
+                        ex + (outX * off2).toFloat(), ey + (outY * off2).toFloat(),
                         doorPaint
                     )
                 } else {
@@ -706,10 +947,11 @@ object PdfFloorPlanExporter {
                     val swingX = if (isInward) inX else outX
                     val swingY = if (isInward) inY else outY
 
-                    val hx = if (isLeftHinge) sx else ex
-                    val hy = if (isLeftHinge) sy else ey
-                    val lx = if (isLeftHinge) ex else sx
-                    val ly = if (isLeftHinge) ey else sy
+                    val hingeFaceOff = if (isInward) 0f else thicknessPt
+                    val hx = (if (isLeftHinge) sx else ex) + (outX * hingeFaceOff).toFloat()
+                    val hy = (if (isLeftHinge) sy else ey) + (outY * hingeFaceOff).toFloat()
+                    val lx = (if (isLeftHinge) ex else sx) + (outX * hingeFaceOff).toFloat()
+                    val ly = (if (isLeftHinge) ey else sy) + (outY * hingeFaceOff).toFloat()
 
                     val ox = hx + (swingX * widthPt).toFloat()
                     val oy = hy + (swingY * widthPt).toFloat()
@@ -733,72 +975,83 @@ object PdfFloorPlanExporter {
 
             WallElementType.WINDOW -> {
                 gapPaint.strokeWidth = thicknessPt + 1.2f
-                canvas.drawLine(sx, sy, ex, ey, gapPaint)
+                canvas.drawLine(msx, msy, mex, mey, gapPaint)
 
                 val winPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = COLOR_WINDOW
                     style = Paint.Style.STROKE
                     strokeWidth = 1.2f
                 }
-                val off = thicknessPt * 0.28f
+                val off1 = thicknessPt * 0.30f
+                val off2 = thicknessPt * 0.70f
                 canvas.drawLine(
-                    sx + (outX * off).toFloat(), sy + (outY * off).toFloat(),
-                    ex + (outX * off).toFloat(), ey + (outY * off).toFloat(),
+                    sx + (outX * off1).toFloat(), sy + (outY * off1).toFloat(),
+                    ex + (outX * off1).toFloat(), ey + (outY * off1).toFloat(),
                     winPaint
                 )
                 canvas.drawLine(
-                    sx - (outX * off).toFloat(), sy - (outY * off).toFloat(),
-                    ex - (outX * off).toFloat(), ey - (outY * off).toFloat(),
+                    sx + (outX * off2).toFloat(), sy + (outY * off2).toFloat(),
+                    ex + (outX * off2).toFloat(), ey + (outY * off2).toFloat(),
                     winPaint
                 )
-                // Jamb ticks
-                val jamb = thicknessPt * 0.5f
+                // Jamb ticks spanning inner face to outer face
                 canvas.drawLine(
-                    sx - (outX * jamb).toFloat(), sy - (outY * jamb).toFloat(),
-                    sx + (outX * jamb).toFloat(), sy + (outY * jamb).toFloat(),
+                    sx, sy,
+                    sx + (outX * thicknessPt).toFloat(), sy + (outY * thicknessPt).toFloat(),
                     winPaint
                 )
                 canvas.drawLine(
-                    ex - (outX * jamb).toFloat(), ey - (outY * jamb).toFloat(),
-                    ex + (outX * jamb).toFloat(), ey + (outY * jamb).toFloat(),
+                    ex, ey,
+                    ex + (outX * thicknessPt).toFloat(), ey + (outY * thicknessPt).toFloat(),
                     winPaint
                 )
             }
 
             WallElementType.RADIATOR -> {
-                val depthPt = max(4f, ((if (elem.depthMm > 0) elem.depthMm else 120) * ptPerMm).toFloat())
-                drawWallBox(canvas, sx, sy, ex, ey, inX, inY, depthPt, COLOR_RADIATOR, fillAlpha = 45)
+                drawWallBox(canvas, sx, sy, ex, ey, inX, inY, depthPt(elem, ptPerMm), COLOR_RADIATOR, fillAlpha = 45)
             }
 
             WallElementType.NICHE -> {
-                val depthPt = max(4f, ((if (elem.depthMm > 0) elem.depthMm else 150) * ptPerMm).toFloat())
-                drawWallBox(canvas, sx, sy, ex, ey, outX, outY, depthPt, COLOR_NICHE, fillAlpha = 35)
+                drawWallBox(canvas, sx, sy, ex, ey, outX, outY, depthPt(elem, ptPerMm), COLOR_NICHE, fillAlpha = 35)
             }
 
             WallElementType.CUSTOM -> {
-                val depthPt = max(4f, ((if (elem.depthMm > 0) elem.depthMm else 100) * ptPerMm).toFloat())
-                drawWallBox(canvas, sx, sy, ex, ey, inX, inY, depthPt, COLOR_CUSTOM, fillAlpha = 35)
+                drawWallBox(canvas, sx, sy, ex, ey, inX, inY, depthPt(elem, ptPerMm), COLOR_CUSTOM, fillAlpha = 35)
             }
         }
 
-        // Optional width label on detail pages (placed slightly inside the wall)
-        if (drawWidthLabel && widthPt >= 16f) {
-            val midX = (sx + ex) / 2f + (inX * 11f).toFloat()
-            val midY = (sy + ey) / 2f + (inY * 11f).toFloat()
+        // Optional width label on detail pages. Doors and windows are in the dimension row outside the wall.
+        val isOpening = elem.type == WallElementType.DOOR || elem.type == WallElementType.WINDOW
+        if (drawWidthLabel && !isOpening && widthPt >= 16f) {
+            val depthInsidePt = if (elem.type == WallElementType.NICHE) 0f else depthPt(elem, ptPerMm)
+            val midX = (sx + ex) / 2f + (inX * (depthInsidePt + 7f)).toFloat()
+            val midY = (sy + ey) / 2f + (inY * (depthInsidePt + 7f)).toFloat()
             val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = when (elem.type) {
-                    WallElementType.DOOR -> COLOR_DOOR
-                    WallElementType.WINDOW -> COLOR_WINDOW
                     WallElementType.RADIATOR -> COLOR_RADIATOR
                     WallElementType.NICHE -> COLOR_NICHE
-                    WallElementType.CUSTOM -> COLOR_CUSTOM
+                    else -> COLOR_CUSTOM
                 }
-                textSize = 7.5f
+                textSize = CHAIN_TEXT_PT
                 textAlign = Paint.Align.CENTER
                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             }
-            canvas.drawText(formatLength(widthMm, displayUnit), midX, midY + 2.5f, labelPaint)
+            canvas.save()
+            canvas.translate(midX, midY)
+            canvas.rotate(readableAngleDeg((ex - sx).toDouble(), (ey - sy).toDouble()))
+            canvas.drawText(formatLength(widthMm, displayUnit), 0f, CHAIN_TEXT_PT * 0.35f, labelPaint)
+            canvas.restore()
         }
+    }
+
+    /** Drawn depth of a radiator, niche or custom element; elements without a depth get a usual one. */
+    private fun depthPt(elem: WallElement, ptPerMm: Float): Float {
+        val usualMm = when (elem.type) {
+            WallElementType.RADIATOR -> 120
+            WallElementType.NICHE -> 150
+            else -> 100
+        }
+        return max(4f, (if (elem.depthMm > 0) elem.depthMm else usualMm) * ptPerMm)
     }
 
     private fun drawWallBox(
@@ -843,7 +1096,7 @@ object PdfFloorPlanExporter {
         originY: Float,
         ptPerMm: Float
     ) {
-        val center = if (useWorld) RoomGeometry.roomLocalToWorld(pillar.center, room) else pillar.center
+        val center = if (useWorld) toWorld(pillar.center, room) else pillar.center
         val cx = originX + (center.xMm * ptPerMm).toFloat()
         val cy = originY + (center.yMm * ptPerMm).toFloat()
 
@@ -887,12 +1140,14 @@ object PdfFloorPlanExporter {
         originX: Float,
         originY: Float,
         ptPerMm: Float,
-        compact: Boolean
+        compact: Boolean,
+        labels: PdfLabels
     ) {
+        val signedArea2 = polygonSignedArea2(verts)
         val areaM2 = RoomGeometry.netFloorAreaSqM(room)
-        val centroid = WallLayout.labelPoint(verts)
-        val cx = originX + (centroid.xMm * ptPerMm).toFloat()
-        val cy = originY + (centroid.yMm * ptPerMm).toFloat()
+        val labelPoint = RoomGeometry.labelPoint(verts)
+        val cx = originX + (labelPoint.xMm * ptPerMm).toFloat()
+        val cy = originY + (labelPoint.yMm * ptPerMm).toFloat()
 
         val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_INK
@@ -909,10 +1164,7 @@ object PdfFloorPlanExporter {
         val lineH = if (compact) 10f else 13f
         canvas.drawText(room.name, cx, cy - lineH * 0.6f, namePaint)
         canvas.drawText("${formatCzech(areaM2, 2)} m²", cx, cy + lineH * 0.45f, infoPaint)
-        val height = "v = ${formatCzech(room.ceilingHeightMm / 1000.0, 2)} m"
-        val roomWidth = (computeBounds(verts).width * ptPerMm).toFloat()
-        // Every room is also in the table, a tiny one has no place for the third line
-        if (infoPaint.measureText(height) <= roomWidth * 0.8f) canvas.drawText(height, cx, cy + lineH * 1.45f, infoPaint)
+        canvas.drawText("${labels.ceilingHeightSymbol} = ${formatCzech(room.ceilingHeightMm / 1000.0, 2)} m", cx, cy + lineH * 1.45f, infoPaint)
     }
 
     private fun drawOverallBoundingDimensions(
@@ -930,188 +1182,208 @@ object PdfFloorPlanExporter {
         val topY = originY + (bounds.minY * ptPerMm).toFloat()
         val bottomY = originY + (bounds.maxY * ptPerMm).toFloat()
 
-        drawDimensions(
-            canvas,
-            listOf(
-                Dimension(
-                    x1 = leftX,
-                    y1 = bottomY,
-                    x2 = rightX,
-                    y2 = bottomY,
-                    outX = 0.0,
-                    outY = 1.0,
-                    offsetPt = 18f,
-                    label = formatLength(bounds.width, displayUnit),
-                    textSizePt = 8.5f
-                ),
-                Dimension(
-                    x1 = leftX,
-                    y1 = bottomY,
-                    x2 = leftX,
-                    y2 = topY,
-                    outX = -1.0,
-                    outY = 0.0,
-                    offsetPt = 18f,
-                    label = formatLength(bounds.height, displayUnit),
-                    textSizePt = 8.5f
-                )
-            )
+        // Bottom overall width dimension
+        drawDimensionSegment(
+            canvas = canvas,
+            x1 = leftX,
+            y1 = bottomY,
+            x2 = rightX,
+            y2 = bottomY,
+            outX = 0.0,
+            outY = 1.0,
+            offsetPt = 18f,
+            label = formatLength(bounds.width, displayUnit),
+            textSizePt = 8.5f
+        )
+
+        // Left overall height dimension
+        drawDimensionSegment(
+            canvas = canvas,
+            x1 = leftX,
+            y1 = bottomY,
+            x2 = leftX,
+            y2 = topY,
+            outX = -1.0,
+            outY = 0.0,
+            offsetPt = 18f,
+            label = formatLength(bounds.height, displayUnit),
+            textSizePt = 8.5f
         )
     }
 
-    /** Doors and windows are dimensioned closer to the wall, the whole wall further out. */
+    /**
+     * Length of every wall, measured from its outer face so that thick walls never cover it. Walls
+     * with doors or windows get a second, closer row: corner to opening, opening, gap, … to the corner.
+     */
     private fun drawWallDimensionsForDetail(
         canvas: Canvas,
         room: Room,
+        verts: List<Point2D>,
         originX: Float,
         originY: Float,
         ptPerMm: Float,
-        displayUnit: DisplayUnit
+        displayUnit: DisplayUnit,
+        labels: PdfLabels
     ) {
-        val verts = room.vertices
-        val dimensions = mutableListOf<Dimension>()
-        for (i in verts.indices) {
-            val a = verts[i]
-            val b = verts[(i + 1) % verts.size]
-            val len = RoomGeometry.distanceMm(a, b)
-            if (len < 1.0) continue
-            val outward = RoomGeometry.outwardNormal(verts, i)
+        val signedArea2 = polygonSignedArea2(verts)
+        val cwSign = if (signedArea2 >= 0.0) 1.0 else -1.0
+        val n = verts.size
 
-            fun dimension(span: WallSpan, offsetPt: Float, label: String, textSizePt: Float) {
-                fun x(mm: Double) = originX + ((a.xMm + (b.xMm - a.xMm) * mm / len) * ptPerMm).toFloat()
-                fun y(mm: Double) = originY + ((a.yMm + (b.yMm - a.yMm) * mm / len) * ptPerMm).toFloat()
-                dimensions += Dimension(
-                    x1 = x(span.startMm),
-                    y1 = y(span.startMm),
-                    x2 = x(span.endMm),
-                    y2 = y(span.endMm),
-                    outX = outward.xMm,
-                    outY = outward.yMm,
-                    offsetPt = offsetPt,
-                    label = label,
-                    textSizePt = textSizePt
+        fun wallThicknessPt(wall: Int) = max(1.8f, room.thicknessForWall(wall) * ptPerMm)
+        fun dimensionOffsetPt(wall: Int) =
+            wallThicknessPt(wall) + if (WallOpenings.dimensionChain(room, wall).isEmpty()) 16f else 34f
+        fun isInnerCorner(corner: Int): Boolean {
+            val before = verts[(corner + n - 1) % n]
+            val at = verts[corner]
+            val after = verts[(corner + 1) % n]
+            val cross = (at.xMm - before.xMm) * (after.yMm - at.yMm) - (at.yMm - before.yMm) * (after.xMm - at.xMm)
+            return cross * cwSign < 0.0
+        }
+
+        for (i in 0 until n) {
+            val a = verts[i]
+            val b = verts[(i + 1) % n]
+            val dx = b.xMm - a.xMm
+            val dy = b.yMm - a.yMm
+            val len = hypot(dx, dy)
+            if (len < 1.0) continue
+
+            val tx = dx / len
+            val ty = dy / len
+            val outX = ty * cwSign
+            val outY = -tx * cwSign
+
+            val x1 = originX + (a.xMm * ptPerMm).toFloat()
+            val y1 = originY + (a.yMm * ptPerMm).toFloat()
+            val x2 = originX + (b.xMm * ptPerMm).toFloat()
+            val y2 = originY + (b.yMm * ptPerMm).toFloat()
+
+            val thicknessPt = wallThicknessPt(i)
+            val chain = WallOpenings.dimensionChain(room, i)
+            // In a notch the lines of both walls cross: each label moves to the part of its line that is free.
+            val takenAtStart = if (isInnerCorner(i)) dimensionOffsetPt((i + n - 1) % n) + 14f else 0f
+            val takenAtEnd = if (isInnerCorner((i + 1) % n)) dimensionOffsetPt((i + 1) % n) + 14f else 0f
+            drawDimensionSegment(
+                canvas = canvas,
+                x1 = x1,
+                y1 = y1,
+                x2 = x2,
+                y2 = y2,
+                outX = outX,
+                outY = outY,
+                offsetPt = dimensionOffsetPt(i),
+                label = "${labels.wallPrefix}${i + 1}: ${formatLength(len, displayUnit)}",
+                textSizePt = 8.5f,
+                extensionFromPt = thicknessPt,
+                takenAtStartPt = takenAtStart,
+                takenAtEndPt = takenAtEnd
+            )
+
+            var previousInside = false
+            for (span in chain) {
+                val spanLabel = formatChainLength(span.lengthMm, displayUnit)
+                // A label wider than its span goes to the other side of the line, away from its neighbours.
+                val fits = span.lengthMm * ptPerMm >= spanLabel.length * CHAIN_TEXT_PT * 0.6f
+                val inside = !fits && !previousInside
+                previousInside = inside
+                drawDimensionSegment(
+                    canvas = canvas,
+                    x1 = x1 + (tx * span.startMm * ptPerMm).toFloat(),
+                    y1 = y1 + (ty * span.startMm * ptPerMm).toFloat(),
+                    x2 = x1 + (tx * span.endMm * ptPerMm).toFloat(),
+                    y2 = y1 + (ty * span.endMm * ptPerMm).toFloat(),
+                    outX = outX,
+                    outY = outY,
+                    offsetPt = thicknessPt + 15f,
+                    label = spanLabel,
+                    textSizePt = CHAIN_TEXT_PT,
+                    extensionFromPt = thicknessPt,
+                    labelOffsetPt = if (inside) -6.5f else 6.5f
                 )
             }
-
-            val openings = WallLayout.openingDimensions(room, i)
-            openings.forEach { dimension(it, 21f, formatLengthCompact(it.lengthMm, displayUnit), 7f) }
-            dimension(
-                span = WallSpan(0.0, len),
-                offsetPt = if (openings.isEmpty()) 22f else 40f,
-                label = "S${i + 1}: ${formatLength(len, displayUnit)}",
-                textSizePt = 8.5f
-            )
         }
-        drawDimensions(canvas, dimensions)
     }
 
-    /** Dimension of the segment 1-2, drawn [offsetPt] away from it in the outward direction. */
-    private class Dimension(
-        val x1: Float,
-        val y1: Float,
-        val x2: Float,
-        val y2: Float,
-        val outX: Double,
-        val outY: Double,
-        val offsetPt: Float,
-        val label: String,
-        val textSizePt: Float
+    private fun drawDimensionSegment(
+        canvas: Canvas,
+        x1: Float,
+        y1: Float,
+        x2: Float,
+        y2: Float,
+        outX: Double,
+        outY: Double,
+        offsetPt: Float,
+        label: String,
+        textSizePt: Float,
+        extensionFromPt: Float = 0f,
+        labelOffsetPt: Float = 8f,
+        takenAtStartPt: Float = 0f,
+        takenAtEndPt: Float = 0f
     ) {
-        val lineX1 = x1 + (outX * offsetPt).toFloat()
-        val lineY1 = y1 + (outY * offsetPt).toFloat()
-        val lineX2 = x2 + (outX * offsetPt).toFloat()
-        val lineY2 = y2 + (outY * offsetPt).toFloat()
-        val length = hypot(x2 - x1, y2 - y1)
-
-        val lineBox = RectF(min(lineX1, lineX2), min(lineY1, lineY2), max(lineX1, lineX2), max(lineY1, lineY2))
-            .apply { inset(-0.5f, -0.5f) }
-    }
-
-    /** Lines first, then labels moved along their lines so that they do not cover each other at inner corners. */
-    private fun drawDimensions(canvas: Canvas, dimensions: List<Dimension>) {
-        dimensions.forEach { drawDimensionLines(canvas, it) }
-        val labels = mutableListOf<RectF>()
-        dimensions.forEach { dimension ->
-            val otherLines = dimensions.filter { it !== dimension }.map { it.lineBox }
-            labels += drawDimensionLabel(canvas, dimension, otherLines + labels)
-        }
-    }
-
-    private fun drawDimensionLines(canvas: Canvas, dimension: Dimension) = with(dimension) {
         val dimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_DIM
             strokeWidth = 0.75f
             style = Paint.Style.STROKE
         }
-        val extGap = 4f
-        val extOver = 5f
-        canvas.drawLine(
-            x1 + (outX * extGap).toFloat(), y1 + (outY * extGap).toFloat(),
-            lineX1 + (outX * extOver).toFloat(), lineY1 + (outY * extOver).toFloat(),
-            dimPaint
-        )
-        canvas.drawLine(
-            x2 + (outX * extGap).toFloat(), y2 + (outY * extGap).toFloat(),
-            lineX2 + (outX * extOver).toFloat(), lineY2 + (outY * extOver).toFloat(),
-            dimPaint
-        )
-
-        // Main dimension line
-        canvas.drawLine(lineX1, lineY1, lineX2, lineY2, dimPaint)
-
-        // 45-degree ticks
-        if (length > 1f) {
-            val tx = (x2 - x1) / length
-            val ty = (y2 - y1) / length
-            val tick = 3.5
-            val vx = ((tx + outX) * 0.70710678 * tick).toFloat()
-            val vy = ((ty + outY) * 0.70710678 * tick).toFloat()
-            canvas.drawLine(lineX1 - vx, lineY1 - vy, lineX1 + vx, lineY1 + vy, dimPaint)
-            canvas.drawLine(lineX2 - vx, lineY2 - vy, lineX2 + vx, lineY2 + vy, dimPaint)
-        }
-    }
-
-    /** Returns the place taken by the label. */
-    private fun drawDimensionLabel(canvas: Canvas, dimension: Dimension, occupied: List<RectF>): RectF = with(dimension) {
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_DIM
             textSize = textSizePt
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
-        val textWidth = textPaint.measureText(label)
 
-        // Outside the dimension line, or inside when it is wider than its dimension
-        val shift = textSizePt * if (textWidth <= length || length > 60f) 0.94f else -0.94f
-        val angleRad = atan2((lineY2 - lineY1).toDouble(), (lineX2 - lineX1).toDouble())
-        val halfWidth = ((abs(cos(angleRad)) * textWidth + abs(sin(angleRad)) * textSizePt) / 2.0).toFloat()
-        val halfHeight = ((abs(sin(angleRad)) * textWidth + abs(cos(angleRad)) * textSizePt) / 2.0).toFloat()
-        fun boxAt(t: Float): RectF {
-            val x = lineX1 + (lineX2 - lineX1) * t + (outX * shift).toFloat()
-            val y = lineY1 + (lineY2 - lineY1) * t + (outY * shift).toFloat()
-            return RectF(x - halfWidth, y - halfHeight, x + halfWidth, y + halfHeight)
+        val dx1 = x1 + (outX * offsetPt).toFloat()
+        val dy1 = y1 + (outY * offsetPt).toFloat()
+        val dx2 = x2 + (outX * offsetPt).toFloat()
+        val dy2 = y2 + (outY * offsetPt).toFloat()
+
+        val extGap = extensionFromPt + 4f
+        val extOver = 5f
+        canvas.drawLine(
+            x1 + (outX * extGap).toFloat(), y1 + (outY * extGap).toFloat(),
+            dx1 + (outX * extOver).toFloat(), dy1 + (outY * extOver).toFloat(),
+            dimPaint
+        )
+        canvas.drawLine(
+            x2 + (outX * extGap).toFloat(), y2 + (outY * extGap).toFloat(),
+            dx2 + (outX * extOver).toFloat(), dy2 + (outY * extOver).toFloat(),
+            dimPaint
+        )
+
+        // Main dimension line
+        canvas.drawLine(dx1, dy1, dx2, dy2, dimPaint)
+
+        // 45-degree ticks
+        val segLen = hypot((x2 - x1).toDouble(), (y2 - y1).toDouble())
+        val tx = if (segLen > 1.0) (x2 - x1) / segLen else 0.0
+        val ty = if (segLen > 1.0) (y2 - y1) / segLen else 0.0
+        if (segLen > 1.0) {
+            val tick = 3.5
+            val vx = ((tx + outX) * 0.70710678 * tick).toFloat()
+            val vy = ((ty + outY) * 0.70710678 * tick).toFloat()
+            canvas.drawLine(dx1 - vx, dy1 - vy, dx1 + vx, dy1 + vy, dimPaint)
+            canvas.drawLine(dx2 - vx, dy2 - vy, dx2 + vx, dy2 + vy, dimPaint)
         }
 
-        val margin = if (length > 0f) min(0.5f, (textWidth / 2f + 2f) / length) else 0.5f
-        val box = listOf(0.5f, 0.35f, 0.65f, margin, 1f - margin)
-            .filter { it in margin..(1f - margin) }
-            .map(::boxAt)
-            .minBy { box ->
-                val withGap = RectF(box).apply { inset(-2f, -2f) }
-                occupied.count { RectF.intersects(it, withGap) }
-            }
-
-        // Readable from the bottom or from the right
-        var angle = Math.toDegrees(angleRad).toFloat()
-        if (angle > 90f) angle -= 180f
-        if (angle < -90f) angle += 180f
-
+        // Rotated readable label next to the dimension line, in the middle of its free part. When it
+        // does not fit there, it reaches over the end that is not taken.
+        val halfLabel = textPaint.measureText(label) / 2f
+        val freeEnd = segLen - takenAtEndPt
+        val fits = freeEnd - takenAtStartPt >= 2f * halfLabel
+        val labelCenter = when {
+            fits || takenAtStartPt > 0f && takenAtEndPt > 0f -> (takenAtStartPt + freeEnd) / 2.0
+            takenAtStartPt > 0f -> takenAtStartPt + halfLabel.toDouble()
+            takenAtEndPt > 0f -> freeEnd - halfLabel
+            else -> segLen / 2.0
+        }
+        val labelShiftPt = labelCenter - segLen / 2.0
+        val midX = (dx1 + dx2) / 2f + (outX * labelOffsetPt + tx * labelShiftPt).toFloat()
+        val midY = (dy1 + dy2) / 2f + (outY * labelOffsetPt + ty * labelShiftPt).toFloat()
         canvas.save()
-        canvas.translate(box.centerX(), box.centerY())
-        canvas.rotate(angle)
+        canvas.translate(midX, midY)
+        canvas.rotate(readableAngleDeg((dx2 - dx1).toDouble(), (dy2 - dy1).toDouble()))
         canvas.drawText(label, 0f, textSizePt * 0.35f, textPaint)
         canvas.restore()
-        box
     }
 
     // -------------------------------------------------------------------------
@@ -1121,10 +1393,12 @@ object PdfFloorPlanExporter {
     private fun drawRoomSummaryTable(
         canvas: Canvas,
         rooms: List<Room>,
+        summary: ApartmentSummary,
         left: Float,
         top: Float,
         right: Float,
-        maxBottom: Float
+        maxBottom: Float,
+        labels: PdfLabels
     ): Float {
         val width = right - left
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1153,7 +1427,7 @@ object PdfFloorPlanExporter {
         }
 
         var y = top + 10f
-        canvas.drawText("Přehled místností", left, y, titlePaint)
+        canvas.drawText(labels.summaryTitle, left, y, titlePaint)
         y += 6f
 
         val rowH = 16f
@@ -1164,39 +1438,52 @@ object PdfFloorPlanExporter {
 
         // Header row
         canvas.drawRect(left, y, right, y + rowH, headerBgPaint)
-        canvas.drawText("Místnost", col1, y + 11f, headerTextPaint)
-        canvas.drawText("Plocha", col2, y + 11f, headerTextPaint)
-        canvas.drawText("Výška", col3, y + 11f, headerTextPaint)
-        canvas.drawText("Obvod", col4, y + 11f, headerTextPaint)
+        canvas.drawText(labels.columnRoom, col1, y + 11f, headerTextPaint)
+        canvas.drawText(labels.columnArea, col2, y + 11f, headerTextPaint)
+        canvas.drawText(labels.columnHeight, col3, y + 11f, headerTextPaint)
+        canvas.drawText(labels.columnPerimeter, col4, y + 11f, headerTextPaint)
         y += rowH
         canvas.drawLine(left, y, right, y, gridPaint)
 
-        val totalArea = rooms.sumOf { RoomGeometry.netFloorAreaSqM(it) }
-        val totalPerimeter = rooms.sumOf { RoomGeometry.perimeterMm(it) } / 1000.0
+        // Rows that fit above the totals rows. If not all rooms fit, the last slot is used for
+        // an explicit "+ N more" note instead of dropping rooms silently.
+        val rowCapacity = PdfLayoutMath.tableRowCapacity(maxBottom - y, rowH, SUMMARY_TOTAL_ROWS)
+        val visibleRooms = PdfLayoutMath.visibleRowCount(rooms.size, rowCapacity)
 
-        val fit = fitRows(rooms.size, maxBottom - rowH - y, rowH)
-        cellPaint.textSize = min(8f, fit.rowPt * 0.72f)
-        for (room in rooms.take(fit.shown)) {
-            val baseline = y + fit.rowPt * 0.69f
-            canvas.drawText(ellipsize(room.name, 16), col1, baseline, cellPaint)
-            canvas.drawText("${formatCzech(RoomGeometry.netFloorAreaSqM(room), 2)} m²", col2, baseline, cellPaint)
-            canvas.drawText("${formatCzech(room.ceilingHeightMm / 1000.0, 2)} m", col3, baseline, cellPaint)
-            canvas.drawText("${formatCzech(RoomGeometry.perimeterMm(room) / 1000.0, 2)} m", col4, baseline, cellPaint)
-            y += fit.rowPt
+        rooms.take(visibleRooms).forEach { room ->
+            val area = RoomGeometry.netFloorAreaSqM(room)
+            val perim = roomPerimeterMm(room.vertices) / 1000.0
+
+            canvas.drawText(ellipsize(room.name, 16), col1, y + 11f, cellPaint)
+            canvas.drawText("${formatCzech(area, 2)} m²", col2, y + 11f, cellPaint)
+            canvas.drawText("${formatCzech(room.ceilingHeightMm / 1000.0, 2)} m", col3, y + 11f, cellPaint)
+            canvas.drawText("${formatCzech(perim, 2)} m", col4, y + 11f, cellPaint)
+            y += rowH
             canvas.drawLine(left, y, right, y, gridPaint)
         }
-        if (fit.shown < rooms.size) {
-            canvas.drawText("+ ${rooms.size - fit.shown} dalších, viz další strany", col1, y + fit.rowPt * 0.69f, cellPaint)
-            y += fit.rowPt
+
+        val hiddenRooms = rooms.size - visibleRooms
+        if (hiddenRooms > 0 && rowCapacity > 0) {
+            canvas.drawText(labels.moreRooms(hiddenRooms), col1, y + 11f, cellPaint)
+            y += rowH
+            canvas.drawLine(left, y, right, y, gridPaint)
         }
 
-        // Total row
-        canvas.drawRect(left, y, right, y + rowH, headerBgPaint)
-        canvas.drawText("Celkem", col1, y + 11f, boldCellPaint)
-        canvas.drawText("${formatCzech(totalArea, 2)} m²", col2, y + 11f, boldCellPaint)
-        canvas.drawText("—", col3, y + 11f, boldCellPaint)
-        canvas.drawText("${formatCzech(totalPerimeter, 2)} m", col4, y + 11f, boldCellPaint)
-        y += rowH
+        // Totals rows (SUMMARY_TOTAL_ROWS of them, reserved in rowCapacity above)
+        val totals = listOf(
+            labels.totalFloorArea to "${formatCzech(summary.floorAreaSqM, 2)} m²",
+            labels.totalPerimeter to "${formatCzech(summary.perimeterMm / 1000.0, 2)} m",
+            labels.totalWallArea to "${formatCzech(summary.wallAreaSqM, 2)} m²"
+        )
+        val totalValuePaint = Paint(boldCellPaint).apply { textAlign = Paint.Align.RIGHT }
+        canvas.drawRect(left, y, right, y + rowH * totals.size, headerBgPaint)
+        for ((label, value) in totals) {
+            val labelMaxWidth = max(20f, right - 4f - totalValuePaint.measureText(value) - 8f - col1)
+            canvas.drawText(fitText(label, boldCellPaint, labelMaxWidth), col1, y + 11f, boldCellPaint)
+            canvas.drawText(value, right - 4f, y + 11f, totalValuePaint)
+            y += rowH
+            canvas.drawLine(left, y, right, y, gridPaint)
+        }
 
         return y
     }
@@ -1205,7 +1492,8 @@ object PdfFloorPlanExporter {
         canvas: Canvas,
         left: Float,
         top: Float,
-        right: Float
+        right: Float,
+        labels: PdfLabels
     ) {
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_INK
@@ -1224,37 +1512,39 @@ object PdfFloorPlanExporter {
 
         val boxTop = top + 15f
         val boxBottom = boxTop + 88f
-        canvas.drawText("Legenda prvků", left, top + 10f, titlePaint)
+        canvas.drawText(labels.legendTitle, left, top + 10f, titlePaint)
         canvas.drawRect(left, boxTop, right, boxBottom, borderPaint)
 
-        val items = listOf(
-            "Dveře" to COLOR_DOOR,
-            "Okno" to COLOR_WINDOW,
-            "Radiátor" to COLOR_RADIATOR,
-            "Výklenek" to COLOR_NICHE,
-            "Sloup" to COLOR_INK
+        // `null` stands for the free-standing pillar, which is not a wall element type.
+        val items: List<Pair<WallElementType?, Int>> = listOf(
+            WallElementType.DOOR to COLOR_DOOR,
+            WallElementType.WINDOW to COLOR_WINDOW,
+            WallElementType.RADIATOR to COLOR_RADIATOR,
+            WallElementType.NICHE to COLOR_NICHE,
+            null to COLOR_INK
         )
 
         var y = boxTop + 15f
-        for ((name, color) in items) {
+        for ((type, color) in items) {
+            val name = type?.let(labels.elementTypeName) ?: labels.legendPillar
             val sx = left + 10f
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.color = color
                 style = Paint.Style.STROKE
                 strokeWidth = 1.5f
             }
-            when (name) {
-                "Dveře" -> {
+            when (type) {
+                WallElementType.DOOR -> {
                     canvas.drawLine(sx, y, sx, y - 9f, paint)
                     canvas.drawArc(RectF(sx - 9f, y - 9f, sx + 9f, y + 9f), -90f, 90f, false, paint)
                 }
 
-                "Okno" -> {
+                WallElementType.WINDOW -> {
                     canvas.drawLine(sx, y - 5f, sx + 14f, y - 5f, paint)
                     canvas.drawLine(sx, y - 2f, sx + 14f, y - 2f, paint)
                 }
 
-                "Radiátor", "Výklenek" -> {
+                WallElementType.RADIATOR, WallElementType.NICHE -> {
                     val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         this.color = color
                         alpha = 45
@@ -1287,8 +1577,9 @@ object PdfFloorPlanExporter {
         top: Float,
         right: Float,
         bottom: Float,
-        displayUnit: DisplayUnit
-    ) {
+        displayUnit: DisplayUnit,
+        labels: PdfLabels
+    ): Float {
         val width = right - left
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_INK
@@ -1315,7 +1606,7 @@ object PdfFloorPlanExporter {
         }
 
         var y = top + 10f
-        canvas.drawText("Prvky na stěnách", left, y, titlePaint)
+        canvas.drawText(labels.wallElementsTitle, left, y, titlePaint)
         y += 6f
 
         val rowH = 15f
@@ -1326,11 +1617,11 @@ object PdfFloorPlanExporter {
         val cSill = left + width * 0.85f
 
         canvas.drawRect(left, y, right, y + rowH, headerBg)
-        canvas.drawText("Stěna", cWall, y + 10.5f, headerPaint)
-        canvas.drawText("Prvek", cType, y + 10.5f, headerPaint)
-        canvas.drawText("Š × V", cSize, y + 10.5f, headerPaint)
-        canvas.drawText("Od rohu", cOffset, y + 10.5f, headerPaint)
-        canvas.drawText("Parapet", cSill, y + 10.5f, headerPaint)
+        canvas.drawText(labels.columnWall, cWall, y + 10.5f, headerPaint)
+        canvas.drawText(labels.columnElement, cType, y + 10.5f, headerPaint)
+        canvas.drawText(labels.columnSize, cSize, y + 10.5f, headerPaint)
+        canvas.drawText(labels.columnOffset, cOffset, y + 10.5f, headerPaint)
+        canvas.drawText(labels.columnSill, cSill, y + 10.5f, headerPaint)
         y += rowH
         canvas.drawLine(left, y, right, y, gridPaint)
 
@@ -1339,16 +1630,19 @@ object PdfFloorPlanExporter {
         )
 
         if (sortedElements.isEmpty()) {
-            canvas.drawText("Žádné prvky na stěnách", left + 4f, y + 13f, mutedPaint)
+            canvas.drawText(labels.noWallElements, left + 4f, y + 13f, mutedPaint)
             y += 20f
         } else {
-            val pillarRows = room.interiorElements.size
-            val pillarsPt = if (pillarRows == 0) 0f else 20f + rowH + MIN_ROW_PT * min(pillarRows, 4)
-            val fit = fitRows(sortedElements.size, bottom - pillarsPt - y, rowH)
-            cellPaint.textSize = min(7.5f, fit.rowPt * 0.68f)
-            for (elem in sortedElements.take(fit.shown)) {
-                val baseline = y + fit.rowPt * 0.7f
-                val name = elem.label.ifBlank { elem.type.labelCs }
+            // Keep room for the pillar section below, and never drop rows without saying so.
+            val pillarReserve = if (room.interiorElements.isEmpty()) {
+                0f
+            } else {
+                20f + rowH * (1 + min(room.interiorElements.size, 3))
+            }
+            val elementCapacity = max(0, ((bottom - 20f - pillarReserve - y) / rowH).toInt())
+            val visibleElements = PdfLayoutMath.visibleRowCount(sortedElements.size, elementCapacity)
+            for (elem in sortedElements.take(visibleElements)) {
+                val name = elem.label.ifBlank { labels.elementTypeName(elem.type) }
                 val sizeStr = "${formatLengthCompact(elem.widthMm.toDouble(), displayUnit)}×${formatLengthCompact(elem.heightMm.toDouble(), displayUnit)}"
                 val offsetStr = formatLengthCompact(elem.offsetFromStartMm.toDouble(), displayUnit)
                 val sillStr = if (elem.elevationMm > 0) {
@@ -1357,60 +1651,55 @@ object PdfFloorPlanExporter {
                     "—"
                 }
 
-                canvas.drawText("S${elem.wallIndex + 1}", cWall, baseline, cellPaint)
-                canvas.drawText(ellipsize(name, 13), cType, baseline, cellPaint)
-                canvas.drawText(sizeStr, cSize, baseline, cellPaint)
-                canvas.drawText(offsetStr, cOffset, baseline, cellPaint)
-                canvas.drawText(sillStr, cSill, baseline, cellPaint)
-                y += fit.rowPt
+                canvas.drawText("${labels.wallPrefix}${elem.wallIndex + 1}", cWall, y + 10.5f, cellPaint)
+                canvas.drawText(ellipsize(name, 13), cType, y + 10.5f, cellPaint)
+                canvas.drawText(sizeStr, cSize, y + 10.5f, cellPaint)
+                canvas.drawText(offsetStr, cOffset, y + 10.5f, cellPaint)
+                canvas.drawText(sillStr, cSill, y + 10.5f, cellPaint)
+                y += rowH
                 canvas.drawLine(left, y, right, y, gridPaint)
             }
-            if (fit.shown < sortedElements.size) {
-                canvas.drawText("+ ${sortedElements.size - fit.shown} dalších prvků", cWall, y + fit.rowPt * 0.7f, cellPaint)
-                y += fit.rowPt
+            val hiddenElements = sortedElements.size - visibleElements
+            if (hiddenElements > 0 && elementCapacity > 0) {
+                canvas.drawText(labels.moreElements(hiddenElements), cWall, y + 10.5f, cellPaint)
+                y += rowH
+                canvas.drawLine(left, y, right, y, gridPaint)
             }
         }
 
         // Interior pillars section if any
-        if (room.interiorElements.isNotEmpty()) {
+        if (room.interiorElements.isNotEmpty() && y + 40f < bottom) {
             y += 14f
-            canvas.drawText("Volně stojící prvky (sloupy)", left, y, titlePaint)
+            canvas.drawText(labels.pillarsTitle, left, y, titlePaint)
             y += 6f
 
             canvas.drawRect(left, y, right, y + rowH, headerBg)
-            canvas.drawText("Název", cWall, y + 10.5f, headerPaint)
-            canvas.drawText("Tvar", left + width * 0.35f, y + 10.5f, headerPaint)
-            canvas.drawText("Rozměry", left + width * 0.65f, y + 10.5f, headerPaint)
+            canvas.drawText(labels.columnName, cWall, y + 10.5f, headerPaint)
+            canvas.drawText(labels.columnShape, left + width * 0.35f, y + 10.5f, headerPaint)
+            canvas.drawText(labels.columnDimensions, left + width * 0.65f, y + 10.5f, headerPaint)
             y += rowH
             canvas.drawLine(left, y, right, y, gridPaint)
 
-            val fit = fitRows(room.interiorElements.size, bottom - y, rowH)
-            cellPaint.textSize = min(7.5f, fit.rowPt * 0.68f)
-            for (pillar in room.interiorElements.take(fit.shown)) {
-                val baseline = y + fit.rowPt * 0.7f
+            val pillarCapacity = max(0, ((bottom - y) / rowH).toInt())
+            val visiblePillars = PdfLayoutMath.visibleRowCount(room.interiorElements.size, pillarCapacity)
+            val hiddenPillars = room.interiorElements.size - visiblePillars
+            for (pillar in room.interiorElements.take(visiblePillars)) {
                 val dimStr = when (pillar.shape) {
                     PillarShape.CIRCULAR -> "Ø ${formatLength(pillar.widthMm.toDouble(), displayUnit)}"
                     PillarShape.RECTANGULAR -> "${formatLengthCompact(pillar.widthMm.toDouble(), displayUnit)}×${formatLength(pillar.depthMm.toDouble(), displayUnit)}"
                 }
-                canvas.drawText(ellipsize(pillar.label, 14), cWall, baseline, cellPaint)
-                canvas.drawText(pillar.shape.labelCs, left + width * 0.35f, baseline, cellPaint)
-                canvas.drawText(dimStr, left + width * 0.65f, baseline, cellPaint)
-                y += fit.rowPt
+                canvas.drawText(ellipsize(pillar.label, 14), cWall, y + 10.5f, cellPaint)
+                canvas.drawText(labels.pillarShapeName(pillar.shape), left + width * 0.35f, y + 10.5f, cellPaint)
+                canvas.drawText(dimStr, left + width * 0.65f, y + 10.5f, cellPaint)
+                y += rowH
                 canvas.drawLine(left, y, right, y, gridPaint)
             }
-            if (fit.shown < room.interiorElements.size) {
-                canvas.drawText("+ ${room.interiorElements.size - fit.shown} dalších sloupů", cWall, y + fit.rowPt * 0.7f, cellPaint)
+            if (hiddenPillars > 0 && pillarCapacity > 0) {
+                canvas.drawText(labels.morePillars(hiddenPillars), cWall, y + 10.5f, cellPaint)
+                y += rowH
             }
         }
-    }
-
-    private class RowFit(val rowPt: Float, val shown: Int)
-
-    /** Lowers the rows so that all of them fit. When even that is not enough, one row is left for a note. */
-    private fun fitRows(count: Int, availablePt: Float, preferredPt: Float): RowFit {
-        val rowPt = if (count == 0) preferredPt else (availablePt / count).coerceIn(MIN_ROW_PT, preferredPt)
-        val capacity = (availablePt / rowPt + 0.01f).toInt()
-        return RowFit(rowPt, if (count <= capacity) count else max(0, capacity - 1))
+        return y
     }
 
     // -------------------------------------------------------------------------
@@ -1442,6 +1731,64 @@ object PdfFloorPlanExporter {
         return Bounds(minX, minY, maxX, maxY)
     }
 
+    private fun resolveScaleDenominator(
+        boundsWidthMm: Double,
+        boundsHeightMm: Double,
+        availWidthPt: Float,
+        availHeightPt: Float,
+        option: PdfScaleOption
+    ): Int = PdfLayoutMath.resolveScaleDenominator(
+        boundsWidthMm = boundsWidthMm,
+        boundsHeightMm = boundsHeightMm,
+        availWidthPt = availWidthPt,
+        availHeightPt = availHeightPt,
+        fixedDenominator = option.denominator
+    )
+
+    private fun toWorld(local: Point2D, room: Room): Point2D {
+        val rad = Math.toRadians(room.rotationDeg)
+        val cos = cos(rad)
+        val sin = sin(rad)
+        return Point2D(
+            xMm = local.xMm * cos - local.yMm * sin + room.offsetXMm,
+            yMm = local.xMm * sin + local.yMm * cos + room.offsetYMm
+        )
+    }
+
+    private fun polygonSignedArea2(verts: List<Point2D>): Double {
+        if (verts.size < 3) return 0.0
+        var sum = 0.0
+        val n = verts.size
+        for (i in 0 until n) {
+            val a = verts[i]
+            val b = verts[(i + 1) % n]
+            sum += a.xMm * b.yMm - b.xMm * a.yMm
+        }
+        return sum
+    }
+
+    private fun roomPerimeterMm(verts: List<Point2D>): Double {
+        if (verts.size < 2) return 0.0
+        var sum = 0.0
+        val n = verts.size
+        for (i in 0 until n) {
+            val a = verts[i]
+            val b = verts[(i + 1) % n]
+            sum += hypot(b.xMm - a.xMm, b.yMm - a.yMm)
+        }
+        return sum
+    }
+
+    /** Angle of a text along the direction ([dx], [dy]) that is never upside down. */
+    private fun readableAngleDeg(dx: Double, dy: Double): Float {
+        val angle = (atan2(dy, dx) * 180.0 / PI).toFloat()
+        return when {
+            angle > 90f -> angle - 180f
+            angle < -90f -> angle + 180f
+            else -> angle
+        }
+    }
+
     private fun screenAngleDeg(dx: Double, dy: Double): Double =
         normalizeDeg(atan2(dy, dx) * 180.0 / PI)
 
@@ -1461,8 +1808,25 @@ object PdfFloorPlanExporter {
 
     private fun formatLengthCompact(mm: Double, unit: DisplayUnit): String = when (unit) {
         DisplayUnit.METERS -> formatCzech(mm / 1000.0, 2)
+        DisplayUnit.CENTIMETERS -> formatCzech(mm / 10.0, 0)
+        DisplayUnit.MILLIMETERS -> "${Math.round(mm)}"
+    }
+
+    /** Length without the unit for a row of dimensions, where every millimetre must add up: 120, 87,5. */
+    private fun formatChainLength(mm: Double, unit: DisplayUnit): String = when (unit) {
+        DisplayUnit.METERS -> formatCzech(mm / 1000.0, 2)
         DisplayUnit.CENTIMETERS -> formatCzech(mm / 10.0, 1).removeSuffix(",0")
         DisplayUnit.MILLIMETERS -> "${Math.round(mm)}"
+    }
+
+    /** Shortens [text] with an ellipsis until it fits [maxWidth] when drawn with [paint]. */
+    private fun fitText(text: String, paint: Paint, maxWidth: Float): String {
+        if (paint.measureText(text) <= maxWidth) return text
+        var end = text.length
+        while (end > 1 && paint.measureText(text, 0, end) + paint.measureText("…") > maxWidth) {
+            end--
+        }
+        return text.take(end).trimEnd() + "…"
     }
 
     private fun ellipsize(text: String, maxChars: Int): String =

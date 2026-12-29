@@ -28,9 +28,11 @@ import cz.fotometr.app.domain.model.DisplayUnit
 import cz.fotometr.app.domain.model.InteriorElement
 import cz.fotometr.app.domain.model.PillarShape
 import cz.fotometr.app.domain.model.Point2D
+import cz.fotometr.app.ui.common.ChipRow
 import cz.fotometr.app.ui.common.EditSheet
 import cz.fotometr.app.ui.common.LengthField
 import cz.fotometr.app.ui.common.RoomNameField
+import cz.fotometr.app.ui.common.labelRes
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -44,12 +46,16 @@ fun RenameRoomDialog(currentName: String, onDismiss: () -> Unit, onRename: (Stri
         title = { Text(stringResource(R.string.room_rename)) },
         text = { RoomNameField(name = name, onNameChange = { name = it }) },
         confirmButton = {
-            TextButton(onClick = { onRename(name.trim()) }, enabled = name.isNotBlank()) {
+            Button(
+                onClick = { onRename(name.trim()) },
+                enabled = name.isNotBlank(),
+                modifier = Modifier.height(48.dp)
+            ) {
                 Text(stringResource(R.string.action_save))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+            TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) { Text(stringResource(R.string.action_cancel)) }
         }
     )
 }
@@ -58,7 +64,7 @@ fun RenameRoomDialog(currentName: String, onDismiss: () -> Unit, onRename: (Stri
 fun CeilingHeightSheet(currentHeightMm: Int, displayUnit: DisplayUnit, onDismiss: () -> Unit, onSave: (Int) -> Unit) {
     var heightMm by remember(currentHeightMm) { mutableStateOf<Int?>(currentHeightMm) }
     EditSheet(
-        title = stringResource(R.string.ceiling_height),
+        title = stringResource(R.string.room_ceiling_title),
         onDismiss = onDismiss,
         buttons = {
             Button(
@@ -68,26 +74,22 @@ fun CeilingHeightSheet(currentHeightMm: Int, displayUnit: DisplayUnit, onDismiss
                     .fillMaxWidth()
                     .height(56.dp)
             ) {
-                Text(stringResource(R.string.action_save))
+                Text(stringResource(R.string.room_ceiling_save))
             }
         }
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ChipRow {
             CeilingPresetsMm.forEach { mm ->
                 FilterChip(
                     selected = heightMm == mm,
                     onClick = { heightMm = mm },
-                    label = {
-                        Text(RoomGeometry.formatLength(mm.toDouble(), DisplayUnit.METERS), maxLines = 1, softWrap = false)
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
+                    label = { Text(RoomGeometry.formatLength(mm.toDouble(), DisplayUnit.METERS)) },
+                    modifier = Modifier.height(48.dp)
                 )
             }
         }
         LengthField(
-            label = stringResource(R.string.ceiling_height),
+            label = stringResource(R.string.room_ceiling_title),
             valueMm = heightMm,
             onValueChange = { heightMm = it },
             unit = displayUnit,
@@ -98,6 +100,7 @@ fun CeilingHeightSheet(currentHeightMm: Int, displayUnit: DisplayUnit, onDismiss
     }
 }
 
+/** Adds a freestanding pillar ([existing] is null) or edits an existing one. */
 @Composable
 fun PillarSheet(
     existing: InteriorElement?,
@@ -107,7 +110,8 @@ fun PillarSheet(
     onSave: (InteriorElement) -> Unit,
     onDelete: () -> Unit
 ) {
-    val initial = remember(existing) { existing ?: InteriorElement(center = defaultCenter) }
+    val defaultLabel = stringResource(R.string.default_pillar_label)
+    val initial = remember(existing) { existing ?: InteriorElement(label = defaultLabel, center = defaultCenter) }
     var label by remember(initial) { mutableStateOf(initial.label) }
     var shape by remember(initial) { mutableStateOf(initial.shape) }
     var widthMm by remember(initial) { mutableStateOf<Int?>(initial.widthMm) }
@@ -117,18 +121,17 @@ fun PillarSheet(
 
     fun result(): InteriorElement? {
         val width = widthMm ?: return null
-        val depth = if (circular) width else depthMm ?: return null
         return initial.copy(
-            label = label.trim().ifEmpty { "Sloup" },
+            label = label.trim().ifEmpty { defaultLabel },
             shape = shape,
             widthMm = width,
-            depthMm = depth,
+            depthMm = if (circular) width else depthMm ?: return null,
             rotationDeg = if (circular) 0.0 else rotationDeg.toDouble()
         )
     }
 
     EditSheet(
-        title = stringResource(if (existing == null) R.string.pillar_add else R.string.pillar_edit),
+        title = stringResource(if (existing == null) R.string.room_pillar_add_title else R.string.room_pillar_edit_title),
         onDismiss = onDismiss,
         buttons = {
             Button(
@@ -138,7 +141,7 @@ fun PillarSheet(
                     .fillMaxWidth()
                     .height(56.dp)
             ) {
-                Text(stringResource(if (existing == null) R.string.pillar_add else R.string.action_save))
+                Text(stringResource(if (existing == null) R.string.room_pillar_add else R.string.room_save_changes))
             }
             if (existing != null) {
                 TextButton(
@@ -147,7 +150,7 @@ fun PillarSheet(
                         .fillMaxWidth()
                         .height(48.dp)
                 ) {
-                    Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(R.string.room_pillar_delete), color = MaterialTheme.colorScheme.error)
                 }
             }
         }
@@ -155,7 +158,7 @@ fun PillarSheet(
         OutlinedTextField(
             value = label,
             onValueChange = { label = it },
-            label = { Text(stringResource(R.string.element_name)) },
+            label = { Text(stringResource(R.string.room_pillar_name)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
@@ -164,7 +167,7 @@ fun PillarSheet(
                 FilterChip(
                     selected = shape == s,
                     onClick = { shape = s },
-                    label = { Text(s.labelCs) },
+                    label = { Text(stringResource(s.labelRes())) },
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
@@ -173,7 +176,7 @@ fun PillarSheet(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             LengthField(
-                label = stringResource(if (circular) R.string.diameter else R.string.width),
+                label = stringResource(if (circular) R.string.room_diameter else R.string.room_width),
                 valueMm = widthMm,
                 onValueChange = { widthMm = it },
                 unit = displayUnit,
@@ -182,7 +185,7 @@ fun PillarSheet(
             )
             if (!circular) {
                 LengthField(
-                    label = stringResource(R.string.depth),
+                    label = stringResource(R.string.room_depth),
                     valueMm = depthMm,
                     onValueChange = { depthMm = it },
                     unit = displayUnit,
@@ -192,7 +195,7 @@ fun PillarSheet(
             }
         }
         if (!circular) {
-            Text(stringResource(R.string.rotation, rotationDeg.roundToInt()), style = MaterialTheme.typography.labelLarge)
+            Text(stringResource(R.string.room_rotation, rotationDeg.roundToInt()), style = MaterialTheme.typography.labelLarge)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(0f, 45f, 90f, 135f).forEach { deg ->
                     FilterChip(

@@ -8,20 +8,23 @@ import android.opengl.GLSurfaceView
 import android.opengl.Matrix
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.Display
 import android.view.Surface
 import com.google.ar.core.Anchor
+import com.google.ar.core.Config
 import com.google.ar.core.Coordinates2d
 import com.google.ar.core.DepthPoint
 import com.google.ar.core.Frame
+import com.google.ar.core.HitResult
 import com.google.ar.core.Plane
 import com.google.ar.core.Pose
 import com.google.ar.core.Session
+import com.google.ar.core.TrackingFailureReason
 import com.google.ar.core.TrackingState
 import com.google.ar.core.exceptions.CameraNotAvailableException
-import cz.fotometr.app.domain.geometry.LengthLimits
-import cz.fotometr.app.domain.geometry.RoomEditing
+import cz.fotometr.app.domain.geometry.RoomMeasuring
 import cz.fotometr.app.domain.model.Point2D
 import cz.fotometr.app.domain.model.WallElement
 import cz.fotometr.app.domain.model.WallElementType
@@ -57,6 +60,8 @@ sealed interface HiddenCornerCapture {
     /** Both points of one wall are almost at the same place. */
     data object TooClose : HiddenCornerCapture
     data object WallsDoNotMeet : HiddenCornerCapture
+    /** The walls meet in a corner that has already been captured. */
+    data object AlreadyCaptured : HiddenCornerCapture
 }
 
 /**
@@ -77,7 +82,23 @@ class ArGlRenderer(
         hasValidHit: Boolean,
         liveDistanceFromLastMm: Double?,
         liveHeightFromFloorMm: Double?
-    ) -> Unit
+    ) -> Unit,
+    /**
+     * Called on the main thread only when the camera tracking problem changes:
+     * `null` while ARCore is tracking, otherwise the reason it is not
+     * ([TrackingFailureReason.NONE] = still initialising / no specific reason).
+     */
+    private val onTrackingFailureChanged: (reason: TrackingFailureReason?) -> Unit = {},
+    private val onOpeningWallUpdate: (
+        offsetMm: Double?,
+        wallLengthMm: Double?,
+        pendingStartMm: Double?
+    ) -> Unit = { _, _, _ -> },
+    /**
+     * Called on the main thread when switching the camera torch failed;
+     * `requestedOn` is the state that could not be applied.
+     */
+    private val onTorchFailed: (requestedOn: Boolean) -> Unit = {}
 ) : GLSurfaceView.Renderer {
 
     private val stateLock = Any()
@@ -92,6 +113,14 @@ class ArGlRenderer(
 
     @Volatile
     private var lockRightAngles: Boolean = false
+
+    /** Torch state waiting to be applied on the GL thread (guarded by [stateLock]); `null` = nothing to do. */
+    private var pendingTorchRequest: Boolean? = null
+
+    /** `true` once the session config was switched to torch mode and not switched back yet. */
+    @Volatile
+    var isTorchApplied: Boolean = false
+        private set
 
     private var viewportWidth: Int = 1
     private var viewportHeight: Int = 1
@@ -122,6 +151,22 @@ class ArGlRenderer(
             }
         }
 
+        /** Same as [worldPos] but writes into [out] (3 floats) instead of allocating arrays. */
+        fun writeWorldPos(floorYOverride: Float?, out: FloatArray) {
+            val a = anchor
+            if (a != null && a.trackingState == TrackingState.TRACKING) {
+                val p = a.pose
+                out[0] = p.tx()
+                out[1] = p.ty()
+                out[2] = p.tz()
+            } else {
+                out[0] = fallbackWorld[0]
+                out[1] = fallbackWorld[1]
+                out[2] = fallbackWorld[2]
+            }
+            if (floorYOverride != null) out[1] = floorYOverride
+        }
+
         fun detach() {
             try {
                 anchor?.detach()
@@ -132,15 +177,15 @@ class ArGlRenderer(
     }
 
     private val floorCorners = mutableListOf<CornerNode>()
-    private var placedWallElements: List<WallElement> = emptyList()
-    private var pendingOpeningFirstCornerWorld: FloatArray? = null
     /** Points at the foot of two walls that meet in a hidden corner, two for each wall. */
     private val hiddenCornerPoints = mutableListOf<FloatArray>()
     @Volatile
     private var hiddenCornerMode = false
-    /** Windows and similar elements are measured by two opposite corners, doors just along the floor. */
+    /** Whether the cursor on a wall follows the aimed height instead of staying at the floor. */
     @Volatile
     private var measuresOpeningHeight = false
+    private var placedWallElements: List<WallElement> = emptyList()
+    private var pendingOpeningFirstCornerWorld: FloatArray? = null
     /** Active wall-locked opening start: (wallIndex, offsetMeters along wall) */
     private var pendingOpeningWallStart: Pair<Int, Float>? = null
     /** Latest projected cursor on a measured wall: (wallIndex, offsetMeters, wallLengthMeters, worldPos) */
@@ -148,12 +193,11 @@ class ArGlRenderer(
     private var latestHitWorldPos: FloatArray? = null
     private var smoothedReticlePos: FloatArray? = null
 
-    private data class WallProjection(
+    data class WallProjection(
         val wallIndex: Int,
         val offsetMeters: Float,
         val wallLengthMeters: Float,
         val worldPos: FloatArray,
-        /** Height of the aimed point above the floor. */
         val heightMeters: Float = 0f
     ) {
         fun toWallPoint() = WallPoint(
@@ -168,6 +212,10 @@ class ArGlRenderer(
     private var lastCallbackTimeMs: Long = 0L
     private var lastReportedTracking: Boolean = false
     private var lastReportedHit: Boolean = false
+
+    // GL thread only: last tracking problem handed to the UI (reported on change, not per frame).
+    private var trackingFailureReported: Boolean = false
+    private var lastReportedFailure: TrackingFailureReason? = null
 
     // OpenGL handles — Camera background
     private var cameraTextureId: Int = -1
@@ -208,14 +256,74 @@ class ArGlRenderer(
     )
     private var texCoordsInitialized: Boolean = false
 
-    /** Shared by all overlay draw calls, a new buffer for each of them would mean garbage in every frame. */
-    private var overlayBuffer: FloatBuffer = createFloatBuffer(FloatArray(24 * 3))
+    // ---- GL thread only: reusable per-frame scratch data (never handed to another thread) ----
+
+    /** Growable direct buffer shared by every overlay draw call; consumed by glDrawArrays before it returns. */
+    private var overlayVertexBuffer: FloatBuffer = allocateFloatBuffer(INITIAL_OVERLAY_BUFFER_FLOATS)
+    /** Fixed scratch for small primitives (single lines, frames, the 24-segment ring, the 3D cross). */
+    private val smallVerts = FloatArray(RING_SEGMENTS * 3)
+    /** Growable scratch for the floor polyline / corner point vertices. */
+    private var polyVerts = FloatArray(16 * 3)
+    /** World positions of the captured floor corners for the current frame (arrays are reused). */
+    private val cornersScratch = ArrayList<FloatArray>()
+    /** Centre-of-screen camera ray of the current frame, valid after [computeCenterCameraRay] returned true. */
+    private val rayOrigin = FloatArray(3)
+    private val rayDir = FloatArray(3)
+    private val nearNdc = floatArrayOf(0f, 0f, -1f, 1f)
+    private val farNdc = floatArrayOf(0f, 0f, 1f, 1f)
+    private val nearWorld = FloatArray(4)
+    private val farWorld = FloatArray(4)
+    /** Centre-screen ARCore hit test of the current frame, computed lazily at most once per frame. */
+    private var frameCenterHits: List<HitResult>? = null
+    /** `SystemClock.elapsedRealtime()` of the last full floor-plane search (throttled once a floor is locked). */
+    private var lastFloorSearchMs: Long = 0L
 
     fun setSession(newSession: Session?) {
         synchronized(stateLock) {
             session = newSession
             viewportChanged = true
             texCoordsInitialized = false
+        }
+    }
+
+    /**
+     * Asks for the camera torch to be switched on/off. `Session.configure` must not run while
+     * `Session.update()` is in progress, so the change is applied on the GL thread right before
+     * the next frame update. Failures are reported through [onTorchFailed].
+     */
+    fun requestTorch(on: Boolean) {
+        synchronized(stateLock) { pendingTorchRequest = on }
+    }
+
+    /** Drops a torch request that has not been applied yet (session is about to pause/close). */
+    fun cancelTorchRequest() {
+        synchronized(stateLock) { pendingTorchRequest = null }
+    }
+
+    /**
+     * Records that the caller reset the session config to torch-off itself. Only call while the
+     * GL thread is paused (after `GLSurfaceView.onPause()`).
+     */
+    fun markTorchOff() {
+        synchronized(stateLock) { pendingTorchRequest = null }
+        isTorchApplied = false
+    }
+
+    /** GL thread only. */
+    private fun applyPendingTorchRequest(currentSession: Session) {
+        val wanted = synchronized(stateLock) {
+            val request = pendingTorchRequest
+            pendingTorchRequest = null
+            request
+        } ?: return
+        try {
+            val config = currentSession.config
+            config.flashMode = if (wanted) Config.FlashMode.TORCH else Config.FlashMode.OFF
+            currentSession.configure(config)
+            isTorchApplied = wanted
+        } catch (t: Throwable) {
+            Log.w(TAG, "Could not switch torch ${if (wanted) "on" else "off"}", t)
+            mainHandler.post { onTorchFailed(wanted) }
         }
     }
 
@@ -297,8 +405,7 @@ class ArGlRenderer(
      */
     fun captureFloorCorner(): Point2D? {
         synchronized(stateLock) {
-            val hit = latestHitWorldPos ?: return null
-            return addCornerLocked(hit)
+            return addCornerLocked(latestHitWorldPos ?: return null)
         }
     }
 
@@ -310,7 +417,7 @@ class ArGlRenderer(
         synchronized(stateLock) {
             val hit = latestHitWorldPos ?: return null
             val points = (hiddenCornerPoints + hit).map { Point2D(it[0] * 1000.0, it[2] * 1000.0) }
-            if (points.size % 2 == 0 && !RoomEditing.isLongEnoughBase(points[points.size - 2], points.last())) {
+            if (points.size % 2 == 0 && !RoomMeasuring.isLongEnoughBase(points[points.size - 2], points.last())) {
                 return HiddenCornerCapture.TooClose
             }
             if (points.size < 4) {
@@ -318,12 +425,12 @@ class ArGlRenderer(
                 return HiddenCornerCapture.PointAdded
             }
             hiddenCornerPoints.clear()
-            val corner = RoomEditing.hiddenCorner(points) ?: return HiddenCornerCapture.WallsDoNotMeet
+            val corner = RoomMeasuring.hiddenCorner(points) ?: return HiddenCornerCapture.WallsDoNotMeet
             val world = floatArrayOf((corner.xMm / 1000.0).toFloat(), hit[1], (corner.yMm / 1000.0).toFloat())
             val floorY = currentFloorYLocked()
             val corners = floorCorners.map { it.worldPos(floorY) }
             val placed = if (lockRightAngles && corners.size >= 2) constrainToRightAngle(world, corners) else world
-            return HiddenCornerCapture.CornerAdded(addCornerLocked(placed))
+            return addCornerLocked(placed)?.let(HiddenCornerCapture::CornerAdded) ?: HiddenCornerCapture.AlreadyCaptured
         }
     }
 
@@ -334,9 +441,18 @@ class ArGlRenderer(
         }
     }
 
-    private fun addCornerLocked(position: FloatArray): Point2D {
+    /** Adds a corner, or returns `null` when there already is one at that place. */
+    private fun addCornerLocked(position: FloatArray): Point2D? {
         val floorY = currentFloorYLocked() ?: position[1]
         val worldPt = floatArrayOf(position[0], floorY, position[2])
+
+        // Ignore accidental double taps: a corner closer than 10 cm to an existing one would
+        // create a zero-length wall.
+        val tooClose = floorCorners.any { node ->
+            val p = node.worldPos(floorY)
+            hypot((p[0] - worldPt[0]).toDouble(), (p[2] - worldPt[2]).toDouble()) < MIN_CORNER_SPACING_M
+        }
+        if (tooClose) return null
 
         val cornerAnchor = try {
             session?.createAnchor(Pose.makeTranslation(worldPt[0], worldPt[1], worldPt[2]))
@@ -393,7 +509,26 @@ class ArGlRenderer(
             val hit = latestHitWorldPos ?: return null
             val baseFloorY = currentFloorYLocked() ?: return null
             val deltaMm = ((hit[1] - baseFloorY) * 1000.0).roundToInt()
-            return deltaMm.takeIf { it in LengthLimits.CEILING }
+            return if (deltaMm in 1200..10000) deltaMm else null
+        }
+    }
+
+    /**
+     * Clears all captured floor corners, anchors, opening markers, and hit state.
+     */
+    fun clearAll() {
+        synchronized(stateLock) {
+            floorCorners.forEach { it.detach() }
+            floorCorners.clear()
+            try {
+                floorPlaneAnchor?.detach()
+            } catch (_: Exception) {
+            }
+            floorPlaneAnchor = null
+            lockedFloorY = null
+            pendingOpeningFirstCornerWorld = null
+            latestHitWorldPos = null
+            smoothedReticlePos = null
         }
     }
 
@@ -466,14 +601,21 @@ class ArGlRenderer(
                 viewportChanged = false
             }
 
+            applyPendingTorchRequest(currentSession)
+
             val frame = currentSession.update()
+            frameCenterHits = null
             drawCameraBackground(frame)
 
             val camera = frame.camera
             val isTracking = camera.trackingState == TrackingState.TRACKING
+            dispatchTrackingFailure(if (isTracking) null else camera.trackingFailureReason)
             if (!isTracking) {
                 synchronized(stateLock) {
+                    // Nothing may be captured from a stale aim point while tracking is lost.
                     latestHitWorldPos = null
+                    latestWallProjection = null
+                    smoothedReticlePos = null
                 }
                 dispatchTrackingUpdate(
                     isTracking = false,
@@ -493,7 +635,8 @@ class ArGlRenderer(
             ensureFloorPlaneLocked(currentSession, frame)
 
             val mode = scanMode
-            val cornersSnapshot: List<FloatArray>
+            // GL-thread-owned list, refilled under the lock below and only read on this thread.
+            val cornersSnapshot: List<FloatArray> = cornersScratch
             val placedElementsSnapshot: List<WallElement>
             val openingFirstSnapshot: FloatArray?
             val hiddenPointsSnapshot: List<FloatArray>
@@ -501,10 +644,15 @@ class ArGlRenderer(
 
             synchronized(stateLock) {
                 floorY = currentFloorYLocked()
-                cornersSnapshot = floorCorners.map { it.worldPos(floorY) }
+                val cornerCount = floorCorners.size
+                while (cornersScratch.size < cornerCount) cornersScratch.add(FloatArray(3))
+                while (cornersScratch.size > cornerCount) cornersScratch.removeAt(cornersScratch.lastIndex)
+                for (i in 0 until cornerCount) {
+                    floorCorners[i].writeWorldPos(floorY, cornersScratch[i])
+                }
                 placedElementsSnapshot = placedWallElements
                 openingFirstSnapshot = pendingOpeningFirstCornerWorld?.copyOf()
-                hiddenPointsSnapshot = hiddenCornerPoints.toList()
+                hiddenPointsSnapshot = if (hiddenCornerPoints.isEmpty()) emptyList() else hiddenCornerPoints.toList()
             }
 
             val rawHitWorldPos = computeStableCenterHit(
@@ -514,6 +662,8 @@ class ArGlRenderer(
                 floorY = floorY,
                 cornersWorld = cornersSnapshot
             )
+            // Do not keep the native hit results alive longer than this frame needs them.
+            frameCenterHits = null
 
             // Apply 90° right-angle lock in FLOOR mode when enabled and >= 2 corners exist
             val constrainedRawHit = if (mode == ArScanMode.FLOOR && lockRightAngles && !hiddenCornerMode &&
@@ -553,10 +703,28 @@ class ArGlRenderer(
 
             val liveDistanceMm: Double?
             val liveHeightMm: Double?
+            val openingOffsetMm: Double?
+            val openingWallLenMm: Double?
+            val openingPendingStartMm: Double?
 
             synchronized(stateLock) {
                 latestHitWorldPos = hitWorldPos
                 latestWallProjection = wallProj
+
+                if (mode == ArScanMode.OPENING && wallProj != null) {
+                    openingOffsetMm = wallProj.offsetMeters.toDouble() * 1000.0
+                    openingWallLenMm = wallProj.wallLengthMeters.toDouble() * 1000.0
+                    val start = pendingOpeningWallStart
+                    openingPendingStartMm = if (start != null && start.first == wallProj.wallIndex) {
+                        start.second.toDouble() * 1000.0
+                    } else {
+                        null
+                    }
+                } else {
+                    openingOffsetMm = null
+                    openingWallLenMm = null
+                    openingPendingStartMm = null
+                }
 
                 liveDistanceMm = when {
                     mode == ArScanMode.OPENING && wallProj != null -> {
@@ -587,7 +755,10 @@ class ArGlRenderer(
                 isTracking = true,
                 hasValidHit = hitWorldPos != null,
                 liveDistanceFromLastMm = liveDistanceMm,
-                liveHeightFromFloorMm = liveHeightMm
+                liveHeightFromFloorMm = liveHeightMm,
+                openingOffsetMm = openingOffsetMm,
+                openingWallLenMm = openingWallLenMm,
+                openingPendingStartMm = openingPendingStartMm
             )
 
             drawOverlays(
@@ -611,57 +782,76 @@ class ArGlRenderer(
      * and anchors it so [lockedFloorY] stays rock-solid for ray-plane intersection.
      */
     private fun ensureFloorPlaneLocked(currentSession: Session, frame: Frame) {
+        val existingY: Float?
+        val hasLockedFloor: Boolean
         synchronized(stateLock) {
             val existing = floorPlaneAnchor
-            if (existing != null && existing.trackingState == TrackingState.TRACKING) {
+            val existingTracking = existing != null && existing.trackingState == TrackingState.TRACKING
+            if (existingTracking) {
                 lockedFloorY = existing.pose.ty()
-                return
             }
+            // Once the user has captured corners the floor height must never jump, otherwise
+            // earlier and later corners would be measured at different heights.
+            if (floorCorners.isNotEmpty() && lockedFloorY != null) return
+            existingY = if (existingTracking) lockedFloorY else null
+            hasLockedFloor = lockedFloorY != null
         }
 
-        // Prefer a direct center hit on a horizontal upward-facing plane first
-        val centerHits = frame.hitTest(viewportWidth / 2f, viewportHeight / 2f)
-        val directFloorHit = centerHits.firstOrNull { hit ->
+        // Searching for a (lower) floor means a hit test plus a scan of all planes. Until a floor
+        // is locked that runs every frame; afterwards ~5 Hz is plenty to notice a lower surface.
+        val nowMs = SystemClock.elapsedRealtime()
+        if (hasLockedFloor && nowMs - lastFloorSearchMs < FLOOR_SEARCH_INTERVAL_MS) return
+        lastFloorSearchMs = nowMs
+
+        val camY = frame.camera.pose.ty()
+        val maxFloorY = camY - MIN_FLOOR_BELOW_CAMERA_M
+
+        // Candidate 1: the horizontal plane the user is aiming at (if it is plausibly below them).
+        val centerHit = centerHits(frame).firstOrNull { hit ->
             val t = hit.trackable
             t is Plane &&
                 t.trackingState == TrackingState.TRACKING &&
                 t.type == Plane.Type.HORIZONTAL_UPWARD_FACING &&
-                t.isPoseInPolygon(hit.hitPose)
-        }
-        if (directFloorHit != null) {
-            val plane = directFloorHit.trackable as Plane
-            try {
-                val anchor = plane.createAnchor(directFloorHit.hitPose)
-                synchronized(stateLock) {
-                    floorPlaneAnchor = anchor
-                    lockedFloorY = anchor.pose.ty()
-                }
-                return
-            } catch (_: Exception) {
-            }
+                t.isPoseInPolygon(hit.hitPose) &&
+                hit.hitPose.ty() < maxFloorY
         }
 
-        // Otherwise pick the largest horizontal upward-facing plane below camera height
-        val camY = frame.camera.pose.ty()
-        val bestFloorPlane = currentSession.getAllTrackables(Plane::class.java)
+        // Candidate 2: the LOWEST sufficiently large upward-facing plane. Tables, beds and sofas
+        // are also upward-facing planes, but the real floor is always the lowest one.
+        val lowestPlane = currentSession.getAllTrackables(Plane::class.java)
             .filter {
                 it.trackingState == TrackingState.TRACKING &&
                     it.subsumedBy == null &&
                     it.type == Plane.Type.HORIZONTAL_UPWARD_FACING &&
-                    it.centerPose.ty() < camY - 0.4f &&
+                    it.centerPose.ty() < maxFloorY &&
                     it.extentX * it.extentZ >= 0.15f
             }
-            .maxByOrNull { it.extentX * it.extentZ }
+            .minByOrNull { it.centerPose.ty() }
 
-        if (bestFloorPlane != null) {
-            try {
-                val anchor = bestFloorPlane.createAnchor(bestFloorPlane.centerPose)
-                synchronized(stateLock) {
-                    floorPlaneAnchor = anchor
-                    lockedFloorY = anchor.pose.ty()
-                }
-            } catch (_: Exception) {
+        val centerY = centerHit?.hitPose?.ty()
+        val lowestY = lowestPlane?.centerPose?.ty()
+        val useLowest = lowestY != null && (centerY == null || lowestY < centerY - FLOOR_RELOCK_DROP_M)
+        val candidateY = (if (useLowest) lowestY else centerY) ?: return
+
+        // Keep the current lock unless a clearly lower surface (the real floor) has appeared.
+        if (existingY != null && candidateY > existingY - FLOOR_RELOCK_DROP_M) return
+
+        try {
+            val anchor = if (useLowest) {
+                lowestPlane.createAnchor(lowestPlane.centerPose)
+            } else {
+                (centerHit!!.trackable as Plane).createAnchor(centerHit.hitPose)
             }
+            synchronized(stateLock) {
+                if (floorCorners.isNotEmpty() && lockedFloorY != null) {
+                    anchor.detach()
+                    return
+                }
+                floorPlaneAnchor?.detach()
+                floorPlaneAnchor = anchor
+                lockedFloorY = anchor.pose.ty()
+            }
+        } catch (_: Exception) {
         }
     }
 
@@ -675,18 +865,18 @@ class ArGlRenderer(
         floorY: Float?,
         cornersWorld: List<FloatArray>
     ): FloatArray? {
-        val ray = if (hasInverse) computeCenterCameraRay() else null
+        // The ray lives in the GL-thread scratch arrays [rayOrigin] / [rayDir].
+        val hasRay = hasInverse && computeCenterCameraRay()
 
         when (mode) {
             ArScanMode.FLOOR -> {
                 // Best & smoothest: exact ray intersection with the locked infinite horizontal floor plane
-                if (ray != null && floorY != null) {
-                    val intersection = intersectRayWithHorizontalPlane(ray.first, ray.second, floorY)
+                if (hasRay && floorY != null) {
+                    val intersection = intersectRayWithHorizontalPlane(rayOrigin, rayDir, floorY)
                     if (intersection != null) return intersection
                 }
                 // Before floor plane is locked, only accept an actual HORIZONTAL_UPWARD_FACING Plane hit
-                val hits = frame.hitTest(viewportWidth / 2f, viewportHeight / 2f)
-                val planeHit = hits.firstOrNull { hit ->
+                val planeHit = centerHits(frame).firstOrNull { hit ->
                     val t = hit.trackable
                     t is Plane &&
                         t.trackingState == TrackingState.TRACKING &&
@@ -697,21 +887,26 @@ class ArGlRenderer(
             }
 
             ArScanMode.CEILING -> {
-                // Priority 1: Intersect center ray with the measured vertical wall planes (works on plain white ceilings!)
-                if (ray != null && cornersWorld.size >= 3 && floorY != null) {
-                    val wallHit = intersectRayWithMeasuredWalls(ray.first, ray.second, cornersWorld, floorY)
+                // Priority 1: a real detected ceiling plane. When the user aims at the ceiling itself,
+                // the wall-plane intersection below would land on the wall extended ABOVE the ceiling
+                // and over-read the height.
+                planeHitTest(frame, Plane.Type.HORIZONTAL_DOWNWARD_FACING)?.let { return it }
+                // Priority 2: Intersect center ray with the measured vertical wall planes
+                // (aim at the wall/ceiling edge; works on plain white ceilings without features)
+                if (hasRay && cornersWorld.size >= 3 && floorY != null) {
+                    val wallHit = intersectRayWithMeasuredWalls(rayOrigin, rayDir, cornersWorld, floorY)
                     if (wallHit != null && wallHit[1] - floorY >= 1.2f) {
                         return wallHit
                     }
                 }
-                // Priority 2: ARCore ceiling plane or depth point
-                return fallbackArHitTest(frame, Plane.Type.HORIZONTAL_DOWNWARD_FACING)
+                // Priority 3: depth point
+                return depthHitTest(frame)
             }
 
             ArScanMode.OPENING -> {
                 // Priority 1: Intersect center ray directly with the measured vertical walls from Step 1
-                if (ray != null && cornersWorld.size >= 3 && floorY != null) {
-                    val wallHit = intersectRayWithMeasuredWalls(ray.first, ray.second, cornersWorld, floorY)
+                if (hasRay && cornersWorld.size >= 3 && floorY != null) {
+                    val wallHit = intersectRayWithMeasuredWalls(rayOrigin, rayDir, cornersWorld, floorY)
                     if (wallHit != null) return wallHit
                 }
                 // Priority 2: ARCore vertical plane or depth point
@@ -722,39 +917,40 @@ class ArGlRenderer(
         }
     }
 
-    private fun fallbackArHitTest(frame: Frame, preferredPlaneType: Plane.Type): FloatArray? {
-        val hits = frame.hitTest(viewportWidth / 2f, viewportHeight / 2f)
-        if (hits.isEmpty()) return null
+    private fun fallbackArHitTest(frame: Frame, preferredPlaneType: Plane.Type): FloatArray? =
+        planeHitTest(frame, preferredPlaneType) ?: depthHitTest(frame)
 
-        hits.firstOrNull { hit ->
+    /**
+     * Centre-of-screen hit test shared by every consumer within one frame (GL thread only):
+     * ARCore is asked at most once per frame, and not at all when nobody needs it.
+     */
+    private fun centerHits(frame: Frame): List<HitResult> =
+        frameCenterHits ?: frame.hitTest(viewportWidth / 2f, viewportHeight / 2f).also { frameCenterHits = it }
+
+    private fun planeHitTest(frame: Frame, planeType: Plane.Type): FloatArray? =
+        centerHits(frame).firstOrNull { hit ->
             val t = hit.trackable
             t is Plane &&
                 t.trackingState == TrackingState.TRACKING &&
-                t.type == preferredPlaneType &&
+                t.type == planeType &&
                 t.isPoseInPolygon(hit.hitPose)
-        }?.let { return floatArrayOf(it.hitPose.tx(), it.hitPose.ty(), it.hitPose.tz()) }
+        }?.let { floatArrayOf(it.hitPose.tx(), it.hitPose.ty(), it.hitPose.tz()) }
 
-        hits.firstOrNull { hit ->
+    private fun depthHitTest(frame: Frame): FloatArray? =
+        centerHits(frame).firstOrNull { hit ->
             val t = hit.trackable
             t is DepthPoint && t.trackingState == TrackingState.TRACKING
-        }?.let { return floatArrayOf(it.hitPose.tx(), it.hitPose.ty(), it.hitPose.tz()) }
-
-        return null
-    }
+        }?.let { floatArrayOf(it.hitPose.tx(), it.hitPose.ty(), it.hitPose.tz()) }
 
     /**
-     * Unprojects screen center NDC `(0, 0)` into a world-space `(origin, unitDirection)` ray.
+     * Unprojects screen center NDC `(0, 0)` into a world-space ray written to [rayOrigin] and
+     * [rayDir] (unit length). Returns `false` when the ray could not be computed. GL thread only.
      */
-    private fun computeCenterCameraRay(): Pair<FloatArray, FloatArray>? {
-        val nearNdc = floatArrayOf(0f, 0f, -1f, 1f)
-        val farNdc = floatArrayOf(0f, 0f, 1f, 1f)
-        val nearWorld = FloatArray(4)
-        val farWorld = FloatArray(4)
-
+    private fun computeCenterCameraRay(): Boolean {
         Matrix.multiplyMV(nearWorld, 0, invVpMatrix, 0, nearNdc, 0)
         Matrix.multiplyMV(farWorld, 0, invVpMatrix, 0, farNdc, 0)
 
-        if (abs(nearWorld[3]) < 1e-6f || abs(farWorld[3]) < 1e-6f) return null
+        if (abs(nearWorld[3]) < 1e-6f || abs(farWorld[3]) < 1e-6f) return false
 
         val ox = nearWorld[0] / nearWorld[3]
         val oy = nearWorld[1] / nearWorld[3]
@@ -768,9 +964,15 @@ class ArGlRenderer(
         val dy = fy - oy
         val dz = fz - oz
         val len = sqrt(dx * dx + dy * dy + dz * dz)
-        if (len < 1e-6f) return null
+        if (len < 1e-6f) return false
 
-        return floatArrayOf(ox, oy, oz) to floatArrayOf(dx / len, dy / len, dz / len)
+        rayOrigin[0] = ox
+        rayOrigin[1] = oy
+        rayOrigin[2] = oz
+        rayDir[0] = dx / len
+        rayDir[1] = dy / len
+        rayDir[2] = dz / len
+        return true
     }
 
     private fun intersectRayWithHorizontalPlane(
@@ -989,8 +1191,10 @@ class ArGlRenderer(
         // 1. Draw captured floor polygon edges
         if (corners.size >= 2) {
             val closed = mode != ArScanMode.FLOOR && corners.size >= 3
-            val lineVertices = FloatArray((corners.size + if (closed) 1 else 0) * 3)
-            corners.forEachIndexed { idx, pt ->
+            val vertexCount = corners.size + if (closed) 1 else 0
+            val lineVertices = polyScratch(vertexCount * 3)
+            for (idx in corners.indices) {
+                val pt = corners[idx]
                 lineVertices[idx * 3] = pt[0]
                 lineVertices[idx * 3 + 1] = pt[1]
                 lineVertices[idx * 3 + 2] = pt[2]
@@ -1004,6 +1208,7 @@ class ArGlRenderer(
             GLES20.glLineWidth(8.0f)
             drawPrimitives(
                 vertices = lineVertices,
+                floatCount = vertexCount * 3,
                 mode = GLES20.GL_LINE_STRIP,
                 r = 0.0f, g = 0.90f, b = 0.72f, a = 0.95f
             )
@@ -1011,51 +1216,55 @@ class ArGlRenderer(
 
         // 2. Preview line from last corner to current hit during FLOOR mode
         if (mode == ArScanMode.FLOOR && !hiddenCornerMode && corners.isNotEmpty() && currentHit != null) {
-            val last = corners.last()
-            val previewLine = floatArrayOf(
-                last[0], last[1], last[2],
-                currentHit[0], last[1], currentHit[2]
-            )
+            val last = corners[corners.size - 1]
             GLES20.glLineWidth(5.0f)
-            drawPrimitives(
-                vertices = previewLine,
-                mode = GLES20.GL_LINES,
+            drawLine(
+                last[0], last[1], last[2],
+                currentHit[0], last[1], currentHit[2],
                 r = 1.0f, g = 0.84f, b = 0.25f, a = 0.92f
             )
         }
 
         // 2b. Feet of the walls that meet in a hidden corner
         if (mode == ArScanMode.FLOOR && hiddenPoints.isNotEmpty()) {
-            val ends = if (hiddenPoints.size % 2 == 1 && currentHit != null) hiddenPoints + currentHit else hiddenPoints
             GLES20.glLineWidth(8.0f)
-            ends.chunked(2).filter { it.size == 2 }.forEach { (from, to) ->
-                drawPrimitives(from + to, GLES20.GL_LINES, 1.0f, 0.65f, 0.0f, 0.95f)
+            for (start in hiddenPoints.indices step 2) {
+                val from = hiddenPoints[start]
+                val to = hiddenPoints.getOrNull(start + 1) ?: currentHit ?: continue
+                drawLine(from[0], from[1], from[2], to[0], to[1], to[2], 1.0f, 0.65f, 0.0f, 0.95f)
             }
-            hiddenPoints.forEach { drawHorizontalRing(it, 0.035f, 1.0f, 0.65f, 0.0f, 1.0f) }
+            for (point in hiddenPoints) {
+                drawHorizontalRing(point, 0.035f, 1.0f, 0.65f, 0.0f, 1.0f)
+            }
         }
 
         // 3. Floor corner markers (ring + short vertical corner pin + bright center point)
         if (corners.isNotEmpty()) {
-            val pointVertices = FloatArray(corners.size * 3)
-            corners.forEachIndexed { idx, pt ->
-                pointVertices[idx * 3] = pt[0]
-                pointVertices[idx * 3 + 1] = pt[1]
-                pointVertices[idx * 3 + 2] = pt[2]
+            for (idx in corners.indices) {
+                val pt = corners[idx]
                 drawHorizontalRing(
                     center = pt,
                     radiusMeters = 0.045f,
                     r = 1.0f, g = 1.0f, b = 1.0f, a = 0.95f
                 )
                 // Short vertical corner pole (35 cm) so you can verify wall corner alignment
-                val pin = floatArrayOf(
-                    pt[0], pt[1], pt[2],
-                    pt[0], pt[1] + 0.35f, pt[2]
-                )
                 GLES20.glLineWidth(4.0f)
-                drawPrimitives(pin, GLES20.GL_LINES, 0.0f, 0.90f, 0.72f, 0.75f)
+                drawLine(
+                    pt[0], pt[1], pt[2],
+                    pt[0], pt[1] + 0.35f, pt[2],
+                    0.0f, 0.90f, 0.72f, 0.75f
+                )
+            }
+            val pointVertices = polyScratch(corners.size * 3)
+            for (idx in corners.indices) {
+                val pt = corners[idx]
+                pointVertices[idx * 3] = pt[0]
+                pointVertices[idx * 3 + 1] = pt[1]
+                pointVertices[idx * 3 + 2] = pt[2]
             }
             drawPrimitives(
                 vertices = pointVertices,
+                floatCount = corners.size * 3,
                 mode = GLES20.GL_POINTS,
                 r = 0.0f, g = 0.90f, b = 0.72f, a = 1.0f,
                 pointSize = 20.0f
@@ -1064,15 +1273,16 @@ class ArGlRenderer(
 
         // 3b. Draw already-placed doors, windows, radiators, and niches directly in 3D on their walls
         if (corners.size >= 3 && placedElements.isNotEmpty()) {
-            val baseFloorY = floorY ?: corners.first()[1]
-            placedElements.forEach { elem ->
-                if (elem.wallIndex !in corners.indices) return@forEach
+            val baseFloorY = floorY ?: corners[0][1]
+            for (elemIdx in placedElements.indices) {
+                val elem = placedElements[elemIdx]
+                if (elem.wallIndex !in corners.indices) continue
                 val a = corners[elem.wallIndex]
                 val b = corners[(elem.wallIndex + 1) % corners.size]
                 val wx = b[0] - a[0]
                 val wz = b[2] - a[2]
                 val wLen = hypot(wx.toDouble(), wz.toDouble()).toFloat()
-                if (wLen < 0.05f) return@forEach
+                if (wLen < 0.05f) continue
 
                 val ux = wx / wLen
                 val uz = wz / wLen
@@ -1086,29 +1296,31 @@ class ArGlRenderer(
                 val x1 = a[0] + ux * off1
                 val z1 = a[2] + uz * off1
 
-                val (r, g, bl) = when (elem.type) {
-                    WallElementType.DOOR -> Triple(0.06f, 0.85f, 0.50f)
-                    WallElementType.WINDOW -> Triple(0.22f, 0.74f, 0.97f)
-                    WallElementType.RADIATOR -> Triple(0.96f, 0.62f, 0.04f)
-                    WallElementType.NICHE, WallElementType.CUSTOM -> Triple(0.66f, 0.33f, 0.97f)
+                val r: Float
+                val g: Float
+                val bl: Float
+                when (elem.type) {
+                    WallElementType.DOOR -> { r = 0.06f; g = 0.85f; bl = 0.50f }
+                    WallElementType.WINDOW -> { r = 0.22f; g = 0.74f; bl = 0.97f }
+                    WallElementType.RADIATOR -> { r = 0.96f; g = 0.62f; bl = 0.04f }
+                    WallElementType.NICHE, WallElementType.CUSTOM -> { r = 0.66f; g = 0.33f; bl = 0.97f }
                 }
 
                 // Thick floor highlight bar along the wall + 3D rectangular frame on the wall
-                val floorBar = floatArrayOf(
-                    x0, baseFloorY + 0.015f, z0,
-                    x1, baseFloorY + 0.015f, z1
-                )
                 GLES20.glLineWidth(12.0f)
-                drawPrimitives(floorBar, GLES20.GL_LINES, r, g, bl, 1.0f)
-
-                val frameLoop = floatArrayOf(
-                    x0, y0, z0,
-                    x1, y0, z1,
-                    x1, y1, z1,
-                    x0, y1, z0
+                drawLine(
+                    x0, baseFloorY + 0.015f, z0,
+                    x1, baseFloorY + 0.015f, z1,
+                    r, g, bl, 1.0f
                 )
+
+                val frameLoop = smallVerts
+                frameLoop[0] = x0; frameLoop[1] = y0; frameLoop[2] = z0
+                frameLoop[3] = x1; frameLoop[4] = y0; frameLoop[5] = z1
+                frameLoop[6] = x1; frameLoop[7] = y1; frameLoop[8] = z1
+                frameLoop[9] = x0; frameLoop[10] = y1; frameLoop[11] = z0
                 GLES20.glLineWidth(6.0f)
-                drawPrimitives(frameLoop, GLES20.GL_LINE_LOOP, r, g, bl, 0.95f)
+                drawPrimitives(frameLoop, 12, GLES20.GL_LINE_LOOP, r, g, bl, 0.95f)
             }
         }
 
@@ -1116,50 +1328,42 @@ class ArGlRenderer(
         if (mode == ArScanMode.OPENING) {
             if (openingFirstCorner != null && currentHit != null && measuresOpeningHeight) {
                 // Element spanned between two opposite corners on the wall
-                val x0 = openingFirstCorner[0]
-                val y0 = openingFirstCorner[1]
-                val z0 = openingFirstCorner[2]
-                val spanned = floatArrayOf(
-                    x0, y0, z0,
-                    currentHit[0], y0, currentHit[2],
-                    currentHit[0], currentHit[1], currentHit[2],
-                    x0, currentHit[1], z0
-                )
+                val spanned = smallVerts
+                spanned[0] = openingFirstCorner[0]; spanned[1] = openingFirstCorner[1]; spanned[2] = openingFirstCorner[2]
+                spanned[3] = currentHit[0]; spanned[4] = openingFirstCorner[1]; spanned[5] = currentHit[2]
+                spanned[6] = currentHit[0]; spanned[7] = currentHit[1]; spanned[8] = currentHit[2]
+                spanned[9] = openingFirstCorner[0]; spanned[10] = currentHit[1]; spanned[11] = openingFirstCorner[2]
                 GLES20.glLineWidth(8.0f)
-                drawPrimitives(spanned, GLES20.GL_LINE_LOOP, 1.0f, 0.65f, 0.0f, 1.0f)
+                drawPrimitives(spanned, 12, GLES20.GL_LINE_LOOP, 1.0f, 0.65f, 0.0f, 1.0f)
             } else if (openingFirstCorner != null && currentHit != null) {
-                val wallOpeningSegment = floatArrayOf(
-                    openingFirstCorner[0], openingFirstCorner[1] + 0.015f, openingFirstCorner[2],
-                    currentHit[0], currentHit[1] + 0.015f, currentHit[2]
-                )
                 GLES20.glLineWidth(14.0f)
-                drawPrimitives(
-                    vertices = wallOpeningSegment,
-                    mode = GLES20.GL_LINES,
+                drawLine(
+                    openingFirstCorner[0], openingFirstCorner[1] + 0.015f, openingFirstCorner[2],
+                    currentHit[0], currentHit[1] + 0.015f, currentHit[2],
                     r = 1.0f, g = 0.65f, b = 0.0f, a = 1.0f
                 )
                 // Vertical end-posts on the wall so the opening span is crystal clear
-                val post1 = floatArrayOf(
-                    openingFirstCorner[0], openingFirstCorner[1], openingFirstCorner[2],
-                    openingFirstCorner[0], openingFirstCorner[1] + 1.2f, openingFirstCorner[2]
-                )
-                val post2 = floatArrayOf(
-                    currentHit[0], currentHit[1], currentHit[2],
-                    currentHit[0], currentHit[1] + 1.2f, currentHit[2]
-                )
                 GLES20.glLineWidth(5.0f)
-                drawPrimitives(post1, GLES20.GL_LINES, 1.0f, 0.65f, 0.0f, 0.9f)
-                drawPrimitives(post2, GLES20.GL_LINES, 1.0f, 0.65f, 0.0f, 0.9f)
+                drawLine(
+                    openingFirstCorner[0], openingFirstCorner[1], openingFirstCorner[2],
+                    openingFirstCorner[0], openingFirstCorner[1] + 1.2f, openingFirstCorner[2],
+                    1.0f, 0.65f, 0.0f, 0.9f
+                )
+                drawLine(
+                    currentHit[0], currentHit[1], currentHit[2],
+                    currentHit[0], currentHit[1] + 1.2f, currentHit[2],
+                    1.0f, 0.65f, 0.0f, 0.9f
+                )
             } else if (currentHit != null) {
                 // Single sliding vertical guide on the wall before 1st point is tapped
                 val guideFrom = if (measuresOpeningHeight) floorY ?: currentHit[1] else currentHit[1]
                 val guideTo = if (measuresOpeningHeight) currentHit[1] else currentHit[1] + 1.2f
-                val guide = floatArrayOf(
-                    currentHit[0], guideFrom, currentHit[2],
-                    currentHit[0], guideTo, currentHit[2]
-                )
                 GLES20.glLineWidth(5.0f)
-                drawPrimitives(guide, GLES20.GL_LINES, 1.0f, 0.78f, 0.2f, 0.85f)
+                drawLine(
+                    currentHit[0], guideFrom, currentHit[2],
+                    currentHit[0], guideTo, currentHit[2],
+                    1.0f, 0.78f, 0.2f, 0.85f
+                )
             }
         }
 
@@ -1172,20 +1376,20 @@ class ArGlRenderer(
                     r = 0.18f, g = 0.95f, b = 0.55f, a = 0.95f
                 )
                 // Vertical laser guide rising from floor reticle up the wall corner (2.4 m)
-                val laserLine = floatArrayOf(
-                    currentHit[0], currentHit[1], currentHit[2],
-                    currentHit[0], currentHit[1] + 2.4f, currentHit[2]
-                )
                 GLES20.glLineWidth(3.0f)
-                drawPrimitives(laserLine, GLES20.GL_LINES, 1.0f, 1.0f, 1.0f, 0.55f)
+                drawLine(
+                    currentHit[0], currentHit[1], currentHit[2],
+                    currentHit[0], currentHit[1] + 2.4f, currentHit[2],
+                    1.0f, 1.0f, 1.0f, 0.55f
+                )
             } else if (mode == ArScanMode.CEILING && floorY != null) {
                 // Vertical height measurement line from floor up to ceiling aim point
-                val heightLine = floatArrayOf(
-                    currentHit[0], floorY, currentHit[2],
-                    currentHit[0], currentHit[1], currentHit[2]
-                )
                 GLES20.glLineWidth(5.0f)
-                drawPrimitives(heightLine, GLES20.GL_LINES, 1.0f, 0.84f, 0.25f, 0.92f)
+                drawLine(
+                    currentHit[0], floorY, currentHit[2],
+                    currentHit[0], currentHit[1], currentHit[2],
+                    1.0f, 0.84f, 0.25f, 0.92f
+                )
             }
             draw3DCross(
                 center = currentHit,
@@ -1197,24 +1401,30 @@ class ArGlRenderer(
         GLES20.glDisable(GLES20.GL_BLEND)
     }
 
+    /** Returns the growable polyline scratch array with room for at least [floatCount] floats. */
+    private fun polyScratch(floatCount: Int): FloatArray {
+        if (polyVerts.size < floatCount) {
+            polyVerts = FloatArray(maxOf(floatCount, polyVerts.size * 2))
+        }
+        return polyVerts
+    }
+
     private fun drawHorizontalRing(
         center: FloatArray,
         radiusMeters: Float,
         r: Float,
         g: Float,
         b: Float,
-        a: Float,
-        segments: Int = 24
+        a: Float
     ) {
-        val verts = FloatArray(segments * 3)
-        for (i in 0 until segments) {
-            val angle = (2.0 * Math.PI * i) / segments
-            verts[i * 3] = center[0] + (cos(angle) * radiusMeters).toFloat()
+        val verts = smallVerts
+        for (i in 0 until RING_SEGMENTS) {
+            verts[i * 3] = center[0] + RING_UNIT_COS[i] * radiusMeters
             verts[i * 3 + 1] = center[1]
-            verts[i * 3 + 2] = center[2] + (sin(angle) * radiusMeters).toFloat()
+            verts[i * 3 + 2] = center[2] + RING_UNIT_SIN[i] * radiusMeters
         }
         GLES20.glLineWidth(5.0f)
-        drawPrimitives(verts, GLES20.GL_LINE_LOOP, r, g, b, a)
+        drawPrimitives(verts, RING_SEGMENTS * 3, GLES20.GL_LINE_LOOP, r, g, b, a)
     }
 
     private fun draw3DCross(
@@ -1225,20 +1435,37 @@ class ArGlRenderer(
         b: Float,
         a: Float
     ) {
-        val verts = floatArrayOf(
-            center[0] - armMeters, center[1], center[2],
-            center[0] + armMeters, center[1], center[2],
-            center[0], center[1] - armMeters, center[2],
-            center[0], center[1] + armMeters, center[2],
-            center[0], center[1], center[2] - armMeters,
-            center[0], center[1], center[2] + armMeters
-        )
+        val verts = smallVerts
+        verts[0] = center[0] - armMeters; verts[1] = center[1]; verts[2] = center[2]
+        verts[3] = center[0] + armMeters; verts[4] = center[1]; verts[5] = center[2]
+        verts[6] = center[0]; verts[7] = center[1] - armMeters; verts[8] = center[2]
+        verts[9] = center[0]; verts[10] = center[1] + armMeters; verts[11] = center[2]
+        verts[12] = center[0]; verts[13] = center[1]; verts[14] = center[2] - armMeters
+        verts[15] = center[0]; verts[16] = center[1]; verts[17] = center[2] + armMeters
         GLES20.glLineWidth(5.0f)
-        drawPrimitives(verts, GLES20.GL_LINES, r, g, b, a)
+        drawPrimitives(verts, 18, GLES20.GL_LINES, r, g, b, a)
     }
 
+    /** Draws one line segment using the shared small scratch array (GL thread only). */
+    private fun drawLine(
+        x0: Float, y0: Float, z0: Float,
+        x1: Float, y1: Float, z1: Float,
+        r: Float, g: Float, b: Float, a: Float
+    ) {
+        val verts = smallVerts
+        verts[0] = x0; verts[1] = y0; verts[2] = z0
+        verts[3] = x1; verts[4] = y1; verts[5] = z1
+        drawPrimitives(verts, 6, GLES20.GL_LINES, r, g, b, a)
+    }
+
+    /**
+     * Draws the first [floatCount] floats of [vertices] (xyz triples). The data is copied into the
+     * single reusable [overlayVertexBuffer]; `glDrawArrays` consumes client-side vertex arrays
+     * before it returns, so the buffer can be refilled by the next call. GL thread only.
+     */
     private fun drawPrimitives(
         vertices: FloatArray,
+        floatCount: Int,
         mode: Int,
         r: Float,
         g: Float,
@@ -1246,15 +1473,18 @@ class ArGlRenderer(
         a: Float,
         pointSize: Float = 16.0f
     ) {
-        if (overlayBuffer.capacity() < vertices.size) overlayBuffer = createFloatBuffer(vertices)
-        overlayBuffer.clear()
-        overlayBuffer.put(vertices)
-        overlayBuffer.position(0)
+        if (overlayVertexBuffer.capacity() < floatCount) {
+            overlayVertexBuffer = allocateFloatBuffer(maxOf(floatCount, overlayVertexBuffer.capacity() * 2))
+        }
+        val buffer = overlayVertexBuffer
+        buffer.clear()
+        buffer.put(vertices, 0, floatCount)
+        buffer.position(0)
         GLES20.glUniform4f(overlayColorUniform, r, g, b, a)
         GLES20.glUniform1f(overlayPointSizeUniform, pointSize)
-        GLES20.glVertexAttribPointer(overlayPositionAttrib, 3, GLES20.GL_FLOAT, false, 0, overlayBuffer)
+        GLES20.glVertexAttribPointer(overlayPositionAttrib, 3, GLES20.GL_FLOAT, false, 0, buffer)
         GLES20.glEnableVertexAttribArray(overlayPositionAttrib)
-        GLES20.glDrawArrays(mode, 0, vertices.size / 3)
+        GLES20.glDrawArrays(mode, 0, floatCount / 3)
         GLES20.glDisableVertexAttribArray(overlayPositionAttrib)
     }
 
@@ -1262,7 +1492,10 @@ class ArGlRenderer(
         isTracking: Boolean,
         hasValidHit: Boolean,
         liveDistanceFromLastMm: Double?,
-        liveHeightFromFloorMm: Double?
+        liveHeightFromFloorMm: Double?,
+        openingOffsetMm: Double? = null,
+        openingWallLenMm: Double? = null,
+        openingPendingStartMm: Double? = null
     ) {
         val now = System.currentTimeMillis()
         val stateChanged = isTracking != lastReportedTracking || hasValidHit != lastReportedHit
@@ -1275,7 +1508,15 @@ class ArGlRenderer(
 
         mainHandler.post {
             onTrackingUpdate(isTracking, hasValidHit, liveDistanceFromLastMm, liveHeightFromFloorMm)
+            onOpeningWallUpdate(openingOffsetMm, openingWallLenMm, openingPendingStartMm)
         }
+    }
+
+    private fun dispatchTrackingFailure(reason: TrackingFailureReason?) {
+        if (trackingFailureReported && reason == lastReportedFailure) return
+        trackingFailureReported = true
+        lastReportedFailure = reason
+        mainHandler.post { onTrackingFailureChanged(reason) }
     }
 
     private fun getDisplayRotation(context: Context): Int {
@@ -1284,14 +1525,16 @@ class ArGlRenderer(
     }
 
     private fun createFloatBuffer(data: FloatArray): FloatBuffer {
-        return ByteBuffer.allocateDirect(data.size * 4)
+        return allocateFloatBuffer(data.size).apply {
+            put(data)
+            position(0)
+        }
+    }
+
+    private fun allocateFloatBuffer(floatCapacity: Int): FloatBuffer =
+        ByteBuffer.allocateDirect(floatCapacity * 4)
             .order(ByteOrder.nativeOrder())
             .asFloatBuffer()
-            .apply {
-                put(data)
-                position(0)
-            }
-    }
 
     private fun buildShaderProgram(vertexSrc: String, fragmentSrc: String): Int {
         val vertexShader = compileShader(GLES20.GL_VERTEX_SHADER, vertexSrc)
@@ -1315,6 +1558,20 @@ class ArGlRenderer(
     companion object {
         private const val TAG = "ArGlRenderer"
         private const val CALLBACK_INTERVAL_MS = 50L
+        /** Corners closer than this to an existing corner are treated as accidental double taps. */
+        private const val MIN_CORNER_SPACING_M = 0.10
+        /** A floor candidate must be at least this far below the camera. */
+        private const val MIN_FLOOR_BELOW_CAMERA_M = 0.4f
+        /** A new surface must be this much lower than the locked one to replace it as the floor. */
+        private const val FLOOR_RELOCK_DROP_M = 0.15f
+        /** Once a floor is locked, look for a lower one only this often (~5 Hz). */
+        private const val FLOOR_SEARCH_INTERVAL_MS = 200L
+        /** Initial capacity (floats) of the shared overlay vertex buffer; it grows on demand. */
+        private const val INITIAL_OVERLAY_BUFFER_FLOATS = 256
+        /** Segment count of the horizontal marker rings, with the unit circle computed once. */
+        private const val RING_SEGMENTS = 24
+        private val RING_UNIT_COS = FloatArray(RING_SEGMENTS) { cos(2.0 * Math.PI * it / RING_SEGMENTS).toFloat() }
+        private val RING_UNIT_SIN = FloatArray(RING_SEGMENTS) { sin(2.0 * Math.PI * it / RING_SEGMENTS).toFloat() }
 
         private const val BG_VERTEX_SHADER = """
             attribute vec4 a_Position;

@@ -1,22 +1,18 @@
 package cz.fotometr.app.ui.common
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import cz.fotometr.app.R
-
-private val QuickNames = listOf("Obývák", "Ložnice", "Kuchyně", "Koupelna", "Chodba", "Pokoj", "WC")
 
 /** Room name with one-tap common names. */
 @Composable
@@ -25,17 +21,12 @@ fun RoomNameField(name: String, onNameChange: (String) -> Unit, modifier: Modifi
         OutlinedTextField(
             value = name,
             onValueChange = onNameChange,
-            label = { Text(stringResource(R.string.room_name)) },
+            label = { Text(stringResource(R.string.manual_room_name)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            QuickNames.forEach { preset ->
+        ChipRow {
+            stringArrayResource(R.array.manual_quick_names).forEach { preset ->
                 FilterChip(
                     selected = name == preset,
                     onClick = { onNameChange(preset) },
