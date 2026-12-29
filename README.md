@@ -39,6 +39,10 @@ Měření kamerou je orientační, počítej s odchylkou 1–3 cm. Rozměry, pod
 - Android 8.0 nebo novější.
 - Pro měření kamerou [telefon s podporou ARCore](https://developers.google.com/ar/devices) a Služby Google Play pro AR. Na ostatních telefonech funguje všechno kromě AR.
 
+## Instalace
+
+Stáhni soubor APK z [posledního vydání](https://github.com/Dominik-Veare/fotometr/releases), otevři ho v telefonu a povol instalaci z tohoto zdroje.
+
 ## Sestavení
 
 Potřebuješ JDK 17 a Android SDK 36. Nejjednodušší je projekt otevřít v Android Studiu. Z příkazové řádky (ve Windows `.\gradlew.bat` místo `./gradlew`):
