@@ -517,7 +517,7 @@ private fun FotometrApp(repository: ApartmentRepository) {
 
     if (showAboutSheet) {
         AboutAndPrivacyBottomSheet(
-            onOpenPrivacyPolicyUrl = { url ->
+            onOpenUrl = { url ->
                 runCatching {
                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                 }.onFailure {

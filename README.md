@@ -81,7 +81,7 @@ Pravidla pro vývoj a podrobnější popis architektury jsou v [AGENTS.md](AGENT
 
 ## Soukromí
 
-Aplikace nemá server ani analytiku a projekty ani fotky nikam neposílá. Ven se dostane jen to, co sám vyexportuješ, a případně systémová záloha Androidu na tvém účtu Google. Měření kamerou běží přes Služby Google Play pro AR, které provozuje Google podle [svých zásad](https://policies.google.com/privacy). Celé znění: [zásady ochrany soukromí](docs/privacy-policy.html).
+Aplikace nemá server ani analytiku a projekty ani fotky nikam neposílá. Ven se dostane jen to, co sám vyexportuješ, a případně systémová záloha Androidu na tvém účtu Google. Měření kamerou běží přes Služby Google Play pro AR, které provozuje Google podle [svých zásad](https://policies.google.com/privacy). Celé zásady najdeš v aplikaci v nabídce „O aplikaci & soukromí“ a v souboru [docs/privacy-policy.html](docs/privacy-policy.html).
 
 ## Chyby a nápady
 

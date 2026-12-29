@@ -18,9 +18,6 @@ keytool -genkey -v -keystore "$env:USERPROFILE\fotometr-upload.jks" `
 Po ověření účtu v Google Play Console a vytvoření karty aplikace doplň do `local.properties`:
 
 ```properties
-# URL na hostovanou stránku docs/privacy-policy.html (např. GitHub Pages)
-PRIVACY_POLICY_URL=https://tvoje-jmeno.github.io/fotometr/privacy-policy.html
-
 # Podpisový klíč pro release .aab
 FOTOMETR_KEYSTORE_FILE=C:/cesta/k/fotometr-upload.jks
 FOTOMETR_KEYSTORE_PASSWORD=TVOJE_HESLO

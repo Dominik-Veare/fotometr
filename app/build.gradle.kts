@@ -16,9 +16,6 @@ val localProps = Properties().apply {
 fun secretProp(key: String, envKey: String = key): String =
   (localProps.getProperty(key) ?: System.getenv(envKey) ?: "").trim()
 
-val privacyPolicyUrl = secretProp("PRIVACY_POLICY_URL", "FOTOMETR_PRIVACY_POLICY_URL")
-  .ifBlank { "https://dominik-veare.github.io/fotometr-web/privacy-policy.html" }
-
 val keystorePath = secretProp("FOTOMETR_KEYSTORE_FILE")
 val keystorePassword = secretProp("FOTOMETR_KEYSTORE_PASSWORD")
 val keystoreAlias = secretProp("FOTOMETR_KEY_ALIAS")
@@ -38,8 +35,6 @@ android {
     targetSdk = 36
     versionCode = 1
     versionName = "1.0.0"
-
-    buildConfigField("String", "PRIVACY_POLICY_URL", "\"${privacyPolicyUrl.replace("\"", "\\\"")}\"")
   }
 
   signingConfigs {

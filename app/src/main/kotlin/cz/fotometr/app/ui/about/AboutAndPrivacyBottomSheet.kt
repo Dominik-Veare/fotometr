@@ -1,5 +1,6 @@
 package cz.fotometr.app.ui.about
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,10 +30,13 @@ import cz.fotometr.app.BuildConfig
 import cz.fotometr.app.R
 import cz.fotometr.app.ui.icons.FotometrIcons
 
+private const val ISSUES_URL = "https://github.com/Dominik-Veare/fotometr/issues"
+
+/** App version and the whole privacy policy, readable offline. `docs/privacy-policy.html` says the same. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AboutAndPrivacyBottomSheet(
-    onOpenPrivacyPolicyUrl: (String) -> Unit,
+    onOpenUrl: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -69,18 +73,39 @@ fun AboutAndPrivacyBottomSheet(
 
             Text(
                 text = stringResource(R.string.about_privacy_body),
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
+            Section(R.string.about_data_title, R.string.about_data_body)
+            Section(R.string.about_camera_title, R.string.about_camera_body)
+            Section(R.string.about_exports_title, R.string.about_exports_body)
+            Section(R.string.about_contact_title, R.string.about_contact_body)
+
             TextButton(
-                onClick = { onOpenPrivacyPolicyUrl(BuildConfig.PRIVACY_POLICY_URL) },
+                onClick = { onOpenUrl(ISSUES_URL) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
             ) {
-                Text(stringResource(R.string.about_open_privacy_policy))
+                Text(stringResource(R.string.about_contact_open))
             }
         }
+    }
+}
+
+@Composable
+private fun Section(@StringRes title: Int, @StringRes body: Int) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = stringResource(title),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold
+        )
+        Text(
+            text = stringResource(body),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }

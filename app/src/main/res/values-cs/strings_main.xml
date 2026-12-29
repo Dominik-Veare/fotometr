@@ -95,6 +95,14 @@
 
     <!-- About & privacy sheet -->
     <string name="about_privacy_title">Soukromí a data</string>
-    <string name="about_privacy_body" formatted="false">Fotometr funguje 100% offline. Kamera slouží výhradně k lokálnímu měření přes ARCore a žádné snímky ani půdorysy se nikam neodesílají.</string>
-    <string name="about_open_privacy_policy">Otevřít Zásady ochrany soukromí</string>
+    <string name="about_privacy_body" formatted="false">Fotometr funguje 100% offline, bez účtu, reklam a sledování. Fotky ani půdorysy nikam neposílá.</string>
+    <string name="about_data_title">Kde jsou tvoje data</string>
+    <string name="about_data_body">Místnosti, půdorysy, poznámky, fotky a údaje o zakázce (klient, adresa) zůstávají v úložišti aplikace v telefonu. Pokud máš v Androidu zapnuté automatické zálohování nebo přenos do nového telefonu, může je systém uložit do tvého účtu Google.</string>
+    <string name="about_camera_title">Kamera</string>
+    <string name="about_camera_body">Kamera slouží k měření a k focení místností. Měření běží přes Služby Google Play pro AR, které provozuje Google podle svých zásad ochrany soukromí (policies.google.com/privacy).</string>
+    <string name="about_exports_title">Exporty a zálohy</string>
+    <string name="about_exports_body">PDF, DXF, obrázek i zálohu vytvoří aplikace v telefonu. Ven se dostanou, jen když je sám uložíš nebo nasdílíš.</string>
+    <string name="about_contact_title">Kontakt</string>
+    <string name="about_contact_body">Dotazy a chyby piš na GitHub. Stránka je veřejná, nepiš tam osobní údaje.</string>
+    <string name="about_contact_open">Otevřít GitHub</string>
 </resources>

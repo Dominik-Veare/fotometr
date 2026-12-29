@@ -91,6 +91,14 @@
 
     <!-- About & privacy sheet -->
     <string name="about_privacy_title">Privacy and data</string>
-    <string name="about_privacy_body" formatted="false">Fotometr works 100% offline. The camera is used solely for local measuring via ARCore, and no images or floor plans are sent anywhere.</string>
-    <string name="about_open_privacy_policy">Open Privacy Policy</string>
+    <string name="about_privacy_body" formatted="false">Fotometr works 100% offline, with no account, ads or tracking. It never sends your photos or floor plans anywhere.</string>
+    <string name="about_data_title">Where your data is</string>
+    <string name="about_data_body">Rooms, floor plans, notes, photos and job details (client, address) stay in the app storage on your phone. If automatic backup or transfer to a new phone is turned on in Android, the system may save them to your Google account.</string>
+    <string name="about_camera_title">Camera</string>
+    <string name="about_camera_body">The camera is used for measuring and for photos of rooms. Measuring runs on Google Play Services for AR, which Google provides under its own privacy policy (policies.google.com/privacy).</string>
+    <string name="about_exports_title">Exports and backups</string>
+    <string name="about_exports_body">PDF, DXF, image and backup files are created on your phone. They leave it only when you save or share them yourself.</string>
+    <string name="about_contact_title">Contact</string>
+    <string name="about_contact_body">Send questions and bug reports on GitHub. The page is public, so do not post personal data there.</string>
+    <string name="about_contact_open">Open GitHub</string>
 </resources>
