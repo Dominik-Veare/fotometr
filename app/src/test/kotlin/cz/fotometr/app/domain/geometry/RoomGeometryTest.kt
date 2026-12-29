@@ -505,4 +505,64 @@ class RoomGeometryTest {
         assertEquals(7400.0, obbPair.widthMm, 1.0)
         assertEquals(3000.0, obbPair.heightMm, 1.0)
     }
+
+    @Test
+    fun doorLinkIsClearedWhenTheOtherDoorDoesNotPointBack() {
+        val roomA = RoomGeometry.createRectangleRoom("A", 4000, 3000).copy(
+            wallElements = listOf(element("a1", 1, 500, 800, WallElementType.DOOR, linkedElementId = "b1"))
+        )
+        val roomB = RoomGeometry.createRectangleRoom("B", 4000, 3000).copy(
+            wallElements = listOf(element("b1", 3, 500, 800, WallElementType.WINDOW, linkedElementId = "a1"))
+        )
+        val apartment = cz.fotometr.app.domain.model.Apartment(name = "Byt", rooms = listOf(roomA, roomB))
+
+        val cleaned = RoomGeometry.clearDanglingDoorLinks(apartment)
+
+        assertTrue(cleaned.rooms.flatMap { it.wallElements }.all { it.linkedElementId == null })
+    }
+
+    @Test
+    fun leftDistanceIsMeasuredAsSeenFromInsideForBothWindings() {
+        val clockwise = RoomGeometry.createRectangleRoom("A", 4000, 3000)
+        val window = element("w", 0, 500, 1200, WallElementType.WINDOW)
+        assertEquals(500, RoomGeometry.leftDistanceMm(clockwise, window))
+
+        val counterClockwise = clockwise.copy(vertices = clockwise.vertices.reversed())
+        val length = RoomGeometry.wallLengthMm(counterClockwise, 0).toInt()
+        assertEquals(length - 500 - 1200, RoomGeometry.leftDistanceMm(counterClockwise, window))
+    }
+
+    @Test
+    fun labelStaysInsideAnLShapedRoom() {
+        val narrowL = RoomGeometry.createLShapeRoom("L", 5000, 5000, cutWidthMm = 4000, cutHeightMm = 4000)
+        val label = RoomGeometry.labelPoint(narrowL.vertices)
+        // The room is a 1 m wide strip along the left and the bottom side.
+        assertTrue(label.xMm in 0.0..1000.0 || label.yMm in 4000.0..5000.0)
+
+        val rectangle = RoomGeometry.createRectangleRoom("A", 4000, 3000).vertices
+        assertEquals(RoomGeometry.centroid(rectangle), RoomGeometry.labelPoint(rectangle))
+    }
+
+    @Test
+    fun scannedLShapeWithMeasuringErrorsIsStraightenedAtEveryCorner() {
+        // 6.0 x 4.0 m, notch 2.4 x 1.5 m, every corner a few centimetres off as measured by AR
+        val scanned = listOf(
+            Point2D(0.0, 0.0), Point2D(3625.0, 18.0), Point2D(3580.0, 1522.0),
+            Point2D(6021.0, 1480.0), Point2D(5985.0, 4030.0), Point2D(22.0, 3984.0)
+        )
+        val straight = RoomGeometry.autoOrthogonalize(RoomGeometry.alignVerticesToLongestWall(scanned))
+
+        for (i in straight.indices) {
+            val a = straight[(i + 5) % 6]
+            val b = straight[i]
+            val c = straight[(i + 1) % 6]
+            val dot = (b.xMm - a.xMm) * (c.xMm - b.xMm) + (b.yMm - a.yMm) * (c.yMm - b.yMm)
+            assertEquals("Corner $i", 0.0, dot, 1.0)
+        }
+        for (i in scanned.indices) {
+            val before = RoomGeometry.distanceMm(scanned[i], scanned[(i + 1) % 6])
+            val after = RoomGeometry.distanceMm(straight[i], straight[(i + 1) % 6])
+            assertEquals("Wall $i", before, after, 60.0)
+        }
+    }
 }

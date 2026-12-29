@@ -293,4 +293,22 @@ class DxfExporterTest {
         assertTrue(dxf.contains("11.00 m2") || dxf.contains("11,00 m2"))
         assertFalse(dxf.contains("12.00 m2") || dxf.contains("12,00 m2"))
     }
+
+    @Test
+    fun `wall with a window is dimensioned as a whole and from corner to opening`() {
+        val room = rectRoom(
+            wallElements = listOf(
+                WallElement(id = "w", wallIndex = 0, type = WallElementType.WINDOW, offsetFromStartMm = 1000, widthMm = 1250, heightMm = 1400)
+            )
+        )
+
+        val texts = dimensionTexts(DxfExporter.export(Apartment(name = "Byt", rooms = listOf(room)), DxfUnit.MILLIMETERS))
+
+        assertEquals(listOf("4000", "1000", "1250", "1750", "3000", "4000", "3000"), texts)
+    }
+
+    private fun dimensionTexts(dxf: String): List<String> =
+        dxf.split("0\nTEXT\n").drop(1)
+            .filter { it.startsWith("8\nDIMENSIONS\n") }
+            .map { it.substringAfter("\n1\n").substringBefore("\n") }
 }

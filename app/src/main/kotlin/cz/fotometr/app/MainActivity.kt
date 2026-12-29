@@ -50,7 +50,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
-import cz.fotometr.app.domain.geometry.RoomGeometry
+import cz.fotometr.app.domain.geometry.ApartmentPlacement
 import cz.fotometr.app.domain.model.Room
 import cz.fotometr.app.ui.about.AboutAndPrivacyBottomSheet
 import cz.fotometr.app.ui.apartment.ApartmentEditorScreen
@@ -482,15 +482,7 @@ private fun FotometrApp(repository: ApartmentRepository) {
                         ArRoomScannerScreen(
                             displayUnit = displayUnit,
                             onRoomCaptured = { rawRoom ->
-                                val placed = if (apartment.rooms.isEmpty()) {
-                                    rawRoom
-                                } else {
-                                    val box = RoomGeometry.apartmentBoundingBox(apartment)
-                                    rawRoom.copy(
-                                        offsetXMm = box.maxX + Room.DEFAULT_WALL_THICKNESS_MM,
-                                        offsetYMm = box.minY
-                                    )
-                                }
+                                val placed = ApartmentPlacement.besideOthers(apartment, rawRoom)
                                 repository.upsertRoom(apartment.id, placed)
                                 currentScreen = Screen.RoomEdit(apartment.id, placed.id)
                             },

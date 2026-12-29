@@ -2,6 +2,7 @@ package cz.fotometr.app.domain.export
 
 import cz.fotometr.app.domain.model.Apartment
 import cz.fotometr.app.domain.geometry.RoomGeometry
+import cz.fotometr.app.domain.geometry.WallOpenings
 import cz.fotometr.app.domain.model.DoorSwing
 import cz.fotometr.app.domain.model.InteriorElement
 import cz.fotometr.app.domain.model.PillarShape
@@ -38,6 +39,8 @@ object DxfExporter {
     const val LAYER_ELEMENTS = "ELEMENTS"
     const val LAYER_DIMENSIONS = "DIMENSIONS"
     const val LAYER_TEXT = "TEXT"
+
+    private const val CHAIN_TEXT_HEIGHT_MM = 90.0
 
     private data class LayerDef(val name: String, val colorIndex: Int)
 
@@ -116,15 +119,7 @@ object DxfExporter {
             val elementsOnWall = room.wallElements.filter { it.wallIndex == i }
 
             // Doors and windows are real openings: both wall faces are interrupted across them.
-            val openings = mergeIntervals(
-                elementsOnWall
-                    .filter { it.type == WallElementType.DOOR || it.type == WallElementType.WINDOW }
-                    .mapNotNull { elem ->
-                        val start = elem.offsetFromStartMm.toDouble().coerceIn(0.0, len)
-                        val end = (start + elem.widthMm.toDouble()).coerceIn(start, len)
-                        if (end - start < 1.0) null else start to end
-                    }
-            )
+            val openings = WallOpenings.spans(room, i)
 
             // Inner wall face
             var curX = a.xMm
@@ -168,19 +163,32 @@ object DxfExporter {
                 )
             }
 
-            // Wall dimension line + ticks + length label
-            emitWallDimension(
-                w = w,
-                unit = unit,
-                a = a,
-                b = b,
-                len = len,
-                tx = tx,
-                ty = ty,
-                outX = outX,
-                outY = outY,
-                thickness = thickness
+            // Wall length, and closer to the wall a row with corner to opening, opening, gap, … to the corner
+            val chain = WallOpenings.dimensionChain(room, i)
+            emitDimension(
+                w, unit, a, b, tx, ty, outX, outY,
+                fromFace = thickness,
+                dimOffset = thickness + if (chain.isEmpty()) 300.0 else 560.0,
+                textHeightMm = 110.0,
+                textOffsetMm = 110.0
             )
+            var previousInside = false
+            for (span in chain) {
+                // A label wider than its span goes to the other side of the line, away from its neighbours.
+                val fits = span.lengthMm >= dimensionLabel(span.lengthMm, unit).length * CHAIN_TEXT_HEIGHT_MM * 0.9
+                val inside = !fits && !previousInside
+                previousInside = inside
+                emitDimension(
+                    w, unit,
+                    Point2D(a.xMm + tx * span.startMm, a.yMm + ty * span.startMm),
+                    Point2D(a.xMm + tx * span.endMm, a.yMm + ty * span.endMm),
+                    tx, ty, outX, outY,
+                    fromFace = thickness,
+                    dimOffset = thickness + 300.0,
+                    textHeightMm = CHAIN_TEXT_HEIGHT_MM,
+                    textOffsetMm = if (inside) -CHAIN_TEXT_HEIGHT_MM else CHAIN_TEXT_HEIGHT_MM
+                )
+            }
         }
 
         // Interior freestanding elements (pillars)
@@ -188,8 +196,8 @@ object DxfExporter {
             emitInteriorElement(w, room, pillar)
         }
 
-        // Room labels centered at polygon centroid
-        val centroid = polygonCentroid(worldVerts, signedArea2)
+        // Room labels at a point inside the room, also for L-shaped ones
+        val labelPoint = RoomGeometry.labelPoint(worldVerts)
         val textHeightMm = 140.0
         val lineSpacingMm = 210.0
 
@@ -198,24 +206,24 @@ object DxfExporter {
 
         w.centeredText(
             layer = LAYER_TEXT,
-            xMm = centroid.xMm,
-            yMm = centroid.yMm - lineSpacingMm,
+            xMm = labelPoint.xMm,
+            yMm = labelPoint.yMm - lineSpacingMm,
             heightMm = textHeightMm * 1.15,
             rotationDeg = 0.0,
             text = room.name
         )
         w.centeredText(
             layer = LAYER_TEXT,
-            xMm = centroid.xMm,
-            yMm = centroid.yMm,
+            xMm = labelPoint.xMm,
+            yMm = labelPoint.yMm,
             heightMm = textHeightMm,
             rotationDeg = 0.0,
             text = areaText
         )
         w.centeredText(
             layer = LAYER_TEXT,
-            xMm = centroid.xMm,
-            yMm = centroid.yMm + lineSpacingMm,
+            xMm = labelPoint.xMm,
+            yMm = labelPoint.yMm + lineSpacingMm,
             heightMm = textHeightMm * 0.9,
             rotationDeg = 0.0,
             text = heightText
@@ -346,21 +354,6 @@ object DxfExporter {
         }
     }
 
-    /** Sorts and merges overlapping `[start, end]` intervals along a wall. */
-    private fun mergeIntervals(intervals: List<Pair<Double, Double>>): List<Pair<Double, Double>> {
-        if (intervals.size < 2) return intervals
-        val merged = ArrayList<Pair<Double, Double>>(intervals.size)
-        for (interval in intervals.sortedBy { it.first }) {
-            val last = merged.lastOrNull()
-            if (last != null && interval.first <= last.second) {
-                merged[merged.lastIndex] = last.first to maxOf(last.second, interval.second)
-            } else {
-                merged.add(interval)
-            }
-        }
-        return merged
-    }
-
     private fun emitRectOnWall(
         w: DxfWriter,
         layer: String,
@@ -382,19 +375,21 @@ object DxfExporter {
         w.line(layer, sx2, sy2, sx, sy)
     }
 
-    private fun emitWallDimension(
+    /** Dimension of the part of a wall from [a] to [b]; both lie on the inner wall face. */
+    private fun emitDimension(
         w: DxfWriter,
         unit: DxfUnit,
         a: Point2D,
         b: Point2D,
-        len: Double,
         tx: Double,
         ty: Double,
         outX: Double,
         outY: Double,
-        thickness: Double
+        fromFace: Double,
+        dimOffset: Double,
+        textHeightMm: Double,
+        textOffsetMm: Double
     ) {
-        val dimOffset = thickness + 300.0
         val extOverhang = 80.0
         val tickHalf = 55.0
 
@@ -406,12 +401,12 @@ object DxfExporter {
         // Extension lines
         w.line(
             LAYER_DIMENSIONS,
-            a.xMm + outX * (thickness + 40.0), a.yMm + outY * (thickness + 40.0),
+            a.xMm + outX * (fromFace + 40.0), a.yMm + outY * (fromFace + 40.0),
             a.xMm + outX * (dimOffset + extOverhang), a.yMm + outY * (dimOffset + extOverhang)
         )
         w.line(
             LAYER_DIMENSIONS,
-            b.xMm + outX * (thickness + 40.0), b.yMm + outY * (thickness + 40.0),
+            b.xMm + outX * (fromFace + 40.0), b.yMm + outY * (fromFace + 40.0),
             b.xMm + outX * (dimOffset + extOverhang), b.yMm + outY * (dimOffset + extOverhang)
         )
 
@@ -425,26 +420,27 @@ object DxfExporter {
         w.line(LAYER_DIMENSIONS, dbX - diagX, dbY - diagY, dbX + diagX, dbY + diagY)
 
         // Dimension label
-        val midX = (daX + dbX) * 0.5 + outX * 110.0
-        val midY = (daY + dbY) * 0.5 + outY * 110.0
+        val midX = (daX + dbX) * 0.5 + outX * textOffsetMm
+        val midY = (daY + dbY) * 0.5 + outY * textOffsetMm
         val rawAngle = dxfAngleDeg(b.xMm - a.xMm, -(b.yMm - a.yMm))
         val readableAngle = when {
             rawAngle > 90.0 && rawAngle <= 270.0 -> normalizeDeg(rawAngle + 180.0)
             else -> rawAngle
         }
-        val label = when (unit) {
-            DxfUnit.MILLIMETERS -> "${Math.round(len)}"
-            // 3 decimals = full millimetre precision (2 decimals would round 3454 mm to "3.45")
-            DxfUnit.METERS -> String.format(Locale.US, "%.3f", len / 1000.0)
-        }
         w.centeredText(
             layer = LAYER_DIMENSIONS,
             xMm = midX,
             yMm = midY,
-            heightMm = 110.0,
+            heightMm = textHeightMm,
             rotationDeg = readableAngle,
-            text = label
+            text = dimensionLabel(hypot(b.xMm - a.xMm, b.yMm - a.yMm), unit)
         )
+    }
+
+    private fun dimensionLabel(lengthMm: Double, unit: DxfUnit): String = when (unit) {
+        DxfUnit.MILLIMETERS -> "${Math.round(lengthMm)}"
+        // 3 decimals = full millimetre precision (2 decimals would round 3454 mm to "3.45")
+        DxfUnit.METERS -> String.format(Locale.US, "%.3f", lengthMm / 1000.0)
     }
 
     private fun emitInteriorElement(w: DxfWriter, room: Room, pillar: InteriorElement) {
@@ -506,27 +502,6 @@ object DxfExporter {
             sum += a.xMm * b.yMm - b.xMm * a.yMm
         }
         return sum
-    }
-
-    private fun polygonCentroid(verts: List<Point2D>, signedArea2: Double): Point2D {
-        if (abs(signedArea2) < 1e-6) {
-            return Point2D(
-                verts.map { it.xMm }.average(),
-                verts.map { it.yMm }.average()
-            )
-        }
-        var cx = 0.0
-        var cy = 0.0
-        val n = verts.size
-        for (i in 0 until n) {
-            val a = verts[i]
-            val b = verts[(i + 1) % n]
-            val cross = a.xMm * b.yMm - b.xMm * a.yMm
-            cx += (a.xMm + b.xMm) * cross
-            cy += (a.yMm + b.yMm) * cross
-        }
-        val factor = 1.0 / (3.0 * signedArea2)
-        return Point2D(cx * factor, cy * factor)
     }
 
     private fun dxfAngleDeg(dx: Double, dy: Double): Double =

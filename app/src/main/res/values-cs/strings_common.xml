@@ -20,6 +20,10 @@
     <string name="unit_centimeters">Centimetry (cm)</string>
     <string name="unit_millimeters">Milimetry (mm)</string>
 
+    <!-- Length field -->
+    <string name="length_out_of_range">Zadej %1$s až %2$s</string>
+    <string name="length_result">= %1$s</string>
+
     <string name="element_door">Dveře</string>
     <string name="element_window">Okno</string>
     <string name="element_radiator">Radiátor</string>

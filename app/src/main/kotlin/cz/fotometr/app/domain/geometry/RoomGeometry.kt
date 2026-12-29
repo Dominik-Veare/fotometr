@@ -90,18 +90,22 @@ object RoomGeometry {
     /**
      * Returns `true` if a candidate element `[offsetMm, offsetMm + widthMm]` on [wallIndex]
      * overlaps any existing element on the same wall (excluding [excludeElementId] if provided).
+     * A radiator under a window is not an overlap.
      */
     fun hasWallElementOverlap(
         elements: List<cz.fotometr.app.domain.model.WallElement>,
         wallIndex: Int,
         offsetMm: Int,
         widthMm: Int,
-        excludeElementId: String? = null
+        excludeElementId: String? = null,
+        type: WallElementType? = null
     ): Boolean {
+        val oneAboveTheOther = setOf(WallElementType.RADIATOR, WallElementType.WINDOW)
         val startA = offsetMm
         val endA = offsetMm + widthMm
         return elements.any { other ->
             if (other.wallIndex != wallIndex || other.id == excludeElementId) return@any false
+            if (type != null && setOf(type, other.type) == oneAboveTheOther) return@any false
             val startB = other.offsetFromStartMm
             val endB = other.offsetFromStartMm + other.widthMm
             startA < endB && endA > startB
@@ -237,6 +241,16 @@ object RoomGeometry {
      * to a clockwise polygon winding.
      */
     fun isClockwise(vertices: List<Point2D>): Boolean = signedArea2Mm2(vertices) > 0.0
+
+    /** Distance of a wall element from the left corner of its wall as seen from inside the room. */
+    fun leftDistanceMm(room: Room, element: WallElement): Int {
+        val offset = if (isClockwise(room.vertices)) {
+            element.offsetFromStartMm
+        } else {
+            wallLengthMm(room, element.wallIndex).roundToInt() - element.offsetFromStartMm - element.widthMm
+        }
+        return offset.coerceAtLeast(0)
+    }
 
     fun outwardNormal(vertices: List<Point2D>, wallIndex: Int): Point2D {
         val n = vertices.size
@@ -509,7 +523,8 @@ object RoomGeometry {
      * - Elements on a non-existent wall are dropped.
      * - Width is reduced to the wall length, offset is clamped into `[0, wallLength - width]`.
      * - Overlapping elements on one wall are pushed apart; if the wall is too short to hold
-     *   all of them, the ones furthest along the wall are dropped.
+     *   all of them, the ones furthest along the wall are dropped. Radiators are fitted on their
+     *   own, because they usually hang under a window.
      * A room that is already valid is returned unchanged (same instance).
      */
     fun fitWallElementsToWalls(room: Room): Room {
@@ -518,7 +533,8 @@ object RoomGeometry {
         if (n < 2) return room.copy(wallElements = emptyList())
 
         val fitted = HashMap<String, cz.fotometr.app.domain.model.WallElement>()
-        for ((wallIndex, onWall) in room.wallElements.groupBy { it.wallIndex }) {
+        for ((place, onWall) in room.wallElements.groupBy { it.wallIndex to (it.type == WallElementType.RADIATOR) }) {
+            val wallIndex = place.first
             if (wallIndex !in 0 until n) continue
             val lenMm = wallLengthMm(room, wallIndex).roundToInt()
             if (lenMm <= 0) continue
@@ -641,32 +657,26 @@ object RoomGeometry {
     }
 
     /**
-     * Clears `linkedElementId` on every door whose partner no longer exists anywhere in the
-     * apartment (partner door deleted, or dropped because its wall was removed/shortened).
+     * Clears `linkedElementId` on every element that is not one side of a pair of doors pointing at
+     * each other (partner deleted, dropped with its wall, turned into a window or linked elsewhere).
      * Returns the same instance when nothing needs fixing.
      */
     fun clearDanglingDoorLinks(apartment: Apartment): Apartment {
-        val allElementIds = HashSet<String>()
-        for (room in apartment.rooms) for (elem in room.wallElements) allElementIds.add(elem.id)
-
-        var changed = false
-        val rooms = apartment.rooms.map { room ->
-            if (room.wallElements.none { it.linkedElementId != null && it.linkedElementId !in allElementIds }) {
-                room
-            } else {
-                changed = true
-                room.copy(
-                    wallElements = room.wallElements.map { elem ->
-                        if (elem.linkedElementId != null && elem.linkedElementId !in allElementIds) {
-                            elem.copy(linkedElementId = null)
-                        } else {
-                            elem
-                        }
-                    }
-                )
-            }
+        val elements = apartment.rooms.flatMap { it.wallElements }.associateBy { it.id }
+        fun isBroken(elem: WallElement): Boolean {
+            val partner = elements[elem.linkedElementId ?: return false]
+            return elem.type != WallElementType.DOOR || partner?.type != WallElementType.DOOR || partner.linkedElementId != elem.id
         }
-        return if (changed) apartment.copy(rooms = rooms) else apartment
+        if (elements.values.none(::isBroken)) return apartment
+        return apartment.copy(
+            rooms = apartment.rooms.map { room ->
+                if (room.wallElements.none(::isBroken)) {
+                    room
+                } else {
+                    room.copy(wallElements = room.wallElements.map { if (isBroken(it)) it.copy(linkedElementId = null) else it })
+                }
+            }
+        )
     }
 
     /**
@@ -1239,9 +1249,18 @@ object RoomGeometry {
      * (prevents dragging one room inside another room). Rooms merely touching across a shared wall
      * return `false`.
      */
-    fun roomsOverlap(roomA: Room, roomB: Room): Boolean {
-        val polyA = roomWorldVertices(roomA)
-        val polyB = roomWorldVertices(roomB)
+    fun roomsOverlap(roomA: Room, roomB: Room): Boolean =
+        polygonsOverlap(roomWorldVertices(roomA), roomWorldVertices(roomB))
+
+    /** Whether one of the rooms reaches into a wall of the other one. A shared wall is fine. */
+    fun roomReachesIntoWalls(roomA: Room, roomB: Room): Boolean {
+        val innerA = roomWorldVertices(roomA)
+        val innerB = roomWorldVertices(roomB)
+        return polygonsOverlap(innerA, miteredOuterVertices(innerB, roomB)) ||
+            polygonsOverlap(innerB, miteredOuterVertices(innerA, roomA))
+    }
+
+    private fun polygonsOverlap(polyA: List<Point2D>, polyB: List<Point2D>): Boolean {
         if (polyA.size < 3 || polyB.size < 3) return false
 
         // Quick bounding-box reject (shrink by 20 mm so touching faces don't trigger)
@@ -1278,6 +1297,53 @@ object RoomGeometry {
         }
         return false
     }
+
+    /** Area centroid of an outline, or the average of its corners when the outline has no area. */
+    fun centroid(vertices: List<Point2D>): Point2D {
+        val signedArea2 = signedArea2Mm2(vertices)
+        if (abs(signedArea2) < 1e-6) {
+            return Point2D(vertices.map { it.xMm }.average(), vertices.map { it.yMm }.average())
+        }
+        var cx = 0.0
+        var cy = 0.0
+        for (i in vertices.indices) {
+            val a = vertices[i]
+            val b = vertices[(i + 1) % vertices.size]
+            val cross = a.xMm * b.yMm - b.xMm * a.yMm
+            cx += (a.xMm + b.xMm) * cross
+            cy += (a.yMm + b.yMm) * cross
+        }
+        return Point2D(cx / (3.0 * signedArea2), cy / (3.0 * signedArea2))
+    }
+
+    /**
+     * Point for the room label: the centroid when it is comfortably inside the room, otherwise the
+     * inner point furthest from all walls (an L-shaped room can have its centroid outside).
+     */
+    fun labelPoint(vertices: List<Point2D>): Point2D {
+        val centroid = centroid(vertices)
+        if (vertices.size < 3) return centroid
+        fun toWalls(p: Point2D) = vertices.indices.minOf { i ->
+            val a = vertices[i]
+            val b = vertices[(i + 1) % vertices.size]
+            val dx = b.xMm - a.xMm
+            val dy = b.yMm - a.yMm
+            val lengthSq = dx * dx + dy * dy
+            val t = if (lengthSq < 1e-9) 0.0 else (((p.xMm - a.xMm) * dx + (p.yMm - a.yMm) * dy) / lengthSq).coerceIn(0.0, 1.0)
+            distanceMm(p, Point2D(a.xMm + dx * t, a.yMm + dy * t))
+        }
+        val box = boundingBox(vertices)
+        val best = (0 until LABEL_GRID * LABEL_GRID).map {
+            Point2D(
+                box.minX + box.width * (it % LABEL_GRID + 0.5) / LABEL_GRID,
+                box.minY + box.height * (it / LABEL_GRID + 0.5) / LABEL_GRID
+            )
+        }.filter { isPointInPolygon(it, vertices) }.maxByOrNull(::toWalls) ?: return centroid
+        val centroidIsFine = isPointInPolygon(centroid, vertices) && toWalls(centroid) >= toWalls(best) * 0.7
+        return if (centroidIsFine) centroid else best
+    }
+
+    private const val LABEL_GRID = 15
 
     private fun shrinkPolygonTowardCentroid(poly: List<Point2D>, insetMm: Double): List<Point2D> {
         val cx = poly.sumOf { it.xMm } / poly.size

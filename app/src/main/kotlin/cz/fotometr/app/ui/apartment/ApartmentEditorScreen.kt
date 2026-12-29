@@ -19,10 +19,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,24 +55,25 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
@@ -94,10 +91,15 @@ import cz.fotometr.app.domain.export.DxfUnit
 import cz.fotometr.app.domain.export.ExportShareHelper
 import cz.fotometr.app.domain.export.PdfPaperSize
 import cz.fotometr.app.domain.export.PdfScaleOption
+import cz.fotometr.app.domain.geometry.ApartmentPlacement
 import cz.fotometr.app.domain.geometry.BoundingBox
 import cz.fotometr.app.domain.geometry.DoorSnapMatch
+import cz.fotometr.app.domain.geometry.LabelBox
+import cz.fotometr.app.domain.geometry.LabelLayout
 import cz.fotometr.app.domain.geometry.OrientedBoundingBox
+import cz.fotometr.app.domain.geometry.RoomDrag
 import cz.fotometr.app.domain.geometry.RoomGeometry
+import cz.fotometr.app.domain.geometry.RoomTurn
 import cz.fotometr.app.domain.model.Apartment
 import cz.fotometr.app.domain.model.DisplayUnit
 import cz.fotometr.app.domain.model.DoorSwing
@@ -107,8 +109,13 @@ import cz.fotometr.app.domain.model.Room
 import cz.fotometr.app.domain.model.WallElement
 import cz.fotometr.app.domain.model.WallElementType
 import cz.fotometr.app.ui.common.Motion
+import cz.fotometr.app.ui.common.PlanFit
+import cz.fotometr.app.ui.common.PlanTransform
+import cz.fotometr.app.ui.common.PlanView
+import cz.fotometr.app.ui.common.detectPlanGestures
 import cz.fotometr.app.ui.common.labelRes
 import cz.fotometr.app.ui.common.labelResOrNull
+import cz.fotometr.app.ui.common.pointToSegmentDistance
 import cz.fotometr.app.ui.common.rememberReduceMotion
 import cz.fotometr.app.ui.icons.FotometrIcons
 import cz.fotometr.app.ui.room.Apartment3DPreview
@@ -121,7 +128,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.atan2
 import kotlin.math.max
-import kotlin.math.min
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -165,7 +171,7 @@ fun ApartmentEditorScreen(
     // draw lambda and in gesture handlers (never in the composable body), so a drag invalidates
     // drawing, not composition; it is written to the repository once, when the gesture ends.
     val roomDragState = remember { mutableStateOf<RoomDragOverride?>(null) }
-    val roomGestureActive = remember { BooleanArray(1) }
+    val roomGesture = remember { RoomGesture() }
 
     // Undo (or deleting a room elsewhere) can remove the selected room: drop the stale selection
     // so it does not silently come back if a room with the same id reappears later.
@@ -177,7 +183,7 @@ fun ApartmentEditorScreen(
         }
         // The committed drag has arrived (or the dragged room is gone): the override is done.
         val drag = roomDragState.value
-        if (drag != null && (!roomGestureActive[0] || apartment.rooms.none { it.id == drag.roomId })) {
+        if (drag != null && (!roomGesture.active || apartment.rooms.none { it.id == drag.roomId })) {
             roomDragState.value = null
         }
     }
@@ -294,11 +300,8 @@ fun ApartmentEditorScreen(
         }
     }
 
-    // Camera pan/zoom/rotation state (mm -> px)
-    var userZoom by remember { mutableFloatStateOf(1f) }
-    var userPanX by remember { mutableFloatStateOf(0f) }
-    var userPanY by remember { mutableFloatStateOf(0f) }
-    var apartmentViewRotationDeg by remember { mutableFloatStateOf(0f) }
+    // Read in draw code and gesture handlers only, so a pinch does not recompose the screen.
+    val planView = remember { mutableStateOf(PlanView()) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     val reduceMotion = rememberReduceMotion()
 
@@ -309,32 +312,17 @@ fun ApartmentEditorScreen(
         apartment.rooms.sumOf { RoomGeometry.netFloorAreaSqM(it) }
     }
 
+    val planPaddingPx = with(LocalDensity.current) { 56.dp.toPx() }
+
     /** [box] = bounding box of the apartment the view is fitted to; `null` for an apartment without rooms. */
-    fun computeViewTransform(size: IntSize, box: BoundingBox?): ApartmentViewTransform {
-        if (size.width == 0 || size.height == 0 || box == null) {
-            return ApartmentViewTransform(
-                scale = 0.05f * userZoom,
-                centerWorldX = 0f,
-                centerWorldY = 0f,
-                screenCenterX = size.width / 2f + userPanX,
-                screenCenterY = size.height / 2f + userPanY,
-                rotationDeg = apartmentViewRotationDeg
-            )
-        }
-        val pad = 160f
-        val availW = max(1f, size.width - pad * 2f)
-        val availH = max(1f, size.height - pad * 2f)
-        val baseScale = min(availW / max(1000.0, box.width).toFloat(), availH / max(1000.0, box.height).toFloat())
-        val scale = (baseScale * userZoom).coerceIn(0.01f, 0.5f)
-        return ApartmentViewTransform(
-            scale = scale,
-            centerWorldX = box.centerX.toFloat(),
-            centerWorldY = box.centerY.toFloat(),
-            screenCenterX = size.width / 2f + userPanX,
-            screenCenterY = size.height / 2f + userPanY,
-            rotationDeg = apartmentViewRotationDeg
-        )
-    }
+    fun fitOf(size: IntSize, box: BoundingBox?) = PlanFit(
+        box = box ?: BoundingBox(0.0, 0.0, 0.0, 0.0),
+        size = size,
+        paddingPx = planPaddingPx,
+        minWorldMm = 1000.0
+    )
+
+    fun computeViewTransform(size: IntSize, box: BoundingBox?): PlanTransform = planView.value.transformFor(fitOf(size, box))
 
     fun roomScreenPivot(roomId: String): Pair<Float, Float> {
         if (canvasSize.width <= 0 || canvasSize.height <= 0 || apartment.rooms.isEmpty()) {
@@ -648,6 +636,19 @@ fun ApartmentEditorScreen(
                     }
                 }
                 val latestRenderCache by rememberUpdatedState(renderCache)
+                // Moving a room changes the box the plan is fitted to: a zoomed or moved plan must not jump then.
+                val fittedCache = remember { arrayOf(renderCache) }
+                val previousCache = fittedCache[0]
+                if (previousCache !== renderCache) {
+                    fittedCache[0] = renderCache
+                    val sameRooms = previousCache.rooms.map { it.room.id } == renderCache.rooms.map { it.room.id }
+                    if (sameRooms && previousCache.box != renderCache.box && canvasSize != IntSize.Zero) {
+                        val view = Snapshot.withoutReadObservation { planView.value }
+                        if (!view.isDefault) {
+                            planView.value = view.keptFor(fitOf(canvasSize, previousCache.box), fitOf(canvasSize, renderCache.box))
+                        }
+                    }
+                }
                 val dragRenderHolder = remember { DragRenderHolder() }
 
                 val density = LocalDensity.current
@@ -696,138 +697,40 @@ fun ApartmentEditorScreen(
                         .onSizeChanged { canvasSize = it }
                         .background(canvasBgColor)
                         .pointerInput(Unit) {
-                            detectTapGestures(
-                                onTap = { tapOffset ->
-                                    val cache = latestRenderCache
-                                    val transform = computeViewTransform(size, cache.box)
-                                    val worldPt = transform.screenToWorld(tapOffset)
-                                    val tapped = cache.rooms.lastOrNull { pointInPolygon(worldPt, it.worldVerts) }
-                                    selectedRoomId = tapped?.room?.id
-                                },
-                                onDoubleTap = { tapOffset ->
-                                    val cache = latestRenderCache
-                                    val transform = computeViewTransform(size, cache.box)
-                                    val worldPt = transform.screenToWorld(tapOffset)
-                                    val tapped = cache.rooms.lastOrNull { pointInPolygon(worldPt, it.worldVerts) }
-                                    if (tapped != null) {
-                                        val verts = tapped.worldVerts
-                                        val cx = if (verts.isNotEmpty()) verts.sumOf { it.xMm } / verts.size else worldPt.xMm
-                                        val cy = if (verts.isNotEmpty()) verts.sumOf { it.yMm } / verts.size else worldPt.yMm
-                                        val screenCenter = transform.worldToScreen(Point2D(cx, cy))
-                                        val px = if (size.width > 0) (screenCenter.x / size.width.toFloat()).coerceIn(0.15f, 0.85f) else 0.5f
-                                        val py = if (size.height > 0) (screenCenter.y / size.height.toFloat()).coerceIn(0.15f, 0.85f) else 0.5f
-                                        latestOnOpenRoom(tapped.room.id, px, py)
-                                    }
-                                }
-                            )
-                        }
-                        .pointerInput(Unit) {
-                            // Moving / rotating the selected room only updates the local drag override
-                            // (redraw, no recomposition, no repository write); the sibling pointerInput
-                            // below commits it once when the gesture ends.
-                            detectTransformGestures { centroid, pan, zoom, rotation ->
-                                val apt = latestApartment
-                                val committedSelected = apt.rooms.firstOrNull { it.id == latestSelectedRoomId }
-                                val activeDrag = roomDragState.value?.takeIf { it.roomId == committedSelected?.id }
-                                val selected = if (committedSelected != null && activeDrag != null) {
-                                    committedSelected.copy(
-                                        offsetXMm = activeDrag.offsetXMm,
-                                        offsetYMm = activeDrag.offsetYMm,
-                                        rotationDeg = activeDrag.rotationDeg
-                                    )
-                                } else {
-                                    committedSelected
-                                }
-                                // While a room is being dragged the view stays fitted to the apartment
-                                // as it was when the drag started, so the camera does not move under the finger.
-                                val viewBox = if (activeDrag != null) activeDrag.frozenBox else latestRenderCache.box
-                                val transform = computeViewTransform(size, viewBox)
-                                val isMultiTouchTransform = zoom != 1f || kotlin.math.abs(rotation) > 0.1f
-
-                                val centroidWorld = transform.screenToWorld(centroid)
-                                val centroidOnSelected = selected != null && run {
-                                    val verts = RoomGeometry.roomWorldVertices(selected)
-                                    if (pointInPolygon(centroidWorld, verts)) {
-                                        true
-                                    } else {
-                                        val b = RoomGeometry.boundingBox(verts)
-                                        val marginMm = 450.0
-                                        centroidWorld.xMm in (b.minX - marginMm)..(b.maxX + marginMm) &&
-                                            centroidWorld.yMm in (b.minY - marginMm)..(b.maxY + marginMm)
-                                    }
-                                }
-
-                                if (isMultiTouchTransform) {
-                                    // A door snap made earlier in this gesture locks rotation just like a committed link.
-                                    val selectedDoorLocked = activeDrag?.doorMatch != null ||
-                                        selected?.wallElements?.any { it.linkedElementId != null } == true
-                                    if (selected != null && centroidOnSelected) {
-                                        // 2 fingers ON selected room: zoom view + rotate selected room (only if not door-locked!)
-                                        if (zoom != 1f) {
-                                            userZoom = (userZoom * zoom).coerceIn(0.35f, 4f)
-                                        }
-                                        if (!selectedDoorLocked && kotlin.math.abs(rotation) > 0.1f) {
-                                            val newRot = ((selected.rotationDeg + rotation) % 360.0 + 360.0) % 360.0
-                                            roomDragState.value = RoomDragOverride(
-                                                roomId = selected.id,
-                                                offsetXMm = selected.offsetXMm,
-                                                offsetYMm = selected.offsetYMm,
-                                                rotationDeg = newRot,
-                                                doorMatch = null,
-                                                frozenBox = viewBox
-                                            )
-                                        }
-                                    } else {
-                                        // 2 fingers OUTSIDE selected room (or no selection): zoom, pan & rotate ALL rooms together
-                                        if (zoom != 1f) {
-                                            userZoom = (userZoom * zoom).coerceIn(0.35f, 4f)
-                                        }
-                                        if (kotlin.math.abs(rotation) > 0.1f) {
-                                            apartmentViewRotationDeg = (apartmentViewRotationDeg + rotation) % 360f
-                                        }
-                                        userPanX += pan.x
-                                        userPanY += pan.y
-                                    }
-                                } else if (selected != null) {
-                                    // 1-finger drag: move selected room with rigid door-to-door / wall-to-wall snap
-                                    val worldDelta = transform.screenDeltaToWorld(pan)
-                                    val candidate = selected.copy(
-                                        offsetXMm = selected.offsetXMm + worldDelta.xMm,
-                                        offsetYMm = selected.offsetYMm + worldDelta.yMm
-                                    )
-                                    val others = apt.rooms.filterNot { it.id == selected.id }
-                                    val snapped = RoomGeometry.snapRoomToApartment(candidate, others)
-                                    val finalRot = snapped.rotationDeg ?: selected.rotationDeg
-                                    val placedCandidate = selected.copy(
-                                        offsetXMm = snapped.offsetXMm,
-                                        offsetYMm = snapped.offsetYMm,
-                                        rotationDeg = finalRot
-                                    )
-                                    // Prevent dragging one room inside another room! The override keeps the
-                                    // last allowed placement, so an overlapping one is never committed.
-                                    if (others.any { RoomGeometry.roomsOverlap(placedCandidate, it) }) {
-                                        snapStatusBanner = snapOverlapText
-                                        return@detectTransformGestures
-                                    }
-                                    roomDragState.value = RoomDragOverride(
-                                        roomId = selected.id,
-                                        offsetXMm = snapped.offsetXMm,
-                                        offsetYMm = snapped.offsetYMm,
-                                        rotationDeg = finalRot,
-                                        doorMatch = snapped.doorMatch,
-                                        frozenBox = viewBox
-                                    )
-                                    snapStatusBanner = if (snapped.doorMatch != null) snapDoorLinkedText else null
-                                } else {
-                                    userPanX += pan.x
-                                    userPanY += pan.y
-                                }
+                            // Moving or turning the selected room only updates the local override (redraw,
+                            // no recomposition, no repository write). It is written once the fingers are lifted.
+                            fun transform(): PlanTransform {
+                                val drag = roomDragState.value
+                                return computeViewTransform(size, if (drag != null) drag.frozenBox else latestRenderCache.box)
                             }
-                        }
-                        .pointerInput(Unit) {
-                            // detectTransformGestures has no end callback: watch for "all pointers up"
-                            // (or a cancelled gesture) and write the dragged room to the repository once.
+
+                            fun roomAt(position: Offset): RoomRender? {
+                                val world = transform().screenToWorld(position)
+                                return latestRenderCache.rooms.lastOrNull { pointInPolygon(world, it.worldVerts) }
+                            }
+
+                            /** The selected room where it is shown now, if [position] is on it or close to it. */
+                            fun selectedRoomAt(position: Offset): Room? {
+                                val saved = latestApartment.rooms.firstOrNull { it.id == latestSelectedRoomId } ?: return null
+                                val room = roomDragState.value?.takeIf { it.roomId == saved.id }?.applyTo(saved) ?: saved
+                                val outline = RoomGeometry.roomWorldVertices(room)
+                                if (pointInPolygon(transform().screenToWorld(position), outline)) return room
+                                val screen = outline.map(transform()::worldToScreen)
+                                val nearWall = screen.indices.any {
+                                    pointToSegmentDistance(position, screen[it], screen[(it + 1) % screen.size]) <= 28.dp.toPx()
+                                }
+                                return room.takeIf { nearWall }
+                            }
+
+                            fun show(room: Room, doorMatch: DoorSnapMatch?) {
+                                val frozenBox = roomDragState.value?.frozenBox ?: latestRenderCache.box
+                                roomDragState.value =
+                                    RoomDragOverride(room.id, room.offsetXMm, room.offsetYMm, room.rotationDeg, doorMatch, frozenBox)
+                            }
+
                             fun commitRoomDrag() {
+                                roomGesture.move = null
+                                roomGesture.turn = null
                                 val drag = roomDragState.value ?: return
                                 val room = latestApartment.rooms.firstOrNull { it.id == drag.roomId }
                                 if (room == null) {
@@ -852,18 +755,73 @@ fun ApartmentEditorScreen(
                                 // the room back at its old place.
                                 if (!moved) roomDragState.value = null
                             }
-                            awaitEachGesture {
-                                awaitFirstDown(requireUnconsumed = false)
-                                roomGestureActive[0] = true
-                                try {
-                                    do {
-                                        val event = awaitPointerEvent(PointerEventPass.Final)
-                                    } while (event.changes.any { it.pressed })
-                                } finally {
-                                    roomGestureActive[0] = false
+
+                            detectPlanGestures(
+                                onTap = { selectedRoomId = roomAt(it)?.room?.id },
+                                onDoubleTap = { position ->
+                                    val tapped = roomAt(position)
+                                    if (tapped != null) {
+                                        val verts = tapped.worldVerts
+                                        val center = transform().worldToScreen(
+                                            verts.sumOf { it.xMm } / verts.size,
+                                            verts.sumOf { it.yMm } / verts.size
+                                        )
+                                        latestOnOpenRoom(
+                                            tapped.room.id,
+                                            (center.x / size.width).coerceIn(0.15f, 0.85f),
+                                            (center.y / size.height).coerceIn(0.15f, 0.85f)
+                                        )
+                                    }
+                                },
+                                onDragStart = { position ->
+                                    roomGesture.move = selectedRoomAt(position)?.let { room ->
+                                        RoomDrag(room, latestApartment.rooms.filterNot { it.id == room.id })
+                                    }
+                                },
+                                onDrag = { delta ->
+                                    val move = roomGesture.move
+                                    val room = latestApartment.rooms.firstOrNull { it.id == latestSelectedRoomId }
+                                    if (move == null || room == null) {
+                                        planView.value = planView.value.copy(pan = planView.value.pan + delta)
+                                    } else {
+                                        val by = transform().screenDeltaToWorld(delta)
+                                        val snapped = move.moveBy(by.xMm, by.yMm)
+                                        val placed = room.copy(
+                                            offsetXMm = snapped.offsetXMm,
+                                            offsetYMm = snapped.offsetYMm,
+                                            rotationDeg = snapped.rotationDeg ?: move.room.rotationDeg
+                                        )
+                                        // One room must not end up inside another: the last allowed place stays.
+                                        val overlaps = move.isBlocked(placed)
+                                        if (!overlaps) show(placed, snapped.doorMatch)
+                                        snapStatusBanner = when {
+                                            overlaps -> snapOverlapText
+                                            snapped.doorMatch != null -> snapDoorLinkedText
+                                            else -> null
+                                        }
+                                    }
+                                },
+                                onDragEnd = ::commitRoomDrag,
+                                onDragCancel = ::commitRoomDrag,
+                                onTransform = { centroid, pan, zoom, rotation ->
+                                    if (!roomGesture.transforming) {
+                                        roomGesture.transforming = true
+                                        val room = selectedRoomAt(centroid)
+                                        roomGesture.onRoom = room != null
+                                        // A shared door holds the room in its direction.
+                                        val doorLocked = roomDragState.value?.doorMatch != null ||
+                                            room?.wallElements?.any { it.linkedElementId != null } == true
+                                        roomGesture.turn = room?.takeUnless { doorLocked }?.let(::RoomTurn)
+                                    }
+                                    // Fingers on the selected room turn the room, anywhere else the whole plan.
+                                    roomGesture.turn?.let { show(it.turnBy(rotation.toDouble()), null) }
+                                    planView.value = planView.value.transformBy(centroid, pan, zoom, if (roomGesture.onRoom) 0f else rotation, size)
+                                },
+                                onTransformEnd = {
+                                    roomGesture.transforming = false
                                     commitRoomDrag()
                                 }
-                            }
+                            )
                         }
                 ) {
                     val cache = renderCache
@@ -1010,29 +968,6 @@ fun ApartmentEditorScreen(
                                     }
                                 }
                             }
-
-                            // Show individual wall dimensions ONLY for the selected (blue) room to keep apartment view clean
-                            if (showDimensions && isSelected) {
-                                val sa = transform.worldToScreen(a.xMm + normal.xMm * halfThickMm, a.yMm + normal.yMm * halfThickMm)
-                                val sb = transform.worldToScreen(b.xMm + normal.xMm * halfThickMm, b.yMm + normal.yMm * halfThickMm)
-                                val sn = transform.worldDirToScreen(normal.xMm, normal.yMm)
-                                val midX = (sa.x + sb.x) / 2f + sn.x * 20.dp.toPx()
-                                val midY = (sa.y + sb.y) / 2f + sn.y * 20.dp.toPx()
-                                val label = r.wallLabels[i]
-                                    ?: RoomGeometry.formatLength(wallLen, displayUnit).also { r.wallLabels[i] = it }
-                                val tw = dimPaint.measureText(label)
-                                val pillW = tw + 12.dp.toPx()
-                                val pillH = 22.dp.toPx()
-                                drawRoundRect(
-                                    color = primaryColor,
-                                    topLeft = Offset(midX - pillW / 2f, midY - pillH / 2f),
-                                    size = Size(pillW, pillH),
-                                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(pillH / 2f, pillH / 2f)
-                                )
-                                dimPaint.color = android.graphics.Color.WHITE
-                                val baseline = midY - (dimPaint.descent() + dimPaint.ascent()) / 2f
-                                nativeCanvas.drawText(label, midX, baseline, dimPaint)
-                            }
                         }
 
                         // Pillars (rotated with both pillar.rotationDeg and room.rotationDeg)
@@ -1057,8 +992,8 @@ fun ApartmentEditorScreen(
                             }
                         }
 
-                        // Centered room label
-                        val center = transform.worldToScreen(r.box.centerX, r.box.centerY)
+                        // Room label
+                        val center = transform.worldToScreen(r.labelPoint)
                         nativeCanvas.drawText(r.nameLabel, center.x, center.y - 6f, roomNamePaint)
                         nativeCanvas.drawText(r.metaLabel, center.x, center.y + 22f, roomMetaPaint)
                     }
@@ -1073,6 +1008,7 @@ fun ApartmentEditorScreen(
                     } else {
                         cache.obb
                     }
+                    val overallPills = ArrayList<LabelBox>(2)
                     if (showDimensions && liveObb != null) {
                         if (liveObb.widthMm > 10.0 && liveObb.heightMm > 10.0) {
                             val sTL = transform.worldToScreen(liveObb.topLeft)
@@ -1102,10 +1038,11 @@ fun ApartmentEditorScreen(
                             val wPillH = 24.dp.toPx()
                             val wMidX = (wA.x + wB.x) / 2f
                             val wMidY = (wA.y + wB.y) / 2f
-                            drawRoundRect(surfaceColor, Offset(wMidX - wPillW / 2f, wMidY - wPillH / 2f), Size(wPillW, wPillH), androidx.compose.ui.geometry.CornerRadius(wPillH / 2f, wPillH / 2f))
-                            drawRoundRect(outlineColor, Offset(wMidX - wPillW / 2f, wMidY - wPillH / 2f), Size(wPillW, wPillH), androidx.compose.ui.geometry.CornerRadius(wPillH / 2f, wPillH / 2f), style = pillStroke)
+                            drawRoundRect(surfaceColor, Offset(wMidX - wPillW / 2f, wMidY - wPillH / 2f), Size(wPillW, wPillH), CornerRadius(wPillH / 2f, wPillH / 2f))
+                            drawRoundRect(outlineColor, Offset(wMidX - wPillW / 2f, wMidY - wPillH / 2f), Size(wPillW, wPillH), CornerRadius(wPillH / 2f, wPillH / 2f), style = pillStroke)
                             dimPaint.color = onSurfaceColor.toArgb()
                             nativeCanvas.drawText(wLabel, wMidX, wMidY - (dimPaint.descent() + dimPaint.ascent()) / 2f, dimPaint)
+                            overallPills += LabelBox(wMidX, wMidY, wPillW, wPillH)
 
                             // 2) Left overall length dimension
                             val hA = Offset(sTL.x + leftDir.x * dimOffset, sTL.y + leftDir.y * dimOffset)
@@ -1121,10 +1058,20 @@ fun ApartmentEditorScreen(
                             val hPillH = 24.dp.toPx()
                             val hMidX = (hA.x + hB.x) / 2f
                             val hMidY = (hA.y + hB.y) / 2f
-                            drawRoundRect(surfaceColor, Offset(hMidX - hPillW / 2f, hMidY - hPillH / 2f), Size(hPillW, hPillH), androidx.compose.ui.geometry.CornerRadius(hPillH / 2f, hPillH / 2f))
-                            drawRoundRect(outlineColor, Offset(hMidX - hPillW / 2f, hMidY - hPillH / 2f), Size(hPillW, hPillH), androidx.compose.ui.geometry.CornerRadius(hPillH / 2f, hPillH / 2f), style = pillStroke)
+                            drawRoundRect(surfaceColor, Offset(hMidX - hPillW / 2f, hMidY - hPillH / 2f), Size(hPillW, hPillH), CornerRadius(hPillH / 2f, hPillH / 2f))
+                            drawRoundRect(outlineColor, Offset(hMidX - hPillW / 2f, hMidY - hPillH / 2f), Size(hPillW, hPillH), CornerRadius(hPillH / 2f, hPillH / 2f), style = pillStroke)
                             dimPaint.color = onSurfaceColor.toArgb()
                             nativeCanvas.drawText(hLabel, hMidX, hMidY - (dimPaint.descent() + dimPaint.ascent()) / 2f, dimPaint)
+                            overallPills += LabelBox(hMidX, hMidY, hPillW, hPillH)
+                        }
+                    }
+
+                    // Wall lengths of the selected room only, to keep the plan clean. On top of everything else.
+                    if (showDimensions) {
+                        val selectedIdx = renders.indexOfFirst { it.room.id == selectedRoomId }
+                        val selectedRender = if (selectedIdx == dragIdx && dragRender != null) dragRender else renders.getOrNull(selectedIdx)
+                        if (selectedRender != null && selectedRender.drawable) {
+                            drawWallLengths(selectedRender, transform, displayUnit, dimPaint, primaryColor, overallPills)
                         }
                     }
                 }
@@ -1180,10 +1127,7 @@ fun ApartmentEditorScreen(
                         }
                         IconButton(
                             onClick = {
-                                userZoom = 1f
-                                userPanX = 0f
-                                userPanY = 0f
-                                apartmentViewRotationDeg = 0f
+                                planView.value = PlanView()
                             },
                             modifier = Modifier.size(48.dp)
                         ) {
@@ -1321,17 +1265,11 @@ fun ApartmentEditorScreen(
     if (showManualSheet) {
         ManualRoomSheet(
             defaultRoomNumber = apartment.rooms.size + 1,
+            displayUnit = displayUnit,
             onDismiss = { showManualSheet = false },
             onCreateRoom = { room ->
                 showManualSheet = false
-                // Offset new room cleanly to the right of existing apartment bounding box
-                val placed = if (apartment.rooms.isEmpty()) {
-                    room
-                } else {
-                    val box = RoomGeometry.apartmentBoundingBox(apartment)
-                    room.copy(offsetXMm = box.maxX + Room.DEFAULT_WALL_THICKNESS_MM, offsetYMm = box.minY)
-                }
-                onAddManualRoom(placed)
+                onAddManualRoom(ApartmentPlacement.besideOthers(apartment, room))
             }
         )
     }
@@ -1644,6 +1582,18 @@ private data class RoomDragOverride(
 ) {
     fun matches(room: Room): Boolean =
         room.offsetXMm == offsetXMm && room.offsetYMm == offsetYMm && room.rotationDeg == rotationDeg
+
+    fun applyTo(room: Room): Room = room.copy(offsetXMm = offsetXMm, offsetYMm = offsetYMm, rotationDeg = rotationDeg)
+}
+
+/** What the fingers are doing with the selected room. Used by gesture code only, never drawn. */
+private class RoomGesture {
+    var move: RoomDrag? = null
+    var turn: RoomTurn? = null
+    var transforming = false
+    var onRoom = false
+
+    val active: Boolean get() = move != null || turn != null
 }
 
 /** Paints, strokes and a scratch path reused by every canvas frame. */
@@ -1666,10 +1616,12 @@ private class RoomRender(
     val cutOnlyDoorIds: HashSet<String>,
     val nameLabel: String,
     val metaLabel: String,
+    val labelPointInRoom: Point2D,
     /** Formatted wall lengths, filled on first use (only the selected room shows them). */
     val wallLabels: Array<String?>
 ) {
     val worldVerts: List<Point2D> = RoomGeometry.roomWorldVertices(room)
+    val labelPoint: Point2D = RoomGeometry.roomLocalToWorld(labelPointInRoom, room)
     val drawable: Boolean = worldVerts.size >= 3
     val outerVerts: List<Point2D> =
         if (drawable) RoomGeometry.miteredOuterVertices(worldVerts, room) else worldVerts
@@ -1712,13 +1664,53 @@ private class RoomRender(
 
     /** The same room at another place: only the geometry is recomputed, labels and grouping are shared. */
     fun movedTo(drag: RoomDragOverride): RoomRender = RoomRender(
-        room = room.copy(offsetXMm = drag.offsetXMm, offsetYMm = drag.offsetYMm, rotationDeg = drag.rotationDeg),
+        room = drag.applyTo(room),
         elementsByWall = elementsByWall,
         cutOnlyDoorIds = cutOnlyDoorIds,
         nameLabel = nameLabel,
         metaLabel = metaLabel,
+        labelPointInRoom = labelPointInRoom,
         wallLabels = wallLabels
     )
+}
+
+/** Lengths of all walls of a room as pills that cover neither each other nor the [occupied] places. */
+private fun DrawScope.drawWallLengths(
+    render: RoomRender,
+    transform: PlanTransform,
+    displayUnit: DisplayUnit,
+    paint: Paint,
+    color: Color,
+    occupied: List<LabelBox>
+) {
+    val verts = render.worldVerts
+    // Long walls keep their place, labels of short ones give way.
+    val walls = verts.indices.filter { render.wallNormals[it] != null }.sortedByDescending { render.wallLengths[it] }
+    val labels = walls.map { i ->
+        render.wallLabels[i] ?: RoomGeometry.formatLength(render.wallLengths[i], displayUnit).also { render.wallLabels[i] = it }
+    }
+    val boxes = walls.mapIndexed { order, i ->
+        val normal = render.wallNormals[i] ?: Point2D(0.0, 0.0)
+        val halfThickMm = render.room.thicknessForWall(i) / 2.0
+        val a = verts[i]
+        val b = verts[(i + 1) % verts.size]
+        val outward = transform.worldDirToScreen(normal.xMm, normal.yMm)
+        val center = outward * 20.dp.toPx() + transform.worldToScreen(
+            (a.xMm + b.xMm) / 2.0 + normal.xMm * halfThickMm,
+            (a.yMm + b.yMm) / 2.0 + normal.yMm * halfThickMm
+        )
+        LabelBox(center.x, center.y, paint.measureText(labels[order]) + 12.dp.toPx(), 22.dp.toPx(), outward.x, outward.y)
+    }
+    paint.color = android.graphics.Color.WHITE
+    LabelLayout.arrange(boxes, occupied, gap = 2.dp.toPx()).forEachIndexed { order, box ->
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(box.centerX - box.width / 2f, box.centerY - box.height / 2f),
+            size = Size(box.width, box.height),
+            cornerRadius = CornerRadius(box.height / 2f, box.height / 2f)
+        )
+        drawContext.canvas.nativeCanvas.drawText(labels[order], box.centerX, box.centerY - (paint.descent() + paint.ascent()) / 2f, paint)
+    }
 }
 
 private class ApartmentRenderCache(
@@ -1774,6 +1766,7 @@ private fun buildApartmentRenderCache(
             } else {
                 ""
             },
+            labelPointInRoom = RoomGeometry.labelPoint(room.vertices),
             wallLabels = arrayOfNulls(wallCount)
         )
         if (drawable) {
@@ -1824,49 +1817,6 @@ private fun unionRoomBoxes(
         if (b.maxY > maxY) maxY = b.maxY
     }
     return if (any) BoundingBox(minX, minY, maxX, maxY) else BoundingBox(0.0, 0.0, 0.0, 0.0)
-}
-
-private data class ApartmentViewTransform(
-    val scale: Float,
-    val centerWorldX: Float,
-    val centerWorldY: Float,
-    val screenCenterX: Float,
-    val screenCenterY: Float,
-    val rotationDeg: Float
-) {
-    private val rad = Math.toRadians(rotationDeg.toDouble())
-    private val cosR = kotlin.math.cos(rad).toFloat()
-    private val sinR = kotlin.math.sin(rad).toFloat()
-
-    fun worldToScreen(p: Point2D): Offset = worldToScreen(p.xMm, p.yMm)
-
-    fun worldToScreen(xMm: Double, yMm: Double): Offset {
-        val dx = (xMm.toFloat() - centerWorldX) * scale
-        val dy = (yMm.toFloat() - centerWorldY) * scale
-        val rx = dx * cosR - dy * sinR
-        val ry = dx * sinR + dy * cosR
-        return Offset(screenCenterX + rx, screenCenterY + ry)
-    }
-
-    fun screenToWorld(s: Offset): Point2D {
-        val sx = s.x - screenCenterX
-        val sy = s.y - screenCenterY
-        val wx = (sx * cosR + sy * sinR) / scale + centerWorldX
-        val wy = (-sx * sinR + sy * cosR) / scale + centerWorldY
-        return Point2D(wx.toDouble(), wy.toDouble())
-    }
-
-    fun screenDeltaToWorld(delta: Offset): Point2D {
-        val wx = (delta.x * cosR + delta.y * sinR) / scale
-        val wy = (-delta.x * sinR + delta.y * cosR) / scale
-        return Point2D(wx.toDouble(), wy.toDouble())
-    }
-
-    fun worldDirToScreen(ux: Double, uy: Double): Offset {
-        val rx = (ux * cosR - uy * sinR).toFloat()
-        val ry = (ux * sinR + uy * cosR).toFloat()
-        return Offset(rx, ry)
-    }
 }
 
 private fun pointInPolygon(point: Point2D, polygon: List<Point2D>): Boolean {

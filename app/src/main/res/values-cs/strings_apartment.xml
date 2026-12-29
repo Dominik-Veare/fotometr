@@ -78,13 +78,13 @@
     <string name="manual_template_rectangle">Obdélník</string>
     <string name="manual_template_l">Tvar L</string>
     <string name="manual_template_t">Tvar T</string>
-    <string name="manual_width_cm">Šířka (cm)</string>
-    <string name="manual_length_cm">Délka (cm)</string>
-    <string name="manual_cut_width_cm">Výřez šířka (cm)</string>
-    <string name="manual_cut_length_cm">Výřez délka (cm)</string>
-    <string name="manual_wing_width_cm">Křídlo šířka (cm)</string>
-    <string name="manual_wing_length_cm">Křídlo délka (cm)</string>
-    <string name="manual_ceiling_cm">Výška stropu (cm)</string>
+    <string name="manual_width">Šířka</string>
+    <string name="manual_length">Délka</string>
+    <string name="manual_cut_width">Výřez šířka</string>
+    <string name="manual_cut_length">Výřez délka</string>
+    <string name="manual_wing_width">Křídlo šířka</string>
+    <string name="manual_wing_length">Křídlo délka</string>
+    <string name="manual_ceiling">Výška stropu</string>
     <string name="manual_create">Vytvořit a upravit v 2D</string>
 
     <!-- 3D preview -->

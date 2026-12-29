@@ -22,6 +22,10 @@
     <string name="unit_centimeters">Centimetres (cm)</string>
     <string name="unit_millimeters">Millimetres (mm)</string>
 
+    <!-- Length field -->
+    <string name="length_out_of_range">Enter %1$s to %2$s</string>
+    <string name="length_result">= %1$s</string>
+
     <!-- Wall element types -->
     <string name="element_door">Door</string>
     <string name="element_window">Window</string>

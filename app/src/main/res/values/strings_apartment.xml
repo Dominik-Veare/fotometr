@@ -76,13 +76,13 @@
     <string name="manual_template_rectangle">Rectangle</string>
     <string name="manual_template_l">L-shape</string>
     <string name="manual_template_t">T-shape</string>
-    <string name="manual_width_cm">Width (cm)</string>
-    <string name="manual_length_cm">Length (cm)</string>
-    <string name="manual_cut_width_cm">Cut-out width (cm)</string>
-    <string name="manual_cut_length_cm">Cut-out length (cm)</string>
-    <string name="manual_wing_width_cm">Wing width (cm)</string>
-    <string name="manual_wing_length_cm">Wing length (cm)</string>
-    <string name="manual_ceiling_cm">Ceiling height (cm)</string>
+    <string name="manual_width">Width</string>
+    <string name="manual_length">Length</string>
+    <string name="manual_cut_width">Cut-out width</string>
+    <string name="manual_cut_length">Cut-out length</string>
+    <string name="manual_wing_width">Wing width</string>
+    <string name="manual_wing_length">Wing length</string>
+    <string name="manual_ceiling">Ceiling height</string>
     <string name="manual_create">Create and edit in 2D</string>
 
     <!-- 3D preview -->

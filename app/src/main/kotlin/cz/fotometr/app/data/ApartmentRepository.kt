@@ -2,6 +2,7 @@ package cz.fotometr.app.data
 
 import android.content.Context
 import cz.fotometr.app.data.local.FotometrDatabase
+import cz.fotometr.app.domain.geometry.ApartmentPlacement
 import cz.fotometr.app.domain.geometry.RoomGeometry
 import cz.fotometr.app.domain.model.Apartment
 import cz.fotometr.app.domain.model.DisplayUnit
@@ -374,7 +375,10 @@ class ApartmentRepository(
             } else {
                 apt.rooms + room
             }
-            apt.copy(rooms = updatedRooms, updatedAtEpochMs = System.currentTimeMillis())
+            val relinked = ApartmentPlacement.restoreDoorLinks(apt.copy(rooms = updatedRooms), room)
+            // A door that stopped being shared must not resize its former partner.
+            ApartmentPlacement.matchSharedDoorSizes(RoomGeometry.clearDanglingDoorLinks(relinked), room)
+                .copy(updatedAtEpochMs = System.currentTimeMillis())
         }
     }
 

@@ -4,15 +4,18 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.net.Uri
 import android.opengl.GLSurfaceView
+import android.provider.Settings
 import android.widget.Toast
-import androidx.annotation.StringRes
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -46,7 +49,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -79,17 +81,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -105,26 +109,25 @@ import com.google.ar.core.exceptions.UnavailableDeviceNotCompatibleException
 import com.google.ar.core.exceptions.UnavailableSdkTooOldException
 import com.google.ar.core.exceptions.UnavailableUserDeclinedInstallationException
 import cz.fotometr.app.R
+import cz.fotometr.app.domain.geometry.LengthLimits
 import cz.fotometr.app.domain.geometry.RoomGeometry
+import cz.fotometr.app.domain.geometry.measuredSizeOf
 import cz.fotometr.app.domain.model.DisplayUnit
 import cz.fotometr.app.domain.model.Point2D
 import cz.fotometr.app.domain.model.Room
 import cz.fotometr.app.domain.model.WallElement
 import cz.fotometr.app.domain.model.WallElementType
+import cz.fotometr.app.ui.common.LengthField
 import cz.fotometr.app.ui.common.labelRes
 import cz.fotometr.app.ui.icons.FotometrIcons
+import cz.fotometr.app.ui.room.CeilingHeightSheet
 import kotlinx.coroutines.delay
 import java.util.Locale
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.round
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 private enum class ArScannerStep(val stepNumber: Int, @StringRes val titleRes: Int) {
     FLOOR_CORNERS(1, R.string.ar_step_floor_corners),
@@ -173,12 +176,28 @@ fun ArRoomScannerScreen(
         )
     }
     var permissionDenied by remember { mutableStateOf(false) }
+    /** Android does not ask again after repeated denial, only the system settings help then. */
+    var permissionBlocked by remember { mutableStateOf(false) }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasCameraPermission = granted
         permissionDenied = !granted
+        permissionBlocked = !granted && context.findActivity()
+            ?.let { ActivityCompat.shouldShowRequestPermissionRationale(it, Manifest.permission.CAMERA) } == false
+    }
+
+    // The permission can be granted in the system settings meanwhile.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasCameraPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                    PackageManager.PERMISSION_GRANTED
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(Unit) {
@@ -194,9 +213,17 @@ fun ArRoomScannerScreen(
             } else {
                 stringResource(R.string.ar_permission_required_title)
             },
-            message = stringResource(R.string.ar_permission_message),
-            canRetryPermission = true,
-            onRetryPermission = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
+            message = stringResource(if (permissionBlocked) R.string.ar_permission_blocked else R.string.ar_permission_message),
+            permissionButton = stringResource(if (permissionBlocked) R.string.ar_open_settings else R.string.ar_allow_camera),
+            onPermissionButton = {
+                if (permissionBlocked) {
+                    context.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                    )
+                } else {
+                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                }
+            },
             onSwitchToManual = onSwitchToManual,
             onBack = onBack
         )
@@ -324,8 +351,6 @@ fun ArRoomScannerScreen(
             ArFallbackScreen(
                 title = stringResource(R.string.ar_unavailable_title),
                 message = setup.reason,
-                canRetryPermission = false,
-                onRetryPermission = {},
                 onSwitchToManual = onSwitchToManual,
                 onBack = onBack
             )
@@ -356,6 +381,7 @@ private fun ArScannerActiveContent(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val haptics = LocalHapticFeedback.current
 
     var currentStep by remember { mutableStateOf(ArScannerStep.FLOOR_CORNERS) }
     var isTracking by remember { mutableStateOf(false) }
@@ -375,6 +401,9 @@ private fun ArScannerActiveContent(
 
     val floorCorners = remember { mutableStateListOf<Point2D>() }
     var lockRightAngles by remember { mutableStateOf(true) }
+    /** Number of captured points of a hidden corner, or null when corners are captured directly. */
+    var hiddenCornerPoints by remember { mutableStateOf<Int?>(null) }
+    var floorFeedback by remember { mutableStateOf<String?>(null) }
     var ceilingHeightMm by remember { mutableIntStateOf(2500) }
     var showManualHeightDialog by remember { mutableStateOf(false) }
 
@@ -383,7 +412,7 @@ private fun ArScannerActiveContent(
     var doorWidthPresetMm by remember { mutableStateOf<Int?>(800) }
     /** Standard Czech door height preset in mm (1970 = starší standard, 2100 = novější standard). */
     var doorHeightPresetMm by remember { mutableIntStateOf(1970) }
-    var pendingOpeningStartWall by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var pendingOpeningStartWall by remember { mutableStateOf<WallPoint?>(null) }
     val wallElements = remember { mutableStateListOf<WallElement>() }
     var openingFeedback by remember { mutableStateOf<String?>(null) }
 
@@ -455,6 +484,91 @@ private fun ArScannerActiveContent(
         }
     }
 
+    LaunchedEffect(selectedElementType) {
+        // Doors stand on the floor and have standard heights, everything else is measured corner to corner.
+        renderer.setMeasuresOpeningHeight(selectedElementType != WallElementType.DOOR)
+    }
+
+    fun confirmByHaptics() = haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+
+    fun setHiddenCornerMode(enabled: Boolean) {
+        renderer.setHiddenCornerMode(enabled)
+        hiddenCornerPoints = if (enabled) 0 else null
+        floorFeedback = null
+    }
+
+    /** Elements stay only on walls that kept both their corners. */
+    fun changeCorners(change: () -> Unit) {
+        val before = floorCorners.size
+        change()
+        val unchangedWalls = min(before, floorCorners.size) - 1
+        val removed = wallElements.removeAll { it.wallIndex >= unchangedWalls }
+        floorFeedback = if (removed) context.getString(R.string.ar_feedback_elements_removed) else null
+    }
+
+    fun captureFloorPoint() {
+        // Never record a corner while tracking is lost (the warning pill says why).
+        if (!isTracking) return
+        if (hiddenCornerPoints == null) {
+            val corner = renderer.captureFloorCorner() ?: return
+            changeCorners { floorCorners.add(corner) }
+            confirmByHaptics()
+            return
+        }
+        when (val result = renderer.captureHiddenCornerPoint() ?: return) {
+            HiddenCornerCapture.PointAdded -> {
+                hiddenCornerPoints = (hiddenCornerPoints ?: 0) + 1
+                floorFeedback = null
+                confirmByHaptics()
+            }
+            is HiddenCornerCapture.CornerAdded -> {
+                setHiddenCornerMode(false)
+                changeCorners { floorCorners.add(result.corner) }
+                confirmByHaptics()
+            }
+            HiddenCornerCapture.TooClose ->
+                floorFeedback = context.getString(R.string.ar_hidden_corner_too_close)
+            HiddenCornerCapture.WallsDoNotMeet -> {
+                hiddenCornerPoints = 0
+                floorFeedback = context.getString(R.string.ar_hidden_corner_do_not_meet)
+            }
+            HiddenCornerCapture.AlreadyCaptured -> {
+                hiddenCornerPoints = 0
+                floorFeedback = context.getString(R.string.ar_hidden_corner_already_captured)
+            }
+        }
+    }
+
+    fun undoFloorPoint() {
+        val hiddenPoints = hiddenCornerPoints
+        when {
+            hiddenPoints != null && hiddenPoints > 0 -> {
+                renderer.undoHiddenCornerPoint()
+                hiddenCornerPoints = hiddenPoints - 1
+                floorFeedback = null
+            }
+            hiddenPoints != null -> setHiddenCornerMode(false)
+            floorCorners.isNotEmpty() -> {
+                renderer.undoFloorCorner()
+                changeCorners { floorCorners.removeAt(floorCorners.lastIndex) }
+            }
+        }
+    }
+
+    /** ARCore keeps refining the captured corners, take their latest positions. */
+    fun refreshCorners() {
+        val refined = renderer.getRefinedFloorVerticesMm()
+        if (refined.size == floorCorners.size) {
+            floorCorners.clear()
+            floorCorners.addAll(refined)
+        }
+    }
+
+    fun cancelPendingOpening() {
+        pendingOpeningStartWall = null
+        renderer.setPendingOpeningFirstCorner(null)
+    }
+
     LaunchedEffect(currentStep) {
         renderer.setScanMode(
             when (currentStep) {
@@ -465,8 +579,7 @@ private fun ArScannerActiveContent(
             }
         )
         if (currentStep != ArScannerStep.OPENINGS) {
-            pendingOpeningStartWall = null
-            renderer.setPendingOpeningFirstCorner(null)
+            cancelPendingOpening()
             openingFeedback = null
         }
         // The save card covers the camera and hides the toggle, so do not leave the light burning.
@@ -552,7 +665,22 @@ private fun ArScannerActiveContent(
         val hasProgress = floorCorners.isNotEmpty() || currentStep != ArScannerStep.FLOOR_CORNERS
         if (hasProgress) pendingExitAction = action else action()
     }
-    BackHandler { requestExit(onBack) }
+
+    /** Back returns to the previous step and never deletes anything that was measured. */
+    fun stepBack() {
+        when (currentStep) {
+            ArScannerStep.FLOOR_CORNERS -> if (hiddenCornerPoints != null) setHiddenCornerMode(false) else requestExit(onBack)
+            ArScannerStep.CEILING_HEIGHT -> currentStep = ArScannerStep.FLOOR_CORNERS
+            ArScannerStep.OPENINGS -> if (pendingOpeningStartWall != null) {
+                cancelPendingOpening()
+                openingFeedback = context.getString(R.string.ar_feedback_start_cancelled)
+            } else {
+                currentStep = ArScannerStep.CEILING_HEIGHT
+            }
+            ArScannerStep.SAVE_ROOM -> currentStep = ArScannerStep.OPENINGS
+        }
+    }
+    BackHandler { stepBack() }
 
     pendingExitAction?.let { exitAction ->
         AlertDialog(
@@ -663,7 +791,7 @@ private fun ArScannerActiveContent(
                     color = PillScrimColor
                 ) {
                     IconButton(
-                        onClick = { requestExit(onBack) },
+                        onClick = ::stepBack,
                         modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
@@ -713,6 +841,14 @@ private fun ArScannerActiveContent(
                 val instructionText = when (currentStep) {
                     ArScannerStep.FLOOR_CORNERS -> when {
                         !hasValidHit -> stringResource(R.string.ar_instr_floor_find)
+                        hiddenCornerPoints != null -> stringResource(
+                            when (hiddenCornerPoints) {
+                                0 -> R.string.ar_hidden_corner_1
+                                1 -> R.string.ar_hidden_corner_2
+                                2 -> R.string.ar_hidden_corner_3
+                                else -> R.string.ar_hidden_corner_4
+                            }
+                        )
                         floorCorners.isEmpty() -> stringResource(R.string.ar_instr_floor_first_corner)
                         floorCorners.size < 3 -> stringResource(R.string.ar_instr_floor_next_corner, floorCorners.size)
                         else -> stringResource(R.string.ar_instr_floor_add_or_close, floorCorners.size)
@@ -728,11 +864,15 @@ private fun ArScannerActiveContent(
                                 doorWidthPresetMm!! / 10,
                                 doorHeightPresetMm / 10
                             )
+                        pendingOpeningStartWall == null && selectedElementType == WallElementType.DOOR ->
+                            stringResource(R.string.ar_instr_door_start)
                         pendingOpeningStartWall == null ->
                             stringResource(
                                 R.string.ar_instr_element_start,
                                 stringResource(selectedElementType.labelRes()).lowercase()
                             )
+                        selectedElementType == WallElementType.DOOR ->
+                            stringResource(R.string.ar_instr_door_end)
                         else ->
                             stringResource(R.string.ar_instr_element_end)
                     }
@@ -776,6 +916,9 @@ private fun ArScannerActiveContent(
                         hasPendingOpeningStart = pendingOpeningStartWall != null,
                         elementCount = wallElements.size,
                         openingFeedback = openingFeedback,
+                        measuresOpeningHeight = selectedElementType != WallElementType.DOOR,
+                        floorMessage = floorFeedback
+                            ?: if (hiddenCornerPoints != null) stringResource(R.string.ar_hidden_corner) else null,
                         displayUnit = displayUnit
                     )
                 }
@@ -809,27 +952,13 @@ private fun ArScannerActiveContent(
                         canCapture = isTracking && hasValidHit,
                         lockRightAngles = lockRightAngles,
                         onToggleLockRightAngles = { lockRightAngles = !lockRightAngles },
-                        onUndo = {
-                            if (floorCorners.isNotEmpty()) {
-                                renderer.undoFloorCorner()
-                                floorCorners.removeAt(floorCorners.lastIndex)
-                            }
-                        },
-                        onCaptureCorner = {
-                            // Never record a corner while tracking is lost (the warning pill says why).
-                            if (isTracking) {
-                                renderer.captureFloorCorner()?.let { pt ->
-                                    floorCorners.add(pt)
-                                }
-                            }
-                        },
+                        hiddenCornerPoints = hiddenCornerPoints,
+                        onToggleHiddenCorner = { setHiddenCornerMode(hiddenCornerPoints == null) },
+                        onUndo = ::undoFloorPoint,
+                        onCaptureCorner = ::captureFloorPoint,
                         onCloseRoom = {
                             if (floorCorners.size >= 3) {
-                                val refined = renderer.getRefinedFloorVerticesMm()
-                                if (refined.size == floorCorners.size) {
-                                    floorCorners.clear()
-                                    floorCorners.addAll(refined)
-                                }
+                                refreshCorners()
                                 currentStep = ArScannerStep.CEILING_HEIGHT
                             }
                         },
@@ -846,11 +975,12 @@ private fun ArScannerActiveContent(
                         canCapture = isTracking && hasValidHit,
                         onSelectPreset = { presetMm -> ceilingHeightMm = presetMm },
                         onOpenManualInput = { showManualHeightDialog = true },
-                        onBackStep = { currentStep = ArScannerStep.FLOOR_CORNERS },
+                        onBackStep = ::stepBack,
                         onCaptureCeiling = {
                             if (isTracking) {
                                 renderer.captureCeilingHeightMm()?.let { measuredMm ->
                                     ceilingHeightMm = measuredMm
+                                    confirmByHaptics()
                                 }
                             }
                         },
@@ -871,14 +1001,12 @@ private fun ArScannerActiveContent(
                         canCapture = isTracking && hasValidHit,
                         onSelectType = { type ->
                             selectedElementType = type
-                            pendingOpeningStartWall = null
-                            renderer.setPendingOpeningFirstCorner(null)
+                            cancelPendingOpening()
                             openingFeedback = null
                         },
                         onSelectDoorWidth = { wMm ->
                             doorWidthPresetMm = wMm
-                            pendingOpeningStartWall = null
-                            renderer.setPendingOpeningFirstCorner(null)
+                            cancelPendingOpening()
                         },
                         onSelectDoorHeight = { hMm ->
                             doorHeightPresetMm = hMm
@@ -900,7 +1028,7 @@ private fun ArScannerActiveContent(
                             } else {
                                 (cursorOffMm - clampedW).coerceIn(0, max(0, wallLenMm - clampedW))
                             }
-                            if (RoomGeometry.hasWallElementOverlap(wallElements, wallIdx, offsetMm, clampedW)) {
+                            if (RoomGeometry.hasWallElementOverlap(wallElements, wallIdx, offsetMm, clampedW, type = WallElementType.DOOR)) {
                                 openingFeedback = context.getString(R.string.ar_feedback_overlap)
                                 return@OpeningsStepBottomControls
                             }
@@ -918,21 +1046,13 @@ private fun ArScannerActiveContent(
                             )
                             openingFeedback =
                                 context.getString(R.string.ar_feedback_door_added, clampedW / 10, doorH / 10)
+                            confirmByHaptics()
                         },
-                        onUndoOrBack = {
-                            when {
-                                pendingOpeningStartWall != null -> {
-                                    pendingOpeningStartWall = null
-                                    renderer.setPendingOpeningFirstCorner(null)
-                                    openingFeedback = context.getString(R.string.ar_feedback_start_cancelled)
-                                }
-
-                                wallElements.isNotEmpty() -> {
-                                    wallElements.removeAt(wallElements.lastIndex)
-                                    openingFeedback = context.getString(R.string.ar_feedback_last_removed)
-                                }
-
-                                else -> currentStep = ArScannerStep.CEILING_HEIGHT
+                        onBackStep = ::stepBack,
+                        onRemoveLast = {
+                            if (wallElements.isNotEmpty()) {
+                                wallElements.removeAt(wallElements.lastIndex)
+                                openingFeedback = context.getString(R.string.ar_feedback_last_removed)
                             }
                         },
                         onCaptureCorner = {
@@ -940,49 +1060,50 @@ private fun ArScannerActiveContent(
                                 openingFeedback = context.getString(R.string.ar_feedback_tracking_lost)
                                 return@OpeningsStepBottomControls
                             }
-                            val captured = renderer.captureOpeningPointOnWall() ?: return@OpeningsStepBottomControls
-                            val (wallIdx, offsetMm, wallLenMm) = captured
+                            val point = renderer.captureOpeningPointOnWall() ?: return@OpeningsStepBottomControls
+                            confirmByHaptics()
                             val start = pendingOpeningStartWall
                             if (start == null) {
-                                pendingOpeningStartWall = wallIdx to offsetMm
-                                openingFeedback = context.getString(R.string.ar_feedback_start_on_wall, wallIdx + 1)
-                            } else {
-                                pendingOpeningStartWall = null
-                                val minOff = min(start.second, offsetMm).coerceIn(0, wallLenMm)
-                                val maxOff = max(start.second, offsetMm).coerceIn(0, wallLenMm)
-                                val widthMm = maxOff - minOff
-                                if (widthMm < 150) {
-                                    openingFeedback = context.getString(R.string.ar_feedback_too_narrow)
-                                } else if (RoomGeometry.hasWallElementOverlap(wallElements, start.first, minOff, widthMm)) {
-                                    openingFeedback = context.getString(R.string.ar_feedback_overlap)
-                                } else {
-                                    val (defH, defElev, defDepth) = when (selectedElementType) {
-                                        WallElementType.DOOR -> Triple(min(doorHeightPresetMm, ceilingHeightMm), 0, 0)
-                                        WallElementType.WINDOW -> Triple(min(1400, max(400, ceilingHeightMm - 900)), 900, 0)
-                                        WallElementType.RADIATOR -> Triple(600, 150, 120)
-                                        WallElementType.NICHE -> Triple(min(2200, ceilingHeightMm), 0, 400)
-                                        WallElementType.CUSTOM -> Triple(600, 1000, 100)
-                                    }
-                                    wallElements.add(
-                                        WallElement(
-                                            wallIndex = start.first,
-                                            type = selectedElementType,
-                                            offsetFromStartMm = minOff,
-                                            widthMm = widthMm,
-                                            heightMm = defH,
-                                            elevationMm = defElev,
-                                            depthMm = defDepth
-                                        )
-                                    )
-                                    openingFeedback = context.getString(
-                                        R.string.ar_feedback_element_added,
-                                        context.getString(selectedElementType.labelRes()),
-                                        formatLength(widthMm.toDouble(), displayUnit)
-                                    )
-                                }
+                                pendingOpeningStartWall = point
+                                openingFeedback = context.getString(R.string.ar_feedback_start_on_wall, point.wallIndex + 1)
+                                return@OpeningsStepBottomControls
                             }
+                            pendingOpeningStartWall = null
+                            val type = selectedElementType
+                            val from = min(start.offsetMm, point.offsetMm).coerceIn(0, point.wallLengthMm)
+                            val to = max(start.offsetMm, point.offsetMm).coerceIn(0, point.wallLengthMm)
+                            if (to - from < 150) {
+                                openingFeedback = context.getString(R.string.ar_feedback_too_narrow)
+                                return@OpeningsStepBottomControls
+                            }
+                            if (RoomGeometry.hasWallElementOverlap(wallElements, start.wallIndex, from, to - from, type = type)) {
+                                openingFeedback = context.getString(R.string.ar_feedback_overlap)
+                                return@OpeningsStepBottomControls
+                            }
+                            val size = measuredSizeOf(type, to - from, start.heightMm, point.heightMm, ceilingHeightMm)
+                            val heightMm = if (type == WallElementType.DOOR) min(doorHeightPresetMm, ceilingHeightMm) else size.heightMm
+                            wallElements.add(
+                                WallElement(
+                                    wallIndex = start.wallIndex,
+                                    type = type,
+                                    offsetFromStartMm = from,
+                                    widthMm = size.widthMm,
+                                    heightMm = heightMm,
+                                    elevationMm = size.elevationMm,
+                                    depthMm = size.depthMm
+                                )
+                            )
+                            openingFeedback = context.getString(
+                                R.string.ar_feedback_element_added,
+                                context.getString(type.labelRes()),
+                                formatLength(size.widthMm.toDouble(), displayUnit),
+                                formatLength(heightMm.toDouble(), displayUnit)
+                            )
                         },
-                        onFinish = { currentStep = ArScannerStep.SAVE_ROOM },
+                        onFinish = {
+                            refreshCorners()
+                            currentStep = ArScannerStep.SAVE_ROOM
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
@@ -991,7 +1112,8 @@ private fun ArScannerActiveContent(
 
                 ArScannerStep.SAVE_ROOM -> {
                     val previewVertices = remember(floorCorners.toList(), orthogonalizeAngles) {
-                        if (orthogonalizeAngles) orthogonalizePolygon(floorCorners.toList()) else floorCorners.toList()
+                        val aligned = RoomGeometry.alignVerticesToLongestWall(floorCorners.toList())
+                        if (orthogonalizeAngles) RoomGeometry.autoOrthogonalize(aligned) else aligned
                     }
                     Box(
                         modifier = Modifier
@@ -1008,17 +1130,16 @@ private fun ArScannerActiveContent(
                             ceilingHeightMm = ceilingHeightMm,
                             elementsCount = wallElements.size,
                             displayUnit = displayUnit,
-                            onBackStep = { currentStep = ArScannerStep.OPENINGS },
+                            onBackStep = ::stepBack,
                             onSave = {
-                                val alignedVertices = RoomGeometry.alignVerticesToLongestWall(previewVertices)
                                 val finalRoom = Room(
                                     name = roomName.trim().ifEmpty { context.getString(R.string.ar_default_room_name) },
-                                    vertices = alignedVertices,
+                                    vertices = previewVertices,
                                     ceilingHeightMm = ceilingHeightMm,
                                     wallElements = wallElements.toList()
                                 )
-                                // Hand-over happens from the accuracy check dialog below.
-                                pendingCalibrationRoom = finalRoom
+                                // Straightening can shorten a wall. Hand-over happens from the accuracy check below.
+                                pendingCalibrationRoom = RoomGeometry.fitWallElementsToWalls(finalRoom)
                             },
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
@@ -1046,11 +1167,11 @@ private fun ArScannerActiveContent(
     }
 
     if (showManualHeightDialog) {
-        ManualCeilingHeightDialog(
-            initialHeightMm = ceilingHeightMm,
+        CeilingHeightSheet(
+            currentHeightMm = ceilingHeightMm,
             displayUnit = displayUnit,
             onDismiss = { showManualHeightDialog = false },
-            onConfirm = { newMm ->
+            onSave = { newMm ->
                 ceilingHeightMm = newMm
                 showManualHeightDialog = false
             }
@@ -1076,6 +1197,9 @@ private fun LiveMeasurementPill(
     hasPendingOpeningStart: Boolean,
     elementCount: Int,
     openingFeedback: String?,
+    measuresOpeningHeight: Boolean,
+    /** Shown in the floor step instead of the wall length. */
+    floorMessage: String?,
     displayUnit: DisplayUnit
 ) {
     val measurementText = when (step) {
@@ -1084,6 +1208,7 @@ private fun LiveMeasurementPill(
             when {
                 !isTracking -> stringResource(R.string.ar_measure_searching)
                 !hasValidHit -> stringResource(R.string.ar_measure_aim_floor)
+                floorMessage != null -> floorMessage
                 live != null ->
                     stringResource(R.string.ar_measure_wall, formatLength(live, displayUnit))
                 else -> stringResource(R.string.ar_measure_floor_found)
@@ -1122,8 +1247,13 @@ private fun LiveMeasurementPill(
                     stringResource(R.string.ar_measure_width, formatLength(live, displayUnit))
                 else -> stringResource(R.string.ar_measure_from_corner, formatLength(live, displayUnit))
             }
-            val countLabel = stringResource(R.string.ar_measure_elements, elementCount)
-            if (openingFeedback != null) "$liveLabel  •  $openingFeedback" else "$liveLabel  •  $countLabel"
+            val height = liveHeightFromFloorMm.value
+            val placeLabel = if (measuresOpeningHeight && isTracking && hasValidHit && height != null) {
+                "$liveLabel  •  ${stringResource(R.string.ar_measure_from_floor, formatLength(height, displayUnit))}"
+            } else {
+                liveLabel
+            }
+            "$placeLabel  •  ${openingFeedback ?: stringResource(R.string.ar_measure_elements, elementCount)}"
         }
 
         ArScannerStep.SAVE_ROOM -> ""
@@ -1142,6 +1272,8 @@ private fun FloorStepBottomControls(
     canCapture: Boolean,
     lockRightAngles: Boolean,
     onToggleLockRightAngles: () -> Unit,
+    hiddenCornerPoints: Int?,
+    onToggleHiddenCorner: () -> Unit,
     onUndo: () -> Unit,
     onCaptureCorner: () -> Unit,
     onCloseRoom: () -> Unit,
@@ -1152,32 +1284,19 @@ private fun FloorStepBottomControls(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 90° Right-angle lock toggle pill in thumb reach
-        FilterChip(
-            selected = lockRightAngles,
-            onClick = onToggleLockRightAngles,
-            label = {
-                Text(
-                    text = stringResource(
-                        if (lockRightAngles) R.string.ar_right_angles_on else R.string.ar_right_angles_off
-                    ),
-                    fontWeight = FontWeight.SemiBold
-                )
-            },
-            colors = FilterChipDefaults.filterChipColors(
-                containerColor = PillScrimColor,
-                labelColor = Color.White,
-                selectedContainerColor = AccentEmerald,
-                selectedLabelColor = Color(0xFF062019)
-            ),
-            border = FilterChipDefaults.filterChipBorder(
-                enabled = true,
+        // Right-angle lock and hidden corner in thumb reach
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FloorModeChip(
                 selected = lockRightAngles,
-                borderColor = Color.White.copy(alpha = 0.35f),
-                selectedBorderColor = AccentEmerald
-            ),
-            modifier = Modifier.height(48.dp)
-        )
+                onClick = onToggleLockRightAngles,
+                text = stringResource(if (lockRightAngles) R.string.ar_right_angles_on else R.string.ar_right_angles_off)
+            )
+            FloorModeChip(
+                selected = hiddenCornerPoints != null,
+                onClick = onToggleHiddenCorner,
+                text = stringResource(R.string.ar_hidden_corner)
+            )
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1187,7 +1306,7 @@ private fun FloorStepBottomControls(
             // Undo button (>= 48dp)
             FilledScrimButton(
                 onClick = onUndo,
-                enabled = cornerCount > 0,
+                enabled = cornerCount > 0 || hiddenCornerPoints != null,
                 modifier = Modifier.defaultMinSize(minWidth = 88.dp, minHeight = 48.dp)
             ) {
                 Icon(
@@ -1200,15 +1319,21 @@ private fun FloorStepBottomControls(
             }
 
             // Primary 68dp shutter button
+            val captureText = if (hiddenCornerPoints == null) {
+                stringResource(R.string.ar_add_corner)
+            } else {
+                stringResource(R.string.ar_hidden_corner_capture, hiddenCornerPoints + 1)
+            }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 ArShutterButton(
                     enabled = canCapture,
-                    contentDescription = stringResource(R.string.ar_add_corner),
+                    contentDescription = captureText,
+                    accentColor = if (hiddenCornerPoints == null) Color.White else Color(0xFFFFB300),
                     onClick = onCaptureCorner
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = stringResource(R.string.ar_add_corner),
+                    text = captureText,
                     color = Color.White,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold
@@ -1218,7 +1343,7 @@ private fun FloorStepBottomControls(
             // Close polygon button (>= 48dp)
             Button(
                 onClick = onCloseRoom,
-                enabled = cornerCount >= 3,
+                enabled = cornerCount >= 3 && hiddenCornerPoints == null,
                 shape = RoundedCornerShape(24.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = AccentEmerald,
@@ -1236,6 +1361,28 @@ private fun FloorStepBottomControls(
             }
         }
     }
+}
+
+@Composable
+private fun FloorModeChip(selected: Boolean, onClick: () -> Unit, text: String) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(text = text, fontWeight = FontWeight.SemiBold) },
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = PillScrimColor,
+            labelColor = Color.White,
+            selectedContainerColor = AccentEmerald,
+            selectedLabelColor = Color(0xFF062019)
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = Color.White.copy(alpha = 0.35f),
+            selectedBorderColor = AccentEmerald
+        ),
+        modifier = Modifier.height(48.dp)
+    )
 }
 
 @Composable
@@ -1385,7 +1532,8 @@ private fun OpeningsStepBottomControls(
     onSelectDoorWidth: (Int?) -> Unit,
     onSelectDoorHeight: (Int) -> Unit,
     onPlacePresetDoor: (toRight: Boolean) -> Unit,
-    onUndoOrBack: () -> Unit,
+    onBackStep: () -> Unit,
+    onRemoveLast: () -> Unit,
     onCaptureCorner: () -> Unit,
     onFinish: () -> Unit,
     modifier: Modifier = Modifier
@@ -1501,6 +1649,7 @@ private fun OpeningsStepBottomControls(
                         disabledContainerColor = PillScrimColor,
                         disabledContentColor = Color.White.copy(alpha = 0.4f)
                     ),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
                     modifier = Modifier
                         .weight(1f)
                         .height(54.dp)
@@ -1517,12 +1666,29 @@ private fun OpeningsStepBottomControls(
                         disabledContainerColor = PillScrimColor,
                         disabledContentColor = Color.White.copy(alpha = 0.4f)
                     ),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
                     modifier = Modifier
                         .weight(1f)
                         .height(54.dp)
                 ) {
                     Text(stringResource(R.string.ar_door_place_right, doorWidthPresetMm / 10), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 }
+            }
+        }
+
+        if (addedCount > 0 && !hasPendingFirstCorner) {
+            FilledScrimButton(
+                onClick = onRemoveLast,
+                enabled = true,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Icon(
+                    imageVector = FotometrIcons.Undo,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.ar_remove_last))
             }
         }
 
@@ -1535,16 +1701,10 @@ private fun OpeningsStepBottomControls(
             verticalAlignment = Alignment.CenterVertically
         ) {
             FilledScrimButton(
-                onClick = onUndoOrBack,
+                onClick = onBackStep,
                 enabled = true,
                 modifier = Modifier.defaultMinSize(minWidth = 88.dp, minHeight = 48.dp)
             ) {
-                Icon(
-                    imageVector = FotometrIcons.Undo,
-                    contentDescription = stringResource(R.string.ar_undo),
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(Modifier.width(6.dp))
                 Text(
                     stringResource(
                         if (hasPendingFirstCorner) R.string.action_cancel else R.string.action_back
@@ -1771,74 +1931,6 @@ private fun SummaryMetric(label: String, value: String) {
     }
 }
 
-@Composable
-private fun ManualCeilingHeightDialog(
-    initialHeightMm: Int,
-    displayUnit: DisplayUnit,
-    onDismiss: () -> Unit,
-    onConfirm: (Int) -> Unit
-) {
-    val unitLabel = when (displayUnit) {
-        DisplayUnit.METERS -> "cm"
-        DisplayUnit.CENTIMETERS -> "cm"
-        DisplayUnit.MILLIMETERS -> "mm"
-    }
-    val initialText = when (displayUnit) {
-        DisplayUnit.MILLIMETERS -> initialHeightMm.toString()
-        else -> (initialHeightMm / 10).toString()
-    }
-    var textValue by remember { mutableStateOf(initialText) }
-
-    val parsedMm = remember(textValue, displayUnit) {
-        val raw = textValue.trim().toIntOrNull() ?: return@remember null
-        val mm = if (displayUnit == DisplayUnit.MILLIMETERS) raw else raw * 10
-        if (mm in 1000..10000) mm else null
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.ar_height_dialog_title, unitLabel)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = textValue,
-                    onValueChange = { input ->
-                        textValue = input.filter { it.isDigit() }
-                    },
-                    label = { Text(stringResource(R.string.ar_height_field_label, unitLabel)) },
-                    suffix = { Text(unitLabel) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    isError = textValue.isNotEmpty() && parsedMm == null,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text(
-                    text = stringResource(R.string.ar_height_range_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { parsedMm?.let(onConfirm) },
-                enabled = parsedMm != null,
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text(stringResource(R.string.ar_apply))
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text(stringResource(R.string.action_cancel))
-            }
-        }
-    )
-}
-
 /**
  * "Kontrola přesnosti": one tape/laser measurement of the longest wall rescales the whole AR plan.
  * Cannot be dismissed by an outside tap; [onFinish] always receives a room (corrected or unchanged).
@@ -1861,28 +1953,14 @@ private fun AccuracyCheckDialog(
     val fromCorner = wallIndex + 1
     val toCorner = (wallIndex + 1) % cornerCount + 1
 
-    val initialText = remember(arLengthMm, displayUnit) {
-        when (displayUnit) {
-            DisplayUnit.METERS -> String.format(Locale.US, "%.3f", arLengthMm / 1000.0)
-                .trimEnd('0').let { if (it.endsWith('.')) it + "0" else it }
-                .replace('.', ',')
-            DisplayUnit.CENTIMETERS -> String.format(Locale.US, "%.1f", arLengthMm / 10.0)
-                .removeSuffix(".0")
-                .replace('.', ',')
-            DisplayUnit.MILLIMETERS -> arLengthMm.toString()
-        }
-    }
-    var inputText by remember(initialText) { mutableStateOf(initialText) }
+    var measuredMm by remember(arLengthMm) { mutableStateOf<Int?>(arLengthMm) }
     var deviationError by remember { mutableStateOf(false) }
 
-    val parsedMm: Int? = remember(inputText, displayUnit) {
-        val value = inputText.trim().replace(',', '.').toDoubleOrNull() ?: return@remember null
-        val mm = when (displayUnit) {
-            DisplayUnit.METERS -> (value * 1000.0).roundToInt()
-            DisplayUnit.CENTIMETERS -> (value * 10.0).roundToInt()
-            DisplayUnit.MILLIMETERS -> value.roundToInt()
-        }
-        mm.takeIf { it > 0 }
+    fun correct() {
+        val measured = measuredMm ?: return
+        // Value left as AR measured it: nothing to correct.
+        val corrected = if (measured == arLengthMm) room else RoomGeometry.calibrateRoomToWall(room, wallIndex, measured.toDouble())
+        if (corrected == null) deviationError = true else onFinish(corrected)
     }
 
     AlertDialog(
@@ -1920,54 +1998,31 @@ private fun AccuracyCheckDialog(
                         )
                     }
                 }
-                OutlinedTextField(
-                    value = inputText,
-                    onValueChange = { raw ->
-                        inputText = if (displayUnit == DisplayUnit.MILLIMETERS) {
-                            raw.filter { it.isDigit() }
-                        } else {
-                            raw.filter { it.isDigit() || it == '.' || it == ',' }
-                        }
+                LengthField(
+                    label = stringResource(R.string.ar_accuracy_real_length),
+                    valueMm = measuredMm,
+                    onValueChange = {
+                        measuredMm = it
                         deviationError = false
                     },
-                    label = { Text(stringResource(R.string.ar_accuracy_real_length, displayUnit.suffix)) },
-                    suffix = { Text(displayUnit.suffix) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = if (displayUnit == DisplayUnit.MILLIMETERS) {
-                            KeyboardType.Number
-                        } else {
-                            KeyboardType.Decimal
-                        }
-                    ),
-                    isError = parsedMm == null || deviationError,
-                    supportingText = {
-                        when {
-                            parsedMm == null -> Text(stringResource(R.string.ar_accuracy_enter_length, displayUnit.suffix))
-                            deviationError -> Text(stringResource(R.string.ar_accuracy_deviation_error))
-                        }
-                    },
+                    unit = displayUnit,
+                    allowedMm = LengthLimits.WALL,
+                    onDone = ::correct,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (deviationError) {
+                    Text(
+                        text = stringResource(R.string.ar_accuracy_deviation_error),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = {
-                    val measuredMm = parsedMm ?: return@Button
-                    if (measuredMm == arLengthMm) {
-                        // Value left as AR measured it: nothing to correct.
-                        onFinish(room)
-                        return@Button
-                    }
-                    val corrected = RoomGeometry.calibrateRoomToWall(room, wallIndex, measuredMm.toDouble())
-                    if (corrected == null) {
-                        deviationError = true
-                    } else {
-                        onFinish(corrected)
-                    }
-                },
-                enabled = parsedMm != null,
+                onClick = ::correct,
+                enabled = measuredMm != null,
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Text(stringResource(R.string.ar_accuracy_correct), fontWeight = FontWeight.Bold)
@@ -1988,10 +2043,11 @@ private fun AccuracyCheckDialog(
 private fun ArFallbackScreen(
     title: String,
     message: String,
-    canRetryPermission: Boolean,
-    onRetryPermission: () -> Unit,
     onSwitchToManual: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    /** Shown only when a missing camera permission is the reason. */
+    permissionButton: String? = null,
+    onPermissionButton: () -> Unit = {}
 ) {
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -2035,7 +2091,7 @@ private fun ArFallbackScreen(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = if (canRetryPermission) FotometrIcons.Warning else FotometrIcons.ArScan,
+                            imageVector = if (permissionButton != null) FotometrIcons.Warning else FotometrIcons.ArScan,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.size(40.dp)
@@ -2062,14 +2118,14 @@ private fun ArFallbackScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (canRetryPermission) {
+                if (permissionButton != null) {
                     OutlinedButton(
-                        onClick = onRetryPermission,
+                        onClick = onPermissionButton,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 52.dp)
                     ) {
-                        Text(stringResource(R.string.ar_allow_camera))
+                        Text(permissionButton)
                     }
                 }
 
@@ -2297,171 +2353,6 @@ private fun CenterAimReticle(
 // ---------------------------------------------------------------------------
 // Pure geometry & formatting helpers (self-contained for AR scanner flow)
 // ---------------------------------------------------------------------------
-
-private fun projectOpeningToNearestWall(
-    vertices: List<Point2D>,
-    firstLocal: Triple<Double, Double, Double>,
-    secondLocal: Triple<Double, Double, Double>,
-    type: WallElementType,
-    label: String,
-    ceilingHeightMm: Int
-): WallElement? {
-    if (vertices.size < 3) return null
-
-    val midX = (firstLocal.first + secondLocal.first) / 2.0
-    val midY = (firstLocal.second + secondLocal.second) / 2.0
-
-    var bestWallIdx = -1
-    var bestDist = Double.MAX_VALUE
-
-    for (i in vertices.indices) {
-        val a = vertices[i]
-        val b = vertices[(i + 1) % vertices.size]
-        val dist = pointToSegmentDistance(midX, midY, a.xMm, a.yMm, b.xMm, b.yMm)
-        if (dist < bestDist) {
-            bestDist = dist
-            bestWallIdx = i
-        }
-    }
-    if (bestWallIdx < 0) return null
-
-    val a = vertices[bestWallIdx]
-    val b = vertices[(bestWallIdx + 1) % vertices.size]
-    val dx = b.xMm - a.xMm
-    val dy = b.yMm - a.yMm
-    val wallLen = hypot(dx, dy)
-    if (wallLen < 100.0) return null
-
-    val ux = dx / wallLen
-    val uy = dy / wallLen
-
-    val proj1 = ((firstLocal.first - a.xMm) * ux + (firstLocal.second - a.yMm) * uy).coerceIn(0.0, wallLen)
-    val proj2 = ((secondLocal.first - a.xMm) * ux + (secondLocal.second - a.yMm) * uy).coerceIn(0.0, wallLen)
-
-    val offsetMm = min(proj1, proj2).roundToInt()
-    val widthMm = abs(proj2 - proj1).roundToInt()
-    if (widthMm < 100) return null
-
-    val z1 = firstLocal.third.coerceIn(0.0, ceilingHeightMm.toDouble())
-    val z2 = secondLocal.third.coerceIn(0.0, ceilingHeightMm.toDouble())
-    val rawElevationMm = min(z1, z2).roundToInt()
-    val rawHeightMm = abs(z2 - z1).roundToInt()
-
-    val elevationMm = if (type == WallElementType.DOOR && rawElevationMm < 200) 0 else rawElevationMm
-    val heightMm = max(rawHeightMm, if (type == WallElementType.DOOR) 1970 else 200)
-        .coerceAtMost((ceilingHeightMm - elevationMm).coerceAtLeast(200))
-
-    return WallElement(
-        wallIndex = bestWallIdx,
-        type = type,
-        label = label,
-        offsetFromStartMm = offsetMm,
-        widthMm = widthMm,
-        heightMm = heightMm,
-        elevationMm = elevationMm
-    )
-}
-
-private fun pointToSegmentDistance(
-    px: Double,
-    py: Double,
-    ax: Double,
-    ay: Double,
-    bx: Double,
-    by: Double
-): Double {
-    val dx = bx - ax
-    val dy = by - ay
-    val lenSq = dx * dx + dy * dy
-    if (lenSq < 1e-6) return hypot(px - ax, py - ay)
-    val t = (((px - ax) * dx + (py - ay) * dy) / lenSq).coerceIn(0.0, 1.0)
-    val projX = ax + t * dx
-    val projY = ay + t * dy
-    return hypot(px - projX, py - projY)
-}
-
-/**
- * Snaps wall segment angles within ±5° of 90° multiples relative to the first wall,
- * keeping edge lengths faithful and closing the polygon cleanly.
- */
-private fun orthogonalizePolygon(vertices: List<Point2D>, toleranceDeg: Double = 5.0): List<Point2D> {
-    if (vertices.size < 3) return vertices
-    val tolRad = Math.toRadians(toleranceDeg)
-    val baseAngle = atan2(
-        vertices[1].yMm - vertices[0].yMm,
-        vertices[1].xMm - vertices[0].xMm
-    )
-
-    val result = mutableListOf(vertices[0])
-    for (i in 0 until vertices.size - 1) {
-        val a = vertices[i]
-        val b = vertices[i + 1]
-        val len = hypot(b.xMm - a.xMm, b.yMm - a.yMm)
-        val rawAngle = atan2(b.yMm - a.yMm, b.xMm - a.xMm)
-        val snappedAngle = snapAngleTo90(rawAngle, baseAngle, tolRad)
-        val prev = result.last()
-        result.add(
-            Point2D(
-                xMm = prev.xMm + cos(snappedAngle) * len,
-                yMm = prev.yMm + sin(snappedAngle) * len
-            )
-        )
-    }
-
-    // For 4-corner orthogonal rooms, close the last corner cleanly at the perpendicular intersection
-    if (result.size == 4) {
-        val closingAngle = atan2(
-            vertices[0].yMm - vertices[3].yMm,
-            vertices[0].xMm - vertices[3].xMm
-        )
-        val snappedClosing = snapAngleTo90(closingAngle, baseAngle, tolRad)
-        if (abs(normalizeAngle(closingAngle - snappedClosing)) <= tolRad) {
-            val prevEdgeAngle = atan2(
-                result[3].yMm - result[2].yMm,
-                result[3].xMm - result[2].xMm
-            )
-            val intersection = lineIntersection(
-                result[2], prevEdgeAngle,
-                result[0], snappedClosing
-            )
-            if (intersection != null) {
-                result[3] = intersection
-            }
-        }
-    }
-
-    return result
-}
-
-private fun snapAngleTo90(angleRad: Double, baseAngleRad: Double, toleranceRad: Double): Double {
-    val rel = angleRad - baseAngleRad
-    val nearestQuarter = round(rel / (PI / 2.0)) * (PI / 2.0)
-    val diff = abs(normalizeAngle(rel - nearestQuarter))
-    return if (diff <= toleranceRad) baseAngleRad + nearestQuarter else angleRad
-}
-
-private fun normalizeAngle(rad: Double): Double {
-    var a = rad
-    while (a > PI) a -= 2.0 * PI
-    while (a < -PI) a += 2.0 * PI
-    return a
-}
-
-private fun lineIntersection(
-    p1: Point2D,
-    angle1: Double,
-    p2: Point2D,
-    angle2: Double
-): Point2D? {
-    val dx1 = cos(angle1)
-    val dy1 = sin(angle1)
-    val dx2 = cos(angle2)
-    val dy2 = sin(angle2)
-    val denom = dx1 * dy2 - dy1 * dx2
-    if (abs(denom) < 1e-6) return null
-    val t = ((p2.xMm - p1.xMm) * dy2 - (p2.yMm - p1.yMm) * dx2) / denom
-    return Point2D(p1.xMm + t * dx1, p1.yMm + t * dy1)
-}
 
 private fun computePolygonAreaMm2(vertices: List<Point2D>): Double {
     if (vertices.size < 3) return 0.0

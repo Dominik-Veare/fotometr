@@ -2,12 +2,25 @@
 <resources>
     <!-- Room editor: top bar -->
     <string name="room_subtitle">%1$s • Ceiling %2$s</string>
-    <string name="room_undo_cd">Undo</string>
+    <string name="room_rename">Rename room</string>
     <string name="room_delete_cd">Delete room</string>
 
     <!-- Room editor: bottom bar -->
     <string name="room_action_ceiling">Ceiling</string>
     <string name="room_action_pillar">Pillar</string>
+    <string name="room_action_measure">Measure</string>
+
+    <!-- Measuring wall by wall with a laser or tape -->
+    <string name="measure_stop">End</string>
+    <string name="measure_wall">Measure wall #%1$d</string>
+    <string name="measure_remaining">Highlighted in the plan • Walls left: %1$d</string>
+    <string name="measure_changes_other">Careful, this also changes measured walls: %1$s</string>
+    <string name="measure_last">Last step</string>
+    <string name="measure_skip">Skip</string>
+    <string name="measure_next">Save and next</string>
+    <string name="measure_done">The room is measured</string>
+    <string name="measure_done_plain">All entered dimensions are saved.</string>
+    <string name="measure_done_check">The other walls follow from the measured ones. Check them against reality: %1$s</string>
 
     <!-- Room editor: canvas controls -->
     <string name="room_change_backdrop_cd">Change backdrop (%1$s)</string>
@@ -18,7 +31,7 @@
     <string name="room_diagonals_square">Diagonals match – the room is square</string>
     <string name="room_diagonals_equal">Diagonals are equal</string>
     <string name="room_diagonals_differ">Diagonals differ by %1$s – the room is not square, re-measure it</string>
-    <string name="room_hint">Tap a dimension (length) • A wall (elements) • Drag corners</string>
+    <string name="room_hint">Tap a dimension (length) • A wall or element • Drag corners</string>
 
     <!-- Corner dialog -->
     <string name="room_corner_title">Corner #%1$d</string>
@@ -32,14 +45,12 @@
     <!-- Wall length -->
     <string name="room_wall_length_impossible">This length can\'t be set – the room\'s walls would cross. Adjust the neighbouring walls first.</string>
     <string name="room_wall_length_title">Wall #%1$d length</string>
-    <string name="room_length_label">Length (%1$s)</string>
-    <string name="room_length_range">Enter a length from %1$s to %2$s.</string>
+    <string name="room_wall_length">Wall length</string>
     <string name="room_length_ortho_hint">In a right-angled room the opposite wall adjusts automatically.</string>
 
     <!-- Wall sheet -->
     <string name="room_wall_title">Wall #%1$d (%2$s)</string>
-    <string name="room_apply">Apply</string>
-    <string name="room_wall_thickness_mm">Wall thickness (mm)</string>
+    <string name="room_wall_thickness">Thickness</string>
     <string name="room_thickness_partition">Partition 150</string>
     <string name="room_thickness_bearing">Bearing 400</string>
     <string name="room_split_wall">Split wall (add corner in the middle)</string>
@@ -53,22 +64,18 @@
     <string name="room_door_height_cm">Door height (cm)</string>
     <string name="room_door_height_197">197 (older)</string>
     <string name="room_door_height_210">210 (newer)</string>
-    <string name="room_custom">Custom</string>
     <string name="room_element_name_label">Element name (e.g. Fuse box)</string>
-    <string name="room_wall_point_mm">Point on wall (mm)</string>
-    <string name="room_from_corner_mm">From corner (mm)</string>
-    <string name="room_width_mm">Width (mm)</string>
-    <string name="room_height_mm">Height (mm)</string>
-    <string name="room_from_floor_mm">Above floor (mm)</string>
-    <string name="room_depth_mm">Depth (mm)</string>
-    <string name="room_diameter_mm">Diameter (mm)</string>
-    <string name="room_wall_point_status">Point on wall: %1$d mm from start (wall %2$d mm)</string>
-    <string name="room_position_status">"Position on wall: left %1$d mm  •  right %2$d mm"</string>
+    <string name="room_wall_point">Point on wall – the door goes to its left or right</string>
+    <string name="room_width">Width</string>
+    <string name="room_height">Height</string>
+    <string name="room_from_floor">Above floor</string>
+    <string name="room_sill_height">Sill height</string>
+    <string name="room_depth">Depth</string>
+    <string name="room_diameter">Diameter</string>
     <string name="room_door_opening">Door opening</string>
     <string name="room_door_inward">Inward</string>
     <string name="room_door_outward">Outward</string>
     <string name="room_door_sliding">Sliding</string>
-    <string name="room_hinges_side">Hinges (side)</string>
     <string name="room_hinges_left">Hinges left</string>
     <string name="room_hinges_right">Hinges right</string>
     <string name="room_element_overlap">Another element is already here – move the point aside.</string>
@@ -78,7 +85,6 @@
 
     <!-- Ceiling sheet -->
     <string name="room_ceiling_title">Ceiling height</string>
-    <string name="room_ceiling_exact_mm">Exact height (mm)</string>
     <string name="room_ceiling_save">Save ceiling height</string>
 
     <!-- Pillar sheet -->
@@ -104,8 +110,10 @@
     <string name="notes_take_photo">Camera</string>
     <string name="notes_pick_gallery">From gallery</string>
     <string name="notes_saving_photo">Saving photo…</string>
-    <string name="room_element_move_cd">Move or resize element</string>
-    <string name="room_element_move_title">Position – %1$s</string>
-    <string name="room_from_left_corner_mm">From left corner (mm)</string>
-    <string name="room_from_right_corner_mm">From right corner (mm)</string>
+    <string name="room_element_new_title">New element on wall</string>
+    <string name="room_element_edit_title">Edit element</string>
+    <string name="room_open_wall">Wall #%1$d</string>
+    <string name="room_from_left_corner">From left corner</string>
+    <string name="room_from_right_corner">From right corner</string>
+    <string name="room_seen_from_inside">Left and right as you face the wall from inside the room.</string>
 </resources>

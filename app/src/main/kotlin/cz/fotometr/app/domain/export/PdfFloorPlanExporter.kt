@@ -10,6 +10,7 @@ import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import cz.fotometr.app.domain.geometry.ApartmentSummary
 import cz.fotometr.app.domain.geometry.RoomGeometry
+import cz.fotometr.app.domain.geometry.WallOpenings
 import cz.fotometr.app.domain.model.Apartment
 import cz.fotometr.app.domain.model.DisplayUnit
 import cz.fotometr.app.domain.model.DoorSwing
@@ -61,6 +62,7 @@ object PdfFloorPlanExporter {
     private const val PT_PER_MM = PdfLayoutMath.PT_PER_MM
     private const val PAGE_MARGIN_PT = 28f
     private const val HEADER_HEIGHT_PT = 46f
+    private const val CHAIN_TEXT_PT = 7.5f
 
     private val COLOR_INK = Color.parseColor("#1A1D24")
     private val COLOR_MUTED = Color.parseColor("#5A6270")
@@ -545,6 +547,7 @@ object PdfFloorPlanExporter {
             )
             drawWallDimensionsForDetail(
                 canvas = canvas,
+                room = room,
                 verts = localVerts,
                 originX = originX,
                 originY = originY,
@@ -1005,39 +1008,50 @@ object PdfFloorPlanExporter {
             }
 
             WallElementType.RADIATOR -> {
-                val depthPt = max(4f, ((if (elem.depthMm > 0) elem.depthMm else 120) * ptPerMm))
-                drawWallBox(canvas, sx, sy, ex, ey, inX, inY, depthPt, COLOR_RADIATOR, fillAlpha = 45)
+                drawWallBox(canvas, sx, sy, ex, ey, inX, inY, depthPt(elem, ptPerMm), COLOR_RADIATOR, fillAlpha = 45)
             }
 
             WallElementType.NICHE -> {
-                val depthPt = max(4f, ((if (elem.depthMm > 0) elem.depthMm else 150) * ptPerMm))
-                drawWallBox(canvas, sx, sy, ex, ey, outX, outY, depthPt, COLOR_NICHE, fillAlpha = 35)
+                drawWallBox(canvas, sx, sy, ex, ey, outX, outY, depthPt(elem, ptPerMm), COLOR_NICHE, fillAlpha = 35)
             }
 
             WallElementType.CUSTOM -> {
-                val depthPt = max(4f, ((if (elem.depthMm > 0) elem.depthMm else 100) * ptPerMm))
-                drawWallBox(canvas, sx, sy, ex, ey, inX, inY, depthPt, COLOR_CUSTOM, fillAlpha = 35)
+                drawWallBox(canvas, sx, sy, ex, ey, inX, inY, depthPt(elem, ptPerMm), COLOR_CUSTOM, fillAlpha = 35)
             }
         }
 
-        // Optional width label on detail pages (placed slightly inside the wall)
-        if (drawWidthLabel && widthPt >= 16f) {
-            val midX = (sx + ex) / 2f + (inX * 11f).toFloat()
-            val midY = (sy + ey) / 2f + (inY * 11f).toFloat()
+        // Optional width label on detail pages. Doors and windows are in the dimension row outside the wall.
+        val isOpening = elem.type == WallElementType.DOOR || elem.type == WallElementType.WINDOW
+        if (drawWidthLabel && !isOpening && widthPt >= 16f) {
+            val depthInsidePt = if (elem.type == WallElementType.NICHE) 0f else depthPt(elem, ptPerMm)
+            val midX = (sx + ex) / 2f + (inX * (depthInsidePt + 7f)).toFloat()
+            val midY = (sy + ey) / 2f + (inY * (depthInsidePt + 7f)).toFloat()
             val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = when (elem.type) {
-                    WallElementType.DOOR -> COLOR_DOOR
-                    WallElementType.WINDOW -> COLOR_WINDOW
                     WallElementType.RADIATOR -> COLOR_RADIATOR
                     WallElementType.NICHE -> COLOR_NICHE
-                    WallElementType.CUSTOM -> COLOR_CUSTOM
+                    else -> COLOR_CUSTOM
                 }
-                textSize = 7.5f
+                textSize = CHAIN_TEXT_PT
                 textAlign = Paint.Align.CENTER
                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             }
-            canvas.drawText(formatLength(widthMm, displayUnit), midX, midY + 2.5f, labelPaint)
+            canvas.save()
+            canvas.translate(midX, midY)
+            canvas.rotate(readableAngleDeg((ex - sx).toDouble(), (ey - sy).toDouble()))
+            canvas.drawText(formatLength(widthMm, displayUnit), 0f, CHAIN_TEXT_PT * 0.35f, labelPaint)
+            canvas.restore()
         }
+    }
+
+    /** Drawn depth of a radiator, niche or custom element; elements without a depth get a usual one. */
+    private fun depthPt(elem: WallElement, ptPerMm: Float): Float {
+        val usualMm = when (elem.type) {
+            WallElementType.RADIATOR -> 120
+            WallElementType.NICHE -> 150
+            else -> 100
+        }
+        return max(4f, (if (elem.depthMm > 0) elem.depthMm else usualMm) * ptPerMm)
     }
 
     private fun drawWallBox(
@@ -1131,9 +1145,9 @@ object PdfFloorPlanExporter {
     ) {
         val signedArea2 = polygonSignedArea2(verts)
         val areaM2 = RoomGeometry.netFloorAreaSqM(room)
-        val centroid = polygonCentroid(verts, signedArea2)
-        val cx = originX + (centroid.xMm * ptPerMm).toFloat()
-        val cy = originY + (centroid.yMm * ptPerMm).toFloat()
+        val labelPoint = RoomGeometry.labelPoint(verts)
+        val cx = originX + (labelPoint.xMm * ptPerMm).toFloat()
+        val cy = originY + (labelPoint.yMm * ptPerMm).toFloat()
 
         val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_INK
@@ -1197,8 +1211,13 @@ object PdfFloorPlanExporter {
         )
     }
 
+    /**
+     * Length of every wall, measured from its outer face so that thick walls never cover it. Walls
+     * with doors or windows get a second, closer row: corner to opening, opening, gap, … to the corner.
+     */
     private fun drawWallDimensionsForDetail(
         canvas: Canvas,
+        room: Room,
         verts: List<Point2D>,
         originX: Float,
         originY: Float,
@@ -1209,6 +1228,17 @@ object PdfFloorPlanExporter {
         val signedArea2 = polygonSignedArea2(verts)
         val cwSign = if (signedArea2 >= 0.0) 1.0 else -1.0
         val n = verts.size
+
+        fun wallThicknessPt(wall: Int) = max(1.8f, room.thicknessForWall(wall) * ptPerMm)
+        fun dimensionOffsetPt(wall: Int) =
+            wallThicknessPt(wall) + if (WallOpenings.dimensionChain(room, wall).isEmpty()) 16f else 34f
+        fun isInnerCorner(corner: Int): Boolean {
+            val before = verts[(corner + n - 1) % n]
+            val at = verts[corner]
+            val after = verts[(corner + 1) % n]
+            val cross = (at.xMm - before.xMm) * (after.yMm - at.yMm) - (at.yMm - before.yMm) * (after.xMm - at.xMm)
+            return cross * cwSign < 0.0
+        }
 
         for (i in 0 until n) {
             val a = verts[i]
@@ -1228,7 +1258,11 @@ object PdfFloorPlanExporter {
             val x2 = originX + (b.xMm * ptPerMm).toFloat()
             val y2 = originY + (b.yMm * ptPerMm).toFloat()
 
-            val label = "${labels.wallPrefix}${i + 1}: ${formatLength(len, displayUnit)}"
+            val thicknessPt = wallThicknessPt(i)
+            val chain = WallOpenings.dimensionChain(room, i)
+            // In a notch the lines of both walls cross: each label moves to the part of its line that is free.
+            val takenAtStart = if (isInnerCorner(i)) dimensionOffsetPt((i + n - 1) % n) + 14f else 0f
+            val takenAtEnd = if (isInnerCorner((i + 1) % n)) dimensionOffsetPt((i + 1) % n) + 14f else 0f
             drawDimensionSegment(
                 canvas = canvas,
                 x1 = x1,
@@ -1237,10 +1271,36 @@ object PdfFloorPlanExporter {
                 y2 = y2,
                 outX = outX,
                 outY = outY,
-                offsetPt = 22f,
-                label = label,
-                textSizePt = 8.5f
+                offsetPt = dimensionOffsetPt(i),
+                label = "${labels.wallPrefix}${i + 1}: ${formatLength(len, displayUnit)}",
+                textSizePt = 8.5f,
+                extensionFromPt = thicknessPt,
+                takenAtStartPt = takenAtStart,
+                takenAtEndPt = takenAtEnd
             )
+
+            var previousInside = false
+            for (span in chain) {
+                val spanLabel = formatChainLength(span.lengthMm, displayUnit)
+                // A label wider than its span goes to the other side of the line, away from its neighbours.
+                val fits = span.lengthMm * ptPerMm >= spanLabel.length * CHAIN_TEXT_PT * 0.6f
+                val inside = !fits && !previousInside
+                previousInside = inside
+                drawDimensionSegment(
+                    canvas = canvas,
+                    x1 = x1 + (tx * span.startMm * ptPerMm).toFloat(),
+                    y1 = y1 + (ty * span.startMm * ptPerMm).toFloat(),
+                    x2 = x1 + (tx * span.endMm * ptPerMm).toFloat(),
+                    y2 = y1 + (ty * span.endMm * ptPerMm).toFloat(),
+                    outX = outX,
+                    outY = outY,
+                    offsetPt = thicknessPt + 15f,
+                    label = spanLabel,
+                    textSizePt = CHAIN_TEXT_PT,
+                    extensionFromPt = thicknessPt,
+                    labelOffsetPt = if (inside) -6.5f else 6.5f
+                )
+            }
         }
     }
 
@@ -1254,7 +1314,11 @@ object PdfFloorPlanExporter {
         outY: Double,
         offsetPt: Float,
         label: String,
-        textSizePt: Float
+        textSizePt: Float,
+        extensionFromPt: Float = 0f,
+        labelOffsetPt: Float = 8f,
+        takenAtStartPt: Float = 0f,
+        takenAtEndPt: Float = 0f
     ) {
         val dimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_DIM
@@ -1273,7 +1337,7 @@ object PdfFloorPlanExporter {
         val dx2 = x2 + (outX * offsetPt).toFloat()
         val dy2 = y2 + (outY * offsetPt).toFloat()
 
-        val extGap = 4f
+        val extGap = extensionFromPt + 4f
         val extOver = 5f
         canvas.drawLine(
             x1 + (outX * extGap).toFloat(), y1 + (outY * extGap).toFloat(),
@@ -1291,9 +1355,9 @@ object PdfFloorPlanExporter {
 
         // 45-degree ticks
         val segLen = hypot((x2 - x1).toDouble(), (y2 - y1).toDouble())
+        val tx = if (segLen > 1.0) (x2 - x1) / segLen else 0.0
+        val ty = if (segLen > 1.0) (y2 - y1) / segLen else 0.0
         if (segLen > 1.0) {
-            val tx = (x2 - x1) / segLen
-            val ty = (y2 - y1) / segLen
             val tick = 3.5
             val vx = ((tx + outX) * 0.70710678 * tick).toFloat()
             val vy = ((ty + outY) * 0.70710678 * tick).toFloat()
@@ -1301,16 +1365,23 @@ object PdfFloorPlanExporter {
             canvas.drawLine(dx2 - vx, dy2 - vy, dx2 + vx, dy2 + vy, dimPaint)
         }
 
-        // Rotated readable label outside the dimension line
-        val midX = (dx1 + dx2) / 2f + (outX * 8f).toFloat()
-        val midY = (dy1 + dy2) / 2f + (outY * 8f).toFloat()
-        var angle = (atan2((dy2 - dy1).toDouble(), (dx2 - dx1).toDouble()) * 180.0 / PI).toFloat()
-        if (angle > 90f) angle -= 180f
-        if (angle < -90f) angle += 180f
-
+        // Rotated readable label next to the dimension line, in the middle of its free part. When it
+        // does not fit there, it reaches over the end that is not taken.
+        val halfLabel = textPaint.measureText(label) / 2f
+        val freeEnd = segLen - takenAtEndPt
+        val fits = freeEnd - takenAtStartPt >= 2f * halfLabel
+        val labelCenter = when {
+            fits || takenAtStartPt > 0f && takenAtEndPt > 0f -> (takenAtStartPt + freeEnd) / 2.0
+            takenAtStartPt > 0f -> takenAtStartPt + halfLabel.toDouble()
+            takenAtEndPt > 0f -> freeEnd - halfLabel
+            else -> segLen / 2.0
+        }
+        val labelShiftPt = labelCenter - segLen / 2.0
+        val midX = (dx1 + dx2) / 2f + (outX * labelOffsetPt + tx * labelShiftPt).toFloat()
+        val midY = (dy1 + dy2) / 2f + (outY * labelOffsetPt + ty * labelShiftPt).toFloat()
         canvas.save()
         canvas.translate(midX, midY)
-        canvas.rotate(angle)
+        canvas.rotate(readableAngleDeg((dx2 - dx1).toDouble(), (dy2 - dy1).toDouble()))
         canvas.drawText(label, 0f, textSizePt * 0.35f, textPaint)
         canvas.restore()
     }
@@ -1708,22 +1779,14 @@ object PdfFloorPlanExporter {
         return sum
     }
 
-    private fun polygonCentroid(verts: List<Point2D>, signedArea2: Double): Point2D {
-        if (abs(signedArea2) < 1e-6) {
-            return Point2D(verts.map { it.xMm }.average(), verts.map { it.yMm }.average())
+    /** Angle of a text along the direction ([dx], [dy]) that is never upside down. */
+    private fun readableAngleDeg(dx: Double, dy: Double): Float {
+        val angle = (atan2(dy, dx) * 180.0 / PI).toFloat()
+        return when {
+            angle > 90f -> angle - 180f
+            angle < -90f -> angle + 180f
+            else -> angle
         }
-        var cx = 0.0
-        var cy = 0.0
-        val n = verts.size
-        for (i in 0 until n) {
-            val a = verts[i]
-            val b = verts[(i + 1) % n]
-            val cross = a.xMm * b.yMm - b.xMm * a.yMm
-            cx += (a.xMm + b.xMm) * cross
-            cy += (a.yMm + b.yMm) * cross
-        }
-        val factor = 1.0 / (3.0 * signedArea2)
-        return Point2D(cx * factor, cy * factor)
     }
 
     private fun screenAngleDeg(dx: Double, dy: Double): Double =
@@ -1746,6 +1809,13 @@ object PdfFloorPlanExporter {
     private fun formatLengthCompact(mm: Double, unit: DisplayUnit): String = when (unit) {
         DisplayUnit.METERS -> formatCzech(mm / 1000.0, 2)
         DisplayUnit.CENTIMETERS -> formatCzech(mm / 10.0, 0)
+        DisplayUnit.MILLIMETERS -> "${Math.round(mm)}"
+    }
+
+    /** Length without the unit for a row of dimensions, where every millimetre must add up: 120, 87,5. */
+    private fun formatChainLength(mm: Double, unit: DisplayUnit): String = when (unit) {
+        DisplayUnit.METERS -> formatCzech(mm / 1000.0, 2)
+        DisplayUnit.CENTIMETERS -> formatCzech(mm / 10.0, 1).removeSuffix(",0")
         DisplayUnit.MILLIMETERS -> "${Math.round(mm)}"
     }
 
