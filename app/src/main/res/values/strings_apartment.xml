@@ -30,10 +30,6 @@
     <string name="export_no_viewer">No app on this phone can open this file.</string>
     <string name="export_share_failed">The file could not be shared.</string>
     <string name="export_title">Export floor plan – %1$s</string>
-    <plurals name="export_free_remaining">
-        <item quantity="one">The free version includes %1$d free export (PDF or DXF).</item>
-        <item quantity="other">The free version includes %1$d free exports (PDF or DXF).</item>
-    </plurals>
     <string name="export_pdf_heading">PDF drawing (p. 1 whole apartment + detail of each room)</string>
     <string name="export_scale_note">If the floor plan does not fit the paper at %1$s, the next smaller scale is used. The actual scale is always shown in the drawing header.</string>
     <string name="export_save_pdf">Save PDF drawing</string>

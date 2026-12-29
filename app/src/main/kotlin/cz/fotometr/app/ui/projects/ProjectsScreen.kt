@@ -69,19 +69,14 @@ import cz.fotometr.app.ui.common.rememberReduceMotion
 fun ProjectsScreen(
     apartments: List<Apartment>,
     displayUnit: DisplayUnit,
-    isPro: Boolean = true,
-    formattedPrice: String? = null,
-    freeExportsUsed: Int = 0,
     /** Development-only demo project button; hidden in release builds. */
     showTestTools: Boolean = false,
     onSelectUnit: (DisplayUnit) -> Unit,
-    onRequestCreateApartment: () -> Boolean = { true },
     onCreateApartment: (String) -> Unit,
     onCreateTestProject: () -> Unit,
     onOpenApartment: (String) -> Unit,
     onRenameApartment: (String, String) -> Unit,
     onDeleteApartment: (String) -> Unit,
-    onOpenPaywall: () -> Unit = {},
     onOpenAbout: () -> Unit = {},
     onBackupProjects: () -> Unit = {},
     onRestoreProjects: () -> Unit = {},
@@ -119,11 +114,7 @@ fun ProjectsScreen(
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(
-                onClick = {
-                    if (onRequestCreateApartment()) {
-                        showCreateDialog = true
-                    }
-                },
+                onClick = { showCreateDialog = true },
                 icon = { Icon(FotometrIcons.Add, contentDescription = null) },
                 text = { Text(stringResource(R.string.projects_new_project)) },
                 modifier = Modifier.height(56.dp)
@@ -280,29 +271,6 @@ fun ProjectsScreen(
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.projects_add_test_project))
                 }
-                }
-
-                if (!isPro) {
-                    FilledTonalButton(
-                        onClick = {
-                            showSettingsSheet = false
-                            onOpenPaywall()
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                    ) {
-                        Icon(FotometrIcons.Star, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        // Only ever show the real Play Store price; a hardcoded fallback could be wrong.
-                        Text(
-                            if (formattedPrice != null) {
-                                stringResource(R.string.projects_unlock_full_price, formattedPrice)
-                            } else {
-                                stringResource(R.string.projects_unlock_full)
-                            }
-                        )
-                    }
                 }
 
                 TextButton(

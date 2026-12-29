@@ -1,11 +1,9 @@
 package cz.fotometr.app.domain.backup
 
-import cz.fotometr.app.domain.billing.FreeTierPolicy
 import cz.fotometr.app.domain.geometry.RoomGeometry
 import cz.fotometr.app.domain.model.Apartment
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -53,18 +51,6 @@ class ProjectBackupCodecTest {
             reasonOf(ProjectBackupCodec.encode(ProjectBackup(version = 99, apartments = listOf(apartment))))
         )
         assertEquals(InvalidBackupException.Reason.EMPTY, reasonOf(ProjectBackupCodec.encode(ProjectBackup())))
-    }
-
-    @Test
-    fun freeTierCannotUseRestoreToExceedLimits() {
-        val allowed = FreeTierPolicy.AccessDecision.Allowed
-        assertEquals(allowed, FreeTierPolicy.canImportBackup(false, 0, 0, 1, 3))
-        assertEquals(allowed, FreeTierPolicy.canImportBackup(true, 5, 40, 10, 80))
-        assertTrue(FreeTierPolicy.canImportBackup(false, 1, 1, 1, 1) is FreeTierPolicy.AccessDecision.RequiresPro)
-        assertEquals(
-            FreeTierPolicy.AccessDecision.RequiresPro(FreeTierPolicy.PaywallTrigger.ROOM_LIMIT),
-            FreeTierPolicy.canImportBackup(false, 0, 0, 1, 4)
-        )
     }
 
     private fun streamReasonOf(bytes: ByteArray, maxBytes: Long = Long.MAX_VALUE): InvalidBackupException.Reason = try {

@@ -18,9 +18,6 @@ keytool -genkey -v -keystore "$env:USERPROFILE\fotometr-upload.jks" `
 Po ověření účtu v Google Play Console a vytvoření karty aplikace doplň do `local.properties`:
 
 ```properties
-# Veřejný RSA klíč z Play Console -> Zpeněžení -> Nastavení zpeněžení (Licencování)
-PLAY_BILLING_PUBLIC_KEY=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A...
-
 # URL na hostovanou stránku docs/privacy-policy.html (např. GitHub Pages)
 PRIVACY_POLICY_URL=https://tvoje-jmeno.github.io/fotometr/privacy-policy.html
 
@@ -37,31 +34,22 @@ FOTOMETR_KEY_PASSWORD=TVOJE_HESLO
 1. **Vytvoř aplikaci**:
    - Název: **`Fotometr – Půdorys bytu`** (ikona v telefonu zůstává `Fotometr`).
    - Výchozí jazyk: Čeština (doporučeno přidat i Angličtinu).
-   - Typ: Aplikace, **Zdarma** (s jednorázovým nákupem uvnitř).
-2. **Založ jednorázový produkt (In-app product)**:
-   - Menu *Zpeněžení → Produkty → Produkty v aplikaci → Vytvořit produkt*.
-   - **ID produktu (přesně takto):** `fotometr_pro_unlock`
-   - Název: `Fotometr – Plná verze natrvalo`
-   - Popis: `Neomezený počet bytů, místností a exportů do PDF a DXF. Jednorázová platba bez předplatného.`
-   - Cena: např. **25 Kč / $0.99** (aktivuj produkt!).
-3. **Zkopíruj RSA klíč**:
-   - Menu *Zpeněžení → Nastavení zpeněžení → Licencování* → zkopíruj Base64 RSA veřejný klíč do `local.properties` (`PLAY_BILLING_PUBLIC_KEY`).
-4. **Sestav podepsaný `.aab` balíček**:
+   - Typ: Aplikace, **Zdarma** (bez nákupů v aplikaci).
+2. **Sestav podepsaný `.aab` balíček**:
    ```powershell
    .\gradlew.bat testDebugUnitTest
    .\gradlew.bat bundleRelease
    ```
    Výstup: `app\build\outputs\bundle\release\app-release.aab`
-5. **Karta aplikace & formuláře**:
+3. **Karta aplikace & formuláře**:
    - **Zásady ochrany soukromí**: vlož URL na `docs/privacy-policy.html`.
    - **Bezpečnost dat (Data safety)**: aplikace **nesbírá ani nesdílí** žádná uživatelská data (vše je offline).
    - **Reklamy**: Ne, aplikace neobsahuje reklamy.
    - **Věkové hodnocení (IARC)**: vyplň dotazník (vyjde PEGI 3).
    - **Grafika**: ikona `512×512 px`, banner `1024×500 px`, min. 2 (ideálně 4–6) screenshotů z telefonu.
-6. **Test platby nanečisto**:
-   - V *Nastavení → Testování licencí* přidej svůj Gmail jako testera.
-   - Nahraj `.aab` do **Interního testování (Internal testing)**, nainstaluj z testovacího odkazu a vyzkoušej nákup za 0 Kč testovací kartou Google Play.
-7. **Uzavřený test (pro osobní účty)**:
+4. **Interní test**:
+   - Nahraj `.aab` do **Interního testování (Internal testing)** a nainstaluj aplikaci z testovacího odkazu.
+5. **Uzavřený test (pro osobní účty)**:
    - Před publikací do produkce pozvi min. **12 testerů po dobu 14 dnů** v *Uzavřeném testování (Closed testing)*.
 
 ---
@@ -81,5 +69,5 @@ FOTOMETR_KEY_PASSWORD=TVOJE_HESLO
 > • **Profesionální export PDF a DXF** – vícestránkový PDF výkres (celý byt + detail každé místnosti) i CAD soubor DXF s vrstvami.
 > • **100% offline** – žádný účet, žádné odesílání fotek na server.
 >
-> **Férová cena bez předplatného:**
-> Vyzkoušej si zdarma kompletní 1 byt (až 3 místnosti) včetně 1 exportu do PDF/DXF. Pokud se ti aplikace líbí, jednorázovou symbolickou platbou odemkneš neomezený počet bytů, místností i exportů natrvalo.
+> **Zcela zdarma:**
+> Neomezený počet bytů, místností i exportů, bez nákupů v aplikaci.

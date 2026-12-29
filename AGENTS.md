@@ -12,7 +12,7 @@ Stay strictly on the core task:
 - **UI:** Jetpack Compose + Material 3, all UI text in string resources – English in `res/values/strings_*.xml` (default), Czech in `res/values-cs/` – never hard-coded in Kotlin; enum labels via `ui/common/Labels.kt`; PDF/DXF texts via `ExportLabels`; English code identifiers.
 - **AR:** Google ARCore (`com.google.ar:core`) with Depth API when supported, graceful fallback to standard ARCore hit-testing, plus a full **2D manual mode** for non-ARCore devices and millimeter-precision edits.
 - **Persistence:** Offline `SQLiteOpenHelper` (`FotometrDatabase`) storing `kotlinx.serialization.json` payloads, accessed via `ApartmentRepository` on a dedicated single-threaded `Dispatchers.IO` coroutine dispatcher. Internal geometry stored in **millimeters (`Int` / `Double`)**.
-- **Billing:** Google Play Billing Library 8.x (`com.android.billingclient:billing-ktx`) for one-time Pro unlock (`fotometr_pro_unlock`) with local RSA signature verification; `bundleRelease` / `assembleRelease` require signing keystore and `PLAY_BILLING_PUBLIC_KEY`.
+- **Pricing:** The app is completely free, without limits, purchases or ads. `bundleRelease` / `assembleRelease` require the signing keystore.
 - **Exports:** Native Android `PdfDocument` (multi-page A4/A3: page 1 apartment overview + table/legend, subsequent pages per-room detailed dimensions) and pure-Kotlin 7-bit ASCII R12 **DXF** (`WALLS`, `DOORS`, `WINDOWS`, `ELEMENTS`, `DIMENSIONS`, `TEXT` layers), written asynchronously via `CreateDocument`.
 
 ## Mobile Ergonomics (Mandatory)
@@ -34,7 +34,7 @@ This app is used one-handed while walking around a room holding a phone. Treat t
 - `domain/model`: Immutable data models (`Apartment`, `Room`, `Wall`, `Point2D`, `WallElement`, `InteriorElement`, `ElementType`) in millimeters.
 - `domain/geometry`: Pure Kotlin math (polygon area, wall lengths, auto-orthogonalize ±5°, orthogonal wall-length edit propagation, room-to-room snapping, bounding boxes) — 100% unit-testable on JVM.
 - `domain/export`: Pure Kotlin `DxfExporter` (JVM unit-testable) + Android `PdfFloorPlanExporter`.
-- `data/local` & `data`: `FotometrDatabase` (`SQLiteOpenHelper` + JSON), `ApartmentRepository` (async IO + `StateFlow`), `data/billing` (`BillingManager`, `EntitlementStore`).
+- `data/local` & `data`: `FotometrDatabase` (`SQLiteOpenHelper` + JSON), `ApartmentRepository` (async IO + `StateFlow`).
 - `ui/projects`: Apartment list & creation.
 - `ui/apartment`: Interactive 2D apartment canvas (pan/zoom/rotate/snap rooms, toggle dimensions, shared-door linking, export sheet).
 - `ui/ar`: ARCore floor/ceiling/opening scanner with OpenGL ES renderer + step-by-step thumb controls.

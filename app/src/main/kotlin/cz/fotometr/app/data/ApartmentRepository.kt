@@ -23,7 +23,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 class ApartmentRepository(
-    internal val database: FotometrDatabase
+    private val database: FotometrDatabase
 ) {
 
     private val _storageErrorCount = MutableStateFlow(0)
@@ -108,8 +108,7 @@ class ApartmentRepository(
                     _displayUnit.value = unit
                     _hasSeenWelcome.value = seenWelcome
                     _corruptedApartmentsCount.value = loaded.corruptedCount
-                    // The demo project is a development aid only; release builds start empty so it
-                    // never eats into the free-tier apartment/room limits.
+                    // The demo project is a development aid only; release builds start empty.
                     val seedDemo = BuildConfig.DEBUG &&
                         loaded.apartments.isEmpty() && loaded.corruptedCount == 0 && _apartments.value.isEmpty()
                     if (seedDemo) {

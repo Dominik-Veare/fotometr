@@ -28,8 +28,3 @@
 # Keep ARCore native callbacks & classes
 -keep class com.google.ar.core.** { *; }
 -dontwarn com.google.ar.core.**
-
-# Keep Google Play Billing AIDL / Parcelable classes
--keep class com.android.vending.billing.** { *; }
--keep class com.android.billingclient.** { *; }
--dontwarn com.android.billingclient.**

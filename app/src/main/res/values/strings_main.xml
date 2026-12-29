@@ -6,7 +6,6 @@
         <item quantity="other">Warning: %1$d saved projects could not be loaded.</item>
     </plurals>
     <string name="app_storage_error">Changes could not be saved. Check the free space on your phone.</string>
-    <string name="app_pro_active_toast">The full version of Fotometr is active!</string>
     <string name="app_doors_not_adjacent">These doors do not meet. Move the rooms together door to door.</string>
     <string name="app_room_copy_name">%1$s (copy)</string>
     <string name="app_restored_suffix">" (restored)"</string>
@@ -21,7 +20,6 @@
     <string name="backup_empty">The backup contains no projects.</string>
     <string name="backup_not_a_backup">This file is not a Fotometr backup.</string>
     <string name="backup_read_failed">The file could not be read.</string>
-    <string name="backup_over_free_limit">The backup does not fit within the free version limit.</string>
     <string name="backup_restore_failed">Restore failed.</string>
     <string name="backup_nothing_new">All projects from the backup are already in the app.</string>
     <string name="backup_restored_count">Projects restored: %1$d.</string>
@@ -39,8 +37,6 @@
     <string name="projects_restore_from_file">Restore from file</string>
     <string name="projects_testing_title">Testing and demo</string>
     <string name="projects_add_test_project">Add test project (3 rooms)</string>
-    <string name="projects_unlock_full">Unlock full version</string>
-    <string name="projects_unlock_full_price">Unlock full version (%1$s)</string>
     <string name="projects_open_guide">How it works (guide)</string>
     <string name="projects_about_privacy">About &amp; privacy</string>
     <string name="projects_default_name_numbered">Project %1$d</string>
@@ -83,44 +79,8 @@
     <string name="guide_start_measuring">Start measuring</string>
     <string name="guide_next">Next</string>
 
-    <!-- Paywall -->
-    <string name="paywall_headline_apartments">Unlock unlimited flats</string>
-    <string name="paywall_headline_rooms">Unlock unlimited rooms</string>
-    <string name="paywall_headline_export">Unlock unlimited export</string>
-    <string name="paywall_headline_manual">Fotometr – full version forever</string>
-    <string name="paywall_subtitle_apartments">The free version allows 1 flat (up to 3 rooms) and 1 export. Unlock the app once and for all to add more flats and projects.</string>
-    <string name="paywall_subtitle_rooms">The free version includes up to 3 rooms. To measure a whole flat, unlock the full version with a one-time payment.</string>
-    <string name="paywall_subtitle_export">You have used your 1 free export. Unlock unlimited export to PDF and DXF forever.</string>
-    <string name="paywall_subtitle_manual">One small one-time payment – no monthly subscription, no sign-up and no ads.</string>
-    <string name="paywall_benefit_unlimited_rooms">Unlimited flats and rooms</string>
-    <string name="paywall_benefit_unlimited_export">Unlimited drawing export to PDF and DXF</string>
-    <string name="paywall_benefit_one_time">One-time payment forever – no subscription</string>
-    <string name="paywall_benefit_offline" formatted="false">100% offline, no account and no ads</string>
-    <string name="paywall_unlock_forever">Unlock forever</string>
-    <string name="paywall_unlock_forever_price">Unlock forever • %1$s</string>
-    <string name="paywall_opening_play">Opening Google Play…</string>
-    <string name="paywall_restore_purchase">Restore previous purchase</string>
-    <string name="paywall_stay_free">Stay with the free version for now</string>
-
     <!-- About & privacy sheet -->
-    <string name="paywall_about_pro_active">Full version active</string>
-    <string name="paywall_about_free_version">Free version</string>
-    <string name="paywall_about_pro_summary">Unlimited flats, rooms and exports.</string>
-    <string name="paywall_about_free_summary">1 flat (up to 3 rooms) and 1 export for free.</string>
-    <string name="paywall_about_restore_from_play">Restore purchase from Google Play</string>
-    <string name="paywall_about_privacy_title">Privacy and data</string>
-    <string name="paywall_about_privacy_body" formatted="false">Fotometr works 100% offline. The camera is used solely for local measuring via ARCore, and no images or floor plans are sent anywhere. The one-time purchase is handled directly by Google Play.</string>
-    <string name="paywall_about_open_privacy_policy">Open Privacy Policy</string>
-
-    <!-- Billing status messages -->
-    <string name="billing_play_unavailable">Google Play is not available right now. Check your connection and try again.</string>
-    <string name="billing_verify_purchases_failed">Could not verify purchases in Google Play.</string>
-    <string name="billing_no_previous_purchase">No previous purchase was found for this Google account.</string>
-    <string name="billing_play_not_connected">Google Play is not connected. Check your internet connection and try again.</string>
-    <string name="billing_loading_price">Loading the price from Google Play, tap again in a moment.</string>
-    <string name="billing_open_payment_failed">Could not open the Google Play payment (%1$d).</string>
-    <string name="billing_payment_not_completed">The payment was not completed (code %1$d).</string>
-    <string name="billing_signature_failed">Could not verify the purchase signature from Google Play.</string>
-    <string name="billing_unlocked_forever">The full version of Fotometr is unlocked forever!</string>
-    <string name="billing_payment_pending">The payment is waiting to be completed in Google Play. Once it goes through, the full version unlocks automatically.</string>
+    <string name="about_privacy_title">Privacy and data</string>
+    <string name="about_privacy_body" formatted="false">Fotometr works 100% offline. The camera is used solely for local measuring via ARCore, and no images or floor plans are sent anywhere.</string>
+    <string name="about_open_privacy_policy">Open Privacy Policy</string>
 </resources>

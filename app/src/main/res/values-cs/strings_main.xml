@@ -8,7 +8,6 @@
         <item quantity="other">Pozor: %1$d uložených projektů se nepodařilo načíst.</item>
     </plurals>
     <string name="app_storage_error">Změny se nepodařilo uložit. Zkontroluj volné místo v telefonu.</string>
-    <string name="app_pro_active_toast">Plná verze Fotometru je aktivní!</string>
     <string name="app_doors_not_adjacent">Tyto dveře na sebe nenavazují. Přisuň místnosti dveřmi k sobě.</string>
     <string name="app_room_copy_name">%1$s (kopie)</string>
     <string name="app_restored_suffix">" (obnoveno)"</string>
@@ -23,7 +22,6 @@
     <string name="backup_empty">Záloha neobsahuje žádný projekt.</string>
     <string name="backup_not_a_backup">Tento soubor není záloha Fotometru.</string>
     <string name="backup_read_failed">Soubor se nepodařilo přečíst.</string>
-    <string name="backup_over_free_limit">Záloha se nevejde do limitu bezplatné verze.</string>
     <string name="backup_restore_failed">Obnovení se nepodařilo.</string>
     <string name="backup_nothing_new">Všechny projekty ze zálohy už v aplikaci jsou.</string>
     <string name="backup_restored_count">Obnoveno projektů: %1$d.</string>
@@ -41,8 +39,6 @@
     <string name="projects_restore_from_file">Obnovit ze souboru</string>
     <string name="projects_testing_title">Testování a ukázka</string>
     <string name="projects_add_test_project">Přidat zkušební projekt (3 místnosti)</string>
-    <string name="projects_unlock_full">Odemknout plnou verzi</string>
-    <string name="projects_unlock_full_price">Odemknout plnou verzi (%1$s)</string>
     <string name="projects_open_guide">Jak na to (návod)</string>
     <string name="projects_about_privacy">O aplikaci &amp; soukromí</string>
     <string name="projects_default_name_numbered">Projekt %1$d</string>
@@ -87,44 +83,8 @@
     <string name="guide_start_measuring">Začít měřit</string>
     <string name="guide_next">Další</string>
 
-    <!-- Paywall -->
-    <string name="paywall_headline_apartments">Odemkni neomezeně bytů</string>
-    <string name="paywall_headline_rooms">Odemkni neomezeně místností</string>
-    <string name="paywall_headline_export">Odemkni neomezený export</string>
-    <string name="paywall_headline_manual">Fotometr – Plná verze natrvalo</string>
-    <string name="paywall_subtitle_apartments">V bezplatné verzi můžeš mít 1 byt (až 3 místnosti) a 1 export. Pro další byty a projekty si aplikaci odemkni jednou provždy.</string>
-    <string name="paywall_subtitle_rooms">Bezplatná verze zahrnuje až 3 místnosti. Pro změření celého bytu si odemkni plnou verzi jednorázovou platbou.</string>
-    <string name="paywall_subtitle_export">Svůj 1 bezplatný export už máš za sebou. Odemkni si neomezený export do PDF i DXF natrvalo.</string>
-    <string name="paywall_subtitle_manual">Jedna malá jednorázová platba – žádné měsíční předplatné, žádná registrace ani reklamy.</string>
-    <string name="paywall_benefit_unlimited_rooms">Neomezený počet bytů a místností</string>
-    <string name="paywall_benefit_unlimited_export">Neomezený export výkresů do PDF a DXF</string>
-    <string name="paywall_benefit_one_time">Jednorázová platba natrvalo – žádné předplatné</string>
-    <string name="paywall_benefit_offline" formatted="false">100% offline, bez účtu a bez reklam</string>
-    <string name="paywall_unlock_forever">Odemknout natrvalo</string>
-    <string name="paywall_unlock_forever_price">Odemknout natrvalo • %1$s</string>
-    <string name="paywall_opening_play">Otevírám Google Play…</string>
-    <string name="paywall_restore_purchase">Obnovit dřívější nákup</string>
-    <string name="paywall_stay_free">Zatím zůstat u bezplatné verze</string>
-
     <!-- About & privacy sheet -->
-    <string name="paywall_about_pro_active">Plná verze aktivní</string>
-    <string name="paywall_about_free_version">Bezplatná verze</string>
-    <string name="paywall_about_pro_summary">Neomezený počet bytů, místností i exportů.</string>
-    <string name="paywall_about_free_summary">1 byt (až 3 místnosti) a 1 export zdarma.</string>
-    <string name="paywall_about_restore_from_play">Obnovit nákup z Google Play</string>
-    <string name="paywall_about_privacy_title">Soukromí a data</string>
-    <string name="paywall_about_privacy_body" formatted="false">Fotometr funguje 100% offline. Kamera slouží výhradně k lokálnímu měření přes ARCore a žádné snímky ani půdorysy se nikam neodesílají. Jednorázový nákup zpracovává přímo Google Play.</string>
-    <string name="paywall_about_open_privacy_policy">Otevřít Zásady ochrany soukromí</string>
-
-    <!-- Billing status messages -->
-    <string name="billing_play_unavailable">Google Play není momentálně dostupný. Zkontroluj připojení a zkus to znovu.</string>
-    <string name="billing_verify_purchases_failed">Nepodařilo se ověřit nákupy v Google Play.</string>
-    <string name="billing_no_previous_purchase">Pro tento Google účet nebyl nalezen žádný dřívější nákup.</string>
-    <string name="billing_play_not_connected">Google Play není připojen. Zkontroluj připojení k internetu a zkus to znovu.</string>
-    <string name="billing_loading_price">Načítám cenu z Google Play, zkus klepnout ještě jednou za okamžik.</string>
-    <string name="billing_open_payment_failed">Nepodařilo se otevřít platbu Google Play (%1$d).</string>
-    <string name="billing_payment_not_completed">Platba nebyla dokončena (kód %1$d).</string>
-    <string name="billing_signature_failed">Nepodařilo se ověřit podpis nákupu z Google Play.</string>
-    <string name="billing_unlocked_forever">Plná verze Fotometru je odemčená natrvalo!</string>
-    <string name="billing_payment_pending">Platba čeká na dokončení v Google Play. Jakmile proběhne, plná verze se automaticky odemkne.</string>
+    <string name="about_privacy_title">Soukromí a data</string>
+    <string name="about_privacy_body" formatted="false">Fotometr funguje 100% offline. Kamera slouží výhradně k lokálnímu měření přes ARCore a žádné snímky ani půdorysy se nikam neodesílají.</string>
+    <string name="about_open_privacy_policy">Otevřít Zásady ochrany soukromí</string>
 </resources>

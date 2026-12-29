@@ -32,12 +32,6 @@
     <string name="export_no_viewer">V telefonu není aplikace, která tento soubor otevře.</string>
     <string name="export_share_failed">Soubor se nepodařilo sdílet.</string>
     <string name="export_title">Export půdorysu – %1$s</string>
-    <plurals name="export_free_remaining">
-        <item quantity="one">V bezplatné verzi máš k dispozici %1$d export zdarma (PDF nebo DXF).</item>
-        <item quantity="few">V bezplatné verzi máš k dispozici %1$d exporty zdarma (PDF nebo DXF).</item>
-        <item quantity="many">V bezplatné verzi máš k dispozici %1$d exportu zdarma (PDF nebo DXF).</item>
-        <item quantity="other">V bezplatné verzi máš k dispozici %1$d exportů zdarma (PDF nebo DXF).</item>
-    </plurals>
     <string name="export_pdf_heading">PDF výkres (str. 1 celý byt + detail každé místnosti)</string>
     <string name="export_scale_note">Pokud se půdorys v měřítku %1$s na papír nevejde, použije se nejbližší menší měřítko. Skutečné měřítko je vždy uvedeno v záhlaví výkresu.</string>
     <string name="export_save_pdf">Uložit PDF výkres</string>

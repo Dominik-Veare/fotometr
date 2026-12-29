@@ -16,7 +16,6 @@ val localProps = Properties().apply {
 fun secretProp(key: String, envKey: String = key): String =
   (localProps.getProperty(key) ?: System.getenv(envKey) ?: "").trim()
 
-val playBillingPublicKey = secretProp("PLAY_BILLING_PUBLIC_KEY", "FOTOMETR_PLAY_BILLING_PUBLIC_KEY")
 val privacyPolicyUrl = secretProp("PRIVACY_POLICY_URL", "FOTOMETR_PRIVACY_POLICY_URL")
   .ifBlank { "https://dominik-veare.github.io/fotometr-web/privacy-policy.html" }
 
@@ -40,7 +39,6 @@ android {
     versionCode = 1
     versionName = "1.0.0"
 
-    buildConfigField("String", "PLAY_BILLING_PUBLIC_KEY", "\"${playBillingPublicKey.replace("\"", "\\\"")}\"")
     buildConfigField("String", "PRIVACY_POLICY_URL", "\"${privacyPolicyUrl.replace("\"", "\\\"")}\"")
   }
 
@@ -116,9 +114,8 @@ dependencies {
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.compose.material3)
-  // ARCore, Play Billing & Serialization
+  // ARCore & Serialization
   implementation(libs.arcore)
-  implementation(libs.billing.ktx)
   implementation(libs.kotlinx.serialization.json)
   // Tooling
   debugImplementation(libs.androidx.compose.ui.tooling)
@@ -143,14 +140,11 @@ val missingReleaseConfig: List<String> = buildList {
   if (!hasReleaseSigning) {
     add("Release signing keystore (FOTOMETR_KEYSTORE_FILE / PASSWORD / KEY_ALIAS / KEY_PASSWORD)")
   }
-  if (playBillingPublicKey.isBlank()) {
-    add("PLAY_BILLING_PUBLIC_KEY (Google Play RSA license key)")
-  }
 }
 
 val verifyReleaseConfig by tasks.registering {
   group = "verification"
-  description = "Fails release builds if signing keystore or PLAY_BILLING_PUBLIC_KEY is missing."
+  description = "Fails release builds if the signing keystore is missing."
   // Copy into a local so the task action captures only a serializable List<String>
   // (referencing script-level properties here breaks the Gradle configuration cache).
   val missing = missingReleaseConfig

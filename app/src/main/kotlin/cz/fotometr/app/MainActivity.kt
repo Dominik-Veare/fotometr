@@ -20,7 +20,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,15 +50,11 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
-import cz.fotometr.app.data.billing.BillingManager
-import cz.fotometr.app.data.billing.EntitlementStore
-import cz.fotometr.app.domain.billing.FreeTierPolicy
 import cz.fotometr.app.domain.geometry.RoomGeometry
 import cz.fotometr.app.domain.model.Room
+import cz.fotometr.app.ui.about.AboutAndPrivacyBottomSheet
 import cz.fotometr.app.ui.apartment.ApartmentEditorScreen
 import cz.fotometr.app.ui.ar.ArRoomScannerScreen
-import cz.fotometr.app.ui.billing.AboutAndPrivacyBottomSheet
-import cz.fotometr.app.ui.billing.PaywallBottomSheet
 import cz.fotometr.app.ui.common.Motion
 import cz.fotometr.app.ui.common.blockPointerInput
 import cz.fotometr.app.ui.common.rememberReduceMotion
@@ -155,52 +150,28 @@ private val orphanPhotosCleaned = AtomicBoolean(false)
 
 class MainActivity : ComponentActivity() {
 
-    private lateinit var repository: ApartmentRepository
-    private lateinit var entitlementStore: EntitlementStore
-    private lateinit var billingManager: BillingManager
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        repository = ApartmentRepository.getInstance(this)
-        entitlementStore = EntitlementStore(this, repository.database)
-        billingManager = BillingManager(this, entitlementStore)
-        billingManager.startConnection()
+        val repository = ApartmentRepository.getInstance(this)
 
         setContent {
             FotometrTheme {
-                FotometrApp(
-                    activity = this,
-                    repository = repository,
-                    entitlementStore = entitlementStore,
-                    billingManager = billingManager
-                )
+                FotometrApp(repository)
             }
         }
-    }
-
-    override fun onDestroy() {
-        billingManager.destroy()
-        super.onDestroy()
     }
 }
 
 @Composable
-private fun FotometrApp(
-    activity: ComponentActivity,
-    repository: ApartmentRepository,
-    entitlementStore: EntitlementStore,
-    billingManager: BillingManager
-) {
+private fun FotometrApp(repository: ApartmentRepository) {
     val context = LocalContext.current
     val isLoaded by repository.isLoaded.collectAsState()
     val hasSeenWelcome by repository.hasSeenWelcome.collectAsState()
     val corruptedCount by repository.corruptedApartmentsCount.collectAsState()
     val apartments by repository.apartments.collectAsState()
     val displayUnit by repository.displayUnit.collectAsState()
-    val billingState by billingManager.state.collectAsState()
-    val freeExportsUsed by entitlementStore.freeExportsUsed.collectAsState()
 
     if (!isLoaded) {
         Surface(modifier = Modifier.fillMaxSize()) {
@@ -245,13 +216,11 @@ private fun FotometrApp(
     var canvasBackdrop by rememberSaveable(stateSaver = BackdropSaver) {
         mutableStateOf(CanvasBackdropTheme.ARCHITECT)
     }
-    var activePaywallTrigger by remember { mutableStateOf<FreeTierPolicy.PaywallTrigger?>(null) }
     var showAboutSheet by rememberSaveable { mutableStateOf(false) }
 
     // `apartments` must not be read in this root scope: every repository emission would re-run the
     // whole body. It is read only inside the screen slots below (and in click-time lambdas), so an
     // emission recomposes just the screen that shows the data.
-    val totalRoomsCount by remember { derivedStateOf { apartments.sumOf { it.rooms.size } } }
     val undoDepth by repository.undoDepth.collectAsState()
 
     val scope = rememberCoroutineScope()
@@ -311,24 +280,6 @@ private fun FotometrApp(
                     Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                     return@launch
                 }
-                val current = repository.apartments.value
-                val decision = FreeTierPolicy.canImportBackup(
-                    isPro = billingManager.state.value.isPro,
-                    currentApartmentCount = current.size,
-                    currentRoomCount = current.sumOf { it.rooms.size },
-                    importedApartmentCount = backup.apartments.size,
-                    importedRoomCount = backup.apartments.sumOf { it.rooms.size }
-                )
-                if (decision is FreeTierPolicy.AccessDecision.RequiresPro) {
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.backup_over_free_limit),
-                        Toast.LENGTH_LONG
-                    ).show()
-                    billingManager.clearStatusMessage()
-                    activePaywallTrigger = decision.trigger
-                    return@launch
-                }
                 val restoredSuffix = context.getString(R.string.app_restored_suffix)
                 val added = withContext(Dispatchers.IO) {
                     runCatching { backupManager.restore(backup, restoredSuffix) }.getOrDefault(-1)
@@ -340,14 +291,6 @@ private fun FotometrApp(
                 }
                 Toast.makeText(context, message, Toast.LENGTH_LONG).show()
             }
-        }
-    }
-
-    // Automatically dismiss paywall once Pro is unlocked.
-    LaunchedEffect(billingState.isPro) {
-        if (billingState.isPro && activePaywallTrigger != null) {
-            activePaywallTrigger = null
-            Toast.makeText(context, context.getString(R.string.app_pro_active_toast), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -413,21 +356,8 @@ private fun FotometrApp(
                     ProjectsScreen(
                         apartments = apartments,
                         displayUnit = displayUnit,
-                        isPro = billingState.isPro,
-                        formattedPrice = billingState.formattedPrice,
-                        freeExportsUsed = freeExportsUsed,
                         showTestTools = BuildConfig.DEBUG,
                         onSelectUnit = { repository.setDisplayUnit(it) },
-                        onRequestCreateApartment = {
-                            when (val decision = FreeTierPolicy.canCreateApartment(billingState.isPro, apartments.size)) {
-                                FreeTierPolicy.AccessDecision.Allowed -> true
-                                is FreeTierPolicy.AccessDecision.RequiresPro -> {
-                                    billingManager.clearStatusMessage()
-                                    activePaywallTrigger = decision.trigger
-                                    false
-                                }
-                            }
-                        },
                         onCreateApartment = { name ->
                             val created = repository.createApartment(name)
                             currentScreen = Screen.ApartmentDetail(created.id)
@@ -445,14 +375,7 @@ private fun FotometrApp(
                         onDeleteApartment = { id ->
                             repository.deleteApartment(id)
                         },
-                        onOpenPaywall = {
-                            billingManager.clearStatusMessage()
-                            activePaywallTrigger = FreeTierPolicy.PaywallTrigger.MANUAL_UPGRADE
-                        },
-                        onOpenAbout = {
-                            billingManager.clearStatusMessage()
-                            showAboutSheet = true
-                        },
+                        onOpenAbout = { showAboutSheet = true },
                         onBackupProjects = {
                             val stamp = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
                             runCatching {
@@ -483,27 +406,6 @@ private fun FotometrApp(
                             displayUnit = displayUnit,
                             backdrop = canvasBackdrop,
                             onCycleBackdrop = { canvasBackdrop = canvasBackdrop.next() },
-                            isPro = billingState.isPro,
-                            freeExportsRemaining = FreeTierPolicy.remainingFreeExports(billingState.isPro, freeExportsUsed),
-                            canAddRoom = {
-                                FreeTierPolicy.canAddRoom(billingState.isPro, totalRoomsCount) is FreeTierPolicy.AccessDecision.Allowed
-                            },
-                            onRequireRoomUpgrade = {
-                                billingManager.clearStatusMessage()
-                                activePaywallTrigger = FreeTierPolicy.PaywallTrigger.ROOM_LIMIT
-                            },
-                            canExport = {
-                                FreeTierPolicy.canExport(billingState.isPro, freeExportsUsed) is FreeTierPolicy.AccessDecision.Allowed
-                            },
-                            onRequireExportUpgrade = {
-                                billingManager.clearStatusMessage()
-                                activePaywallTrigger = FreeTierPolicy.PaywallTrigger.EXPORT_LIMIT
-                            },
-                            onExportCompleted = {
-                                if (!billingState.isPro) {
-                                    entitlementStore.recordFreeExport()
-                                }
-                            },
                             onAddManualRoom = { room ->
                                 repository.upsertRoom(apartment.id, room)
                                 roomZoomPivotX = 0.5f
@@ -536,15 +438,9 @@ private fun FotometrApp(
                             canUndo = (undoDepth[apartment.id] ?: 0) > 0,
                             onUndo = { repository.undo(apartment.id) },
                             onDuplicateRoom = { roomId ->
-                                val decision = FreeTierPolicy.canAddRoom(billingState.isPro, totalRoomsCount)
-                                if (decision is FreeTierPolicy.AccessDecision.RequiresPro) {
-                                    billingManager.clearStatusMessage()
-                                    activePaywallTrigger = decision.trigger
-                                } else {
-                                    val source = apartment.rooms.firstOrNull { it.id == roomId }
-                                    if (source != null) {
-                                        repository.duplicateRoom(apartment.id, roomId, context.getString(R.string.app_room_copy_name, source.name))
-                                    }
+                                val source = apartment.rooms.firstOrNull { it.id == roomId }
+                                if (source != null) {
+                                    repository.duplicateRoom(apartment.id, roomId, context.getString(R.string.app_room_copy_name, source.name))
                                 }
                             },
                             onBack = { currentScreen = Screen.Projects }
@@ -611,27 +507,8 @@ private fun FotometrApp(
         }
     }
 
-    activePaywallTrigger?.let { trigger ->
-        PaywallBottomSheet(
-            trigger = trigger,
-            billingState = billingState,
-            onPurchaseClick = { billingManager.launchPurchaseFlow(activity) },
-            onRestoreClick = { billingManager.restorePurchases() },
-            onDismiss = {
-                billingManager.clearStatusMessage()
-                activePaywallTrigger = null
-            }
-        )
-    }
-
     if (showAboutSheet) {
         AboutAndPrivacyBottomSheet(
-            billingState = billingState,
-            onUpgradeClick = {
-                billingManager.clearStatusMessage()
-                activePaywallTrigger = FreeTierPolicy.PaywallTrigger.MANUAL_UPGRADE
-            },
-            onRestoreClick = { billingManager.restorePurchases() },
             onOpenPrivacyPolicyUrl = { url ->
                 runCatching {
                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -639,10 +516,7 @@ private fun FotometrApp(
                     Toast.makeText(context, context.getString(R.string.app_browser_open_failed), Toast.LENGTH_SHORT).show()
                 }
             },
-            onDismiss = {
-                billingManager.clearStatusMessage()
-                showAboutSheet = false
-            }
+            onDismiss = { showAboutSheet = false }
         )
     }
 }

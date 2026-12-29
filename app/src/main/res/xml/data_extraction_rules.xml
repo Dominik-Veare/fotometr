@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 12+: projects and room photos travel with the user; purchase receipts do not
-     (Google Play restores the purchase itself). -->
+<!-- Android 12+: projects and room photos travel with the user. -->
 <data-extraction-rules>
     <cloud-backup>
         <include domain="database" path="." />

@@ -128,13 +128,6 @@ import kotlin.math.min
 fun ApartmentEditorScreen(
     apartment: Apartment,
     displayUnit: DisplayUnit,
-    isPro: Boolean,
-    freeExportsRemaining: Int,
-    canAddRoom: () -> Boolean,
-    onRequireRoomUpgrade: () -> Unit,
-    canExport: () -> Boolean,
-    onRequireExportUpgrade: () -> Unit,
-    onExportCompleted: () -> Unit,
     backdrop: CanvasBackdropTheme = CanvasBackdropTheme.ARCHITECT,
     onCycleBackdrop: () -> Unit = {},
     onAddManualRoom: (Room) -> Unit,
@@ -191,7 +184,6 @@ fun ApartmentEditorScreen(
 
     val latestApartment by rememberUpdatedState(apartment)
     val latestDisplayUnit by rememberUpdatedState(displayUnit)
-    val latestOnExportCompleted by rememberUpdatedState(onExportCompleted)
 
     val pdfDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf")
@@ -206,11 +198,9 @@ fun ApartmentEditorScreen(
         }
         val exportApartment = latestApartment
         val exportUnit = latestDisplayUnit
-        val onCompleted = latestOnExportCompleted
         isExporting = true
         exportScope.launch {
-            // NonCancellable: leaving the screen mid-export must neither leave a half-written
-            // file behind nor skip counting a file that was written successfully.
+            // NonCancellable: leaving the screen mid-export must not leave a half-written file behind.
             val result = withContext(NonCancellable + Dispatchers.IO) {
                 runCatching {
                     ExportShareHelper.writePdfToUri(
@@ -221,8 +211,6 @@ fun ApartmentEditorScreen(
                         scaleOption = options.second,
                         displayUnit = exportUnit
                     )
-                }.onSuccess {
-                    onCompleted()
                 }.onFailure {
                     ExportShareHelper.deleteDocumentQuietly(context, uri)
                 }
@@ -244,7 +232,6 @@ fun ApartmentEditorScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         val exportApartment = latestApartment
         val exportUnit = latestDisplayUnit
-        val onCompleted = latestOnExportCompleted
         isExporting = true
         exportScope.launch {
             val result = withContext(NonCancellable + Dispatchers.IO) {
@@ -255,8 +242,6 @@ fun ApartmentEditorScreen(
                         apartment = exportApartment,
                         displayUnit = exportUnit
                     )
-                }.onSuccess {
-                    onCompleted()
                 }.onFailure {
                     ExportShareHelper.deleteDocumentQuietly(context, uri)
                 }
@@ -284,7 +269,6 @@ fun ApartmentEditorScreen(
             return@rememberLauncherForActivityResult
         }
         val exportApartment = latestApartment
-        val onCompleted = latestOnExportCompleted
         isExporting = true
         exportScope.launch {
             val result = withContext(NonCancellable + Dispatchers.IO) {
@@ -295,8 +279,6 @@ fun ApartmentEditorScreen(
                         apartment = exportApartment,
                         unit = unit
                     )
-                }.onSuccess {
-                    onCompleted()
                 }.onFailure {
                     ExportShareHelper.deleteDocumentQuietly(context, uri)
                 }
@@ -521,13 +503,7 @@ fun ApartmentEditorScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
-                            onClick = {
-                                if (canAddRoom()) {
-                                    onStartArMeasure()
-                                } else {
-                                    onRequireRoomUpgrade()
-                                }
-                            },
+                            onClick = onStartArMeasure,
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                             modifier = Modifier
                                 .weight(1.2f)
@@ -540,13 +516,7 @@ fun ApartmentEditorScreen(
                             }
                         }
                         FilledTonalButton(
-                            onClick = {
-                                if (canAddRoom()) {
-                                    showManualSheet = true
-                                } else {
-                                    onRequireRoomUpgrade()
-                                }
-                            },
+                            onClick = { showManualSheet = true },
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                             modifier = Modifier
                                 .weight(1f)
@@ -559,13 +529,7 @@ fun ApartmentEditorScreen(
                             }
                         }
                         FilledTonalButton(
-                            onClick = {
-                                if (canExport()) {
-                                    showExportSheet = true
-                                } else {
-                                    onRequireExportUpgrade()
-                                }
-                            },
+                            onClick = { showExportSheet = true },
                             enabled = apartment.rooms.isNotEmpty(),
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                             modifier = Modifier
@@ -1376,35 +1340,21 @@ fun ApartmentEditorScreen(
         ExportBottomSheet(
             apartment = apartment,
             displayUnit = displayUnit,
-            isPro = isPro,
-            freeExportsRemaining = freeExportsRemaining,
             onDismiss = { showExportSheet = false },
             onExportPdf = { paperSize, scaleOption ->
                 showExportSheet = false
-                if (!canExport()) {
-                    onRequireExportUpgrade()
-                    return@ExportBottomSheet
-                }
                 pendingPdfOptions = paperSize to scaleOption
                 val fileName = "${ExportShareHelper.sanitizeFileName(apartment.name)}.pdf"
                 pdfDocumentLauncher.launch(fileName)
             },
             onExportDxf = { dxfUnit ->
                 showExportSheet = false
-                if (!canExport()) {
-                    onRequireExportUpgrade()
-                    return@ExportBottomSheet
-                }
                 pendingDxfUnit = dxfUnit
                 val fileName = "${ExportShareHelper.sanitizeFileName(apartment.name)}.dxf"
                 dxfDocumentLauncher.launch(fileName)
             },
             onExportPng = {
                 showExportSheet = false
-                if (!canExport()) {
-                    onRequireExportUpgrade()
-                    return@ExportBottomSheet
-                }
                 val fileName = "${ExportShareHelper.sanitizeFileName(apartment.name)}.png"
                 pngDocumentLauncher.launch(fileName)
             }
@@ -1426,8 +1376,6 @@ fun ApartmentEditorScreen(
 private fun ExportBottomSheet(
     apartment: Apartment,
     displayUnit: DisplayUnit,
-    isPro: Boolean,
-    freeExportsRemaining: Int,
     onDismiss: () -> Unit,
     onExportPdf: (PdfPaperSize, PdfScaleOption) -> Unit,
     onExportDxf: (DxfUnit) -> Unit,
@@ -1447,21 +1395,6 @@ private fun ExportBottomSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(stringResource(R.string.export_title, apartment.name), style = MaterialTheme.typography.titleLarge)
-
-            if (!isPro && freeExportsRemaining > 0) {
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = pluralStringResource(R.plurals.export_free_remaining, freeExportsRemaining, freeExportsRemaining),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(10.dp)
-                    )
-                }
-            }
 
             Text(stringResource(R.string.export_pdf_heading), style = MaterialTheme.typography.titleMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

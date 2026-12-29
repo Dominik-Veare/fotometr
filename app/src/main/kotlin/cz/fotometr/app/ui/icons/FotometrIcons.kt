@@ -80,7 +80,7 @@ object FotometrIcons {
     val Calculate: ImageVector by icon(FotometrIconData.calculate)
     val Restore: ImageVector by icon(FotometrIconData.restore)
 
-    // Premium & about
+    // About
     val Star: ImageVector by icon(FotometrIconData.star)
     val Verified: ImageVector by icon(FotometrIconData.verified)
     val Privacy: ImageVector by icon(FotometrIconData.privacy)
